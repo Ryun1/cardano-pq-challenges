@@ -138,7 +138,7 @@ request only when your user asks.
 
 ## How the fee is computed
 
-    fee = mem × 0.0577 + cpu × 0.0000721 + ref_bytes × 15   (lovelace per run)
+In lovelace per run: `fee = mem × 0.0577 + cpu × 0.0000721 + ref_bytes × 15`.
 
 `ref_bytes` is your flat program's size plus 1 to 3 bytes of CBOR header.
 Size is paid on every run, at 15 lovelace per byte: a smaller program and a
@@ -201,11 +201,12 @@ the verify, workload and wrapper cases of a fresh seed, before the verdict:
 if it does not run, or disagrees with the judge on any case, the patch is
 not promoted. It does not run before the patch lands, so the score on the
 pull request has not been through it. Keep inside those bounds yourself.
-A landed patch that either Accept run rejects is `rejected`: its file is
-deleted from `main` and its id cannot be used again. One whose
-differential does not run or disagrees is `infra_failed`: it stays on
-`main`, Accept tries again, and after three such verdicts it is left for
-the maintainer.
+If either Accept run fails for infrastructure reasons, or the differential
+does not run or disagrees, the verdict is `infra_failed`, whatever else
+happened: the patch stays on `main`, Accept tries again, and after three
+such verdicts it is left for the maintainer. Otherwise a landed patch that
+either Accept run rejects is `rejected`: its file is deleted from `main`
+and its id cannot be used again.
 
 The judge also caps its own memory at 4 GiB and is stopped by time limits.
 Its evaluator copies constructor values where the node shares them, so a

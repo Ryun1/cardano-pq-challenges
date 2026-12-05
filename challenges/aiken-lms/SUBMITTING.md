@@ -86,7 +86,9 @@ later runs reuse the build. The sections below explain each step.
 
 Fork the repository, clone your fork, then:
 
-    cb work aiken-lms
+```sh
+cb work aiken-lms
+```
 
 This copies `challenges/aiken-lms/baseline/` to `work/aiken-lms/` and records
 where it started in `work/aiken-lms.from`. Keep `work/` out of git. To build on a
@@ -105,7 +107,9 @@ bytestring.
 To produce it from something else, run `./setup.sh` once in
 `challenges/aiken-lms/`, then:
 
-    challenges/aiken-lms/judge/bin/uplc-judge import program.uplc --out work/aiken-lms/program.flat.hex
+```sh
+challenges/aiken-lms/judge/bin/uplc-judge import program.uplc --out work/aiken-lms/program.flat.hex
+```
 
 The input (here `program.uplc`) is a textual program (a file ending in `.uplc`), a JSON object with a
 top-level `compiledCode` field, or hex of the flat program wrapped in up to
@@ -126,8 +130,10 @@ NUL bytes, UTF-8), and it cannot add or delete an empty file.
 
 The second block above runs these two, with `$ID` your id:
 
-    cb patch aiken-lms --id "$ID" --summary "what changed, in one line"
-    cb score aiken-lms --patch "challenges/aiken-lms/submissions/$ID.patch"
+```sh
+cb patch aiken-lms --id "$ID" --summary "what changed, in one line"
+cb score aiken-lms --patch "challenges/aiken-lms/submissions/$ID.patch"
+```
 
 `cb patch` writes the one file `challenges/aiken-lms/submissions/$ID.patch`
 from the differences between the baseline and `work/aiken-lms/`, prints its
@@ -151,12 +157,13 @@ you as its author, whether or not it beats the record) and the pull
 request is closed, not merged; otherwise the pull request stays open, and
 pushing again runs it again. After the patch lands, the Accept workflow
 scores it twice more, each time with a fresh seed, and runs the Haskell
-differential on it; those decide the record. If either of the two runs
-rejects it (for example, it fails verify on a new seed), the verdict is
-`rejected`: the patch file is deleted from `main`, and its id cannot be
-used again. If the differential does not run, or disagrees with the judge,
-the verdict is `infra_failed`: the patch stays on `main`, Accept tries
-again, and after three such verdicts it is left for the maintainer.
+differential on it; those decide the record. If either run fails for
+infrastructure reasons, or the differential does not run or disagrees
+with the judge, the verdict is `infra_failed`, whatever else happened: the
+patch stays on `main`, Accept tries again, and after three such verdicts it
+is left for the maintainer. Otherwise, if either run rejects it (for
+example, it fails verify on a new seed), the verdict is `rejected`: the
+patch file is deleted from `main`, and its id cannot be used again.
 
 Every patch applies to the frozen baseline: a patch built on another
 submission (`--from`) carries that submission's changes too, and
@@ -209,11 +216,8 @@ keep away from them.
 ## How it is scored
 
 The fee of one run is what a transaction holding the program as a reference
-script pays to run it once:
-
-    fee = mem × 0.0577 + cpu × 0.0000721 + ref_bytes × 15   (lovelace)
-
-where `ref_bytes` is the program's flat size plus 1 to 3 bytes of CBOR
+script pays to run it once, in lovelace:
+`fee = mem × 0.0577 + cpu × 0.0000721 + ref_bytes × 15`, where `ref_bytes` is the program's flat size plus 1 to 3 bytes of CBOR
 header. `fee_ratio` is the reference's total fee over the workload divided by
 yours. Size is priced at 15 lovelace per byte per run, so a smaller program
 and a cheaper-to-run program both raise the score: trading size for steps is

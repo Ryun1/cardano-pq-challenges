@@ -4,8 +4,9 @@ Open optimisation challenges for post-quantum signature checks on Cardano.
 Each challenge fixes a task, a judge and a baseline program. You improve
 the program in a fork and send the change as one patch file in a pull
 request; GitHub Actions checks and scores it on fresh random inputs, and
-every scored attempt is logged in public, in the challenge's
-`results.jsonl` and on the site,
+every scored attempt is logged in public (unless a change on `main` made
+it inadmissible before it was logged), in the challenge's `results.jsonl`
+and on the site,
 <https://ryun1.github.io/cardano-pq-challenges>. You can work by hand or
 with a coding agent.
 
@@ -83,10 +84,8 @@ states the full contract and how the judge works.
 on Apple silicon and for Linux on x86_64 with glibc 2.39 or later, and
 checks its sha256 before it runs it. On macOS on Intel, Linux on arm64 or
 an older glibc it exits 3 and prints the command that builds the same
-version from source with Rust 1.97.1:
-
-    cargo install --locked --git https://github.com/Ryun1/auto-research-challenge-builder --tag cb-v0.2.0 cb
-
+version from source with Rust 1.97.1,
+`cargo install --locked --git https://github.com/Ryun1/auto-research-challenge-builder --tag cb-v0.2.0 cb`.
 It also suggests setting `CB_BIN`; for the blocks above, have
 `~/.cargo/bin` on your PATH instead (rustup puts it there), and the rest of
 the first block works unchanged. On Windows, use WSL (Ubuntu 24.04 or
@@ -125,7 +124,8 @@ submission.
    verify and score on the patched program with a fresh seed, as an
    unprivileged user with no network. The result, `score.json`, is a claim.
 3. **Comment.** The Comment workflow posts the gate's refusal or the score
-   on your pull request, and logs a scored attempt as an entry.
+   on your pull request, and logs a scored attempt as an entry (unless
+   the gate it runs again at landing refuses it, as in step 4).
 4. **Land.** If the claim is valid, Comment gates the patch again against
    `main` as it is at that moment, commits the patch file to `main` with you
    as its author, and closes the pull request (it is not merged). Every
@@ -138,17 +138,19 @@ submission.
    more against the current record, each time with a fresh seed, and runs
    the Haskell differential (the node's own evaluator, Haskell `uplc`
    1.65.0.0) on the program.
-6. **Verdict.** `cb record` logs one of four verdicts. `promoted`: both
-   runs beat the record by at least 1%, and the patch is the new record.
-   `valid_not_promoted`: valid, but not past the record. `rejected`: either
-   run rejects it (for example, it fails verify on a new seed); its patch
-   file is deleted from `main` in the same commit, and its id cannot be used
-   again. `infra_failed`: the runs could not decide (an infrastructure failure, two
-   runs that disagree on clearing the bar, or a differential that did not
-   run or disagreed with the judge); the patch
-   stays on `main` and Accept tries again, and after three such verdicts it
-   is left for the maintainer. Large jumps are promoted automatically, with
-   no human review first.
+6. **Verdict.** `cb record` logs one of four verdicts, checked in this
+   order. `infra_failed` takes precedence: a run failed for infrastructure
+   reasons, or the differential did not run or disagreed with the judge
+   (which turns each valid run into an infrastructure failure), or the two
+   runs disagree on clearing the bar. The patch stays on `main`, Accept
+   tries again, and after three such verdicts it is left for the
+   maintainer. `rejected`: a run rejects the patch (for example, it fails
+   verify on a new seed) and nothing failed for infrastructure reasons; its
+   patch file is deleted from `main` in the same commit, and its id cannot
+   be used again. `promoted`: both runs beat the record by at least 1%, and
+   the patch is the new record. `valid_not_promoted`: valid, but not past
+   the record. Large jumps are promoted automatically, with no human review
+   first.
 
 The site is rebuilt after each Comment and Accept run.
 

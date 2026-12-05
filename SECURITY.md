@@ -70,8 +70,11 @@ submission.
   the sandbox the scoring uses. It holds no secret and a read-only token,
   and cannot push; but the `record` job trusts the `differential.json` it
   uploads. A program that escaped an evaluator there could forge that
-  result; the two sandboxed scores still decide the value. Such an
-  evaluator exploit is in scope for a report.
+  result, and might also upload or replace the `score-*` artifacts that
+  the `record` job reads by name in the same run, so the sandboxed scores
+  do not bound it. It still holds no secret and cannot push: the worst
+  case is a false entry in `results.jsonl` (a false record), which a
+  maintainer can correct. Such an escape is in scope for a report.
 - **Pinned tools.** Every action is pinned by commit SHA. In the
   workflows that run `main`'s copy, `cb` comes only from
   `scripts/get-cb.sh`, which checks the sha256 in `main`'s `cb.pin` before

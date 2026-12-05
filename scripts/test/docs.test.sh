@@ -18,7 +18,9 @@
 #   blocks    every fenced block (``` or ~~~, any info string) in README.md, CONTRIBUTING.md,
 #             SUBMITTING.md and PROMPT.md is fenced as ```sh, contains no '#', '<' or '>'
 #             (pasted into interactive zsh, '#' is no comment and '<'/'>' redirect) and parses
-#             with `bash -n` and `zsh -n`. README.md's blocks are SUBMITTING.md's, byte for byte.
+#             with `bash -n` and `zsh -n`; indented (4-space) code is refused there: write it
+#             fenced, or as inline code. README.md's blocks are SUBMITTING.md's first blocks, byte
+#             for byte, and include its set-up, guarded-line and after-editing blocks.
 #             SUBMITTING.md's set-up block ends in the guarded line, which is also a block of its
 #             own; its after-editing block keeps the guard and the score.json check. PROMPT.md
 #             has SUBMITTING.md's after-editing block and guarded line byte for byte, and its
@@ -27,7 +29,8 @@
 #             version, the site URL site.yml deploys to, every challenge and every [[upcoming]]
 #             slug in site.toml; README.md and CONTRIBUTING.md state the daily cap and window
 #             (submission.yml, daily-cap.sh); CONTRIBUTING.md gives the id regex scripts/ci/lib.sh
-#             checks; every "<Name> workflow" in the docs is a `name:` in .github/workflows/.
+#             checks; every name in "the X workflow" or "the X, Y and Z workflows" is a `name:`
+#             in .github/workflows/, with its case, or one of a few descriptive words.
 #   links     every relative Markdown link in the repository docs resolves to a path in the tree.
 #   private   no local path (/Users/, /home/, /private/tmp), e-mail address, "Task <n>",
 #             "Ruling <n>", "addendum" or "rehearsal transcript" in any checked doc.
@@ -297,6 +300,19 @@ if command -v zsh >/dev/null 2>&1; then have_zsh=true; fi
 for f in $BLOCK_DOCS; do
   [ -f "$f" ] || continue
   key=$(printf '%s' "$f" | tr '/.' '__')
+  # An indented code block: 4 spaces or a tab after a blank line, outside a fence.
+  if hits=$(awk "$FENCE"'
+      FNR == 1 { fence = 0; prev = "" }
+      {
+        fence_line()
+        if (!fence && !opening && !closing && prev ~ /^[ \t]*$/ && $0 ~ /^(    |\t)/ && $0 !~ /^[ \t]*$/)
+          printf "%d: %s\n", FNR, $0
+        prev = $0
+      }' "$f") && [ -n "$hits" ]; then
+    fail "blocks: $f has indented code (fence it as sh, or use inline code): $(printf '%s' "$hits" | head -n 1)"
+  else
+    ok "blocks: $f has no indented code"
+  fi
   n=$(extract_blocks "$f" "$T/b-$key")
   printf '%s\n' "$n" >"$T/count-$key"
   i=1
@@ -349,19 +365,19 @@ find_block() {
 rn=$(count "$rk") sn=$(count "$sk")
 if [ -f README.md ] && [ -f challenges/aiken-lms/SUBMITTING.md ]; then
   same=true
-  if [ "$rn" != "$sn" ] || [ "$sn" = 0 ]; then
+  if [ "$rn" = 0 ] || [ "$rn" -gt "$sn" ]; then
     same=false
   else
     i=1
-    while [ "$i" -le "$sn" ]; do
+    while [ "$i" -le "$rn" ]; do
       cmp -s "$T/b-$rk.$i" "$T/b-$sk.$i" || same=false
       i=$((i + 1))
     done
   fi
   if $same; then
-    ok "blocks: README.md's $rn blocks are SUBMITTING.md's, byte for byte"
+    ok "blocks: README.md's $rn blocks are SUBMITTING.md's first $rn, byte for byte"
   else
-    fail "blocks: README.md has $rn blocks, SUBMITTING.md $sn; they must be the same blocks, byte for byte"
+    fail "blocks: README.md's $rn blocks must be SUBMITTING.md's first $rn (of $sn), byte for byte"
   fi
 fi
 
@@ -393,6 +409,21 @@ if [ -f challenges/aiken-lms/SUBMITTING.md ]; then
     ok "blocks: SUBMITTING.md's after-editing block keeps the guard and the score.json check"
   else
     fail "blocks: SUBMITTING.md's after-editing block lost the ID line, the guard or the score.json check"
+  fi
+fi
+if [ -f README.md ]; then
+  for which in setup after; do
+    eval "num=\$$which"
+    if [ -n "$num" ] && [ -n "$(find_block "$rk" "$T/b-$sk.$num")" ]; then
+      ok "blocks: README.md has SUBMITTING.md's $which block"
+    else
+      fail "blocks: README.md lacks SUBMITTING.md's $which block"
+    fi
+  done
+  if [ -n "$(find_block "$rk" "$T/guard.sh")" ]; then
+    ok "blocks: README.md gives the guarded line as a block of its own"
+  else
+    fail "blocks: README.md does not give the guarded line as a block of its own"
   fi
 fi
 if [ -f challenges/aiken-lms/PROMPT.md ]; then
@@ -475,19 +506,36 @@ if [ -f CONTRIBUTING.md ]; then
 fi
 
 names=$(sed -n 's/^name: *//p' .github/workflows/*.yml | tr -d '"' | sort -u)
+# Words that may stand before "workflow(s)" without being a name.
+DESCRIPTIVE=' the this that these those each every any a an its their no which same other own two judging scoring '
+# "the X workflow", "the X and Y workflows", "the X, Y and Z workflows" (any case), one per line.
 # shellcheck disable=SC2086 # word splitting of the file list is intended
-used=$(cat $md_present /dev/null | tr '\n' ' ' | grep -oE '[A-Z][A-Za-z]+ workflows?([^A-Za-z]|$)' |
-  sed -E 's/ workflows?.*$//' | sort -u)
+cat $md_present /dev/null | tr '\n' ' ' | tr -s ' ' |
+  grep -oE "([A-Za-z]+, )*([A-Za-z]+ and )?[A-Za-z]+ [Ww]orkflows?([^A-Za-z]|$)" |
+  sed -E 's/ [Ww]orkflows?.*$//; s/, / /g; s/ and / /g' >"$T/wf-phrases"
+# A phrase whose last word is descriptive ("its cases and the workflows") names no workflow.
+: >"$T/wf-words"
+while IFS= read -r phrase; do
+  last=$(printf '%s' "${phrase##* }" | tr 'A-Z' 'a-z')
+  case $DESCRIPTIVE in *" $last "*) continue ;; esac
+  printf '%s\n' $phrase >>"$T/wf-words"
+done <"$T/wf-phrases"
+sort -u "$T/wf-words" -o "$T/wf-words"
 nw=0
-for w in $used; do
-  case $w in The | This | That | Each | Every | Any | A | An | Its | Their | No | Which) continue ;; esac
+while IFS= read -r w; do
   nw=$((nw + 1))
   if printf '%s\n' "$names" | grep -Fxq -- "$w"; then
     ok "facts: the $w workflow exists"
+  elif printf '%s\n' "$names" | grep -Fxiq -- "$w"; then
+    fail "facts: the docs write the '$w' workflow; its name is $(printf '%s\n' "$names" | grep -Fxi -- "$w")"
   else
-    fail "facts: the docs name a '$w' workflow; .github/workflows/ has: $(printf '%s' "$names" | tr '\n' ' ')"
+    lw=$(printf '%s' "$w" | tr 'A-Z' 'a-z')
+    case $DESCRIPTIVE in
+      *" $lw "*) ;;
+      *) fail "facts: the docs name a '$w' workflow; .github/workflows/ has: $(printf '%s' "$names" | tr '\n' ' ')" ;;
+    esac
   fi
-done
+done <"$T/wf-words"
 [ "$nw" -gt 0 ] || fail "facts: the docs name no workflow"
 
 # --- links -------------------------------------------------------------------------------------
