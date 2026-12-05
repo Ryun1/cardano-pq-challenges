@@ -32,7 +32,7 @@ headline = "Make quantum-safe signatures affordable on Cardano."
 params = "RFC 8554 · SHA-256 · H10 · W4"
 plain = [
   "Every Cardano wallet today proves ownership with a signature (Ed25519) that a large enough quantum computer could forge.",
-  "LMS is a different kind of signature, built only from hash functions, which quantum computers are not expected to break. Cardano smart contracts can already check one, but it's expensive: about 0.64 ₳ per check, and up to 39% of the compute one transaction allows.",
+  "LMS is a different kind of signature, built only from hash functions, which quantum computers are not expected to break. Cardano smart contracts can already check one, but it's expensive: the starting program costs about 0.64 ₳ per check and up to 39% of the compute one transaction allows.",
   "Your job: make that check cheaper, without ever accepting a bad signature. Every saving brings quantum-safe vaults and wallets on Cardano closer to practical.",
 ]
 diagram = """
