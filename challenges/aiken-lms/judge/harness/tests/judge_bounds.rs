@@ -33,7 +33,9 @@ fn kit() -> PathBuf {
 }
 
 /// A fresh challenge directory holding the kit's two run scripts, an empty
-/// `judge/bin/` and its own `tmp/` (the scripts' TMPDIR).
+/// `judge/bin/` and its own `tmp/` (the scripts' TMPDIR). aiken-lms's
+/// `verifier/run` first runs `verifier/source-check`; here it is a stub that
+/// passes (`source_check` replaces it), since these tests are about the judge.
 fn challenge(name: &str) -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("judge-bounds-{name}"));
     let _ = std::fs::remove_dir_all(&d);
@@ -50,7 +52,60 @@ fn challenge(name: &str) -> PathBuf {
     for script in ["verifier/run", "bench/run"] {
         std::fs::copy(kit().join(script), d.join(script)).unwrap();
     }
+    source_check(&d, "exit 0");
     d
+}
+
+/// `verifier/source-check` as a shell script with `body`.
+fn source_check(d: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = d.join("verifier/source-check");
+    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// aiken-lms: a source check that fails decides verify. Its JSON and status
+/// pass through `verifier/run` unchanged and the judge never runs; one that
+/// prints nothing, or exits with any other status, is infra.
+#[test]
+fn a_failed_source_check_is_the_verdict_and_the_judge_never_runs() {
+    let _g = serial();
+    let d = challenge("source-check");
+    let marker = d.join("judge-ran");
+    stub(
+        &d,
+        "verify",
+        &format!("touch '{}'; echo '{{\"ok\": true}}'", marker.display()),
+    );
+    let rejection = json!({"ok": false, "detail": "source-mismatch: x"});
+    for (body, want) in [
+        (
+            format!("echo '{rejection}'; exit 1"),
+            (1, rejection.clone()),
+        ),
+        (
+            "echo '{\"ok\": false, \"infra\": true, \"detail\": \"y\"}'; exit 2".to_string(),
+            (2, json!({"ok": false, "infra": true, "detail": "y"})),
+        ),
+        (
+            "exit 1".to_string(),
+            (
+                2,
+                json!({"ok": false, "infra": true, "detail": "verifier/run: verifier/source-check exited 1 and printed nothing"}),
+            ),
+        ),
+        (
+            "exit 3".to_string(),
+            (
+                2,
+                json!({"ok": false, "infra": true, "detail": "verifier/run: verifier/source-check exited 3"}),
+            ),
+        ),
+    ] {
+        source_check(&d, &body);
+        assert_eq!(run(&d, "verifier/run"), want, "source-check: {body}");
+        assert!(!marker.exists(), "the judge ran after: {body}");
+    }
 }
 
 /// `judge/bin/<bin>` as a shell script with `body`.
