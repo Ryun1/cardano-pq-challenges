@@ -84,7 +84,7 @@ if ! regular "$score" || ! jq -e 'type == "object"' "$score" >/dev/null 2>&1; th
   cb comment --gate "$gate" >"$T/body.md"
   printf '\n%s\n' "The score job failed; see the Submission run. Push again or ask the maintainer to re-run it." >>"$T/body.md"
   post "$T/body.md"
-  die "the Submission run left no score.json"
+  die "the Submission run left no score.json, or one that is not a JSON object"
 fi
 
 # 7. One attempt: re-gate on origin's main as just fetched, record, commit. Runs in a subshell

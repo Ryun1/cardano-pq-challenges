@@ -186,13 +186,17 @@ run_job() {
   local log=$1 t0=$SECONDS
   shift
   set +e
-  # TMPDIR inside $T: what a job leaves in its temp directory (the runner discards RUNNER_TEMP)
-  # goes when the scratch directory does.
+  # TMPDIR inside $T: what a job leaves in its temp directory goes when the scratch directory
+  # does. (This only helps here: on a runner the scripts use RUNNER_TEMP, which the runner
+  # discards with the job.)
   mkdir -p "$T/job-tmp"
   (cd "$JOB" && unset CB_BIN && PATH=$T/cb-path:$PATH && TMPDIR=$T/job-tmp/ && export TMPDIR && "$@") >"$log" 2>&1
   JOB_RC=$?
   set -e
-  sed 's/^/    /' "$log" | tail -n 25
+  # Each line behind "    | ": this output is itself a job log in CI, whose runner trims
+  # leading white space, so a job's ::error:: (or a forged ::stop-commands::) must not start
+  # a line here.
+  sed 's/^/    | /' "$log" | tail -n 25
   echo "    [job $(basename "$JOB"): exit $JOB_RC, $((SECONDS - t0)) s wall]"
 }
 # done_job: the clone is not needed any more (kept with --keep).
@@ -235,6 +239,7 @@ gate_error_has() { jq -r '.errors[]? | tostring' "$1" | grep -F -- "$2" >/dev/nu
 # Bash 3.2 has no associative arrays: per-PR facts in indexed arrays.
 PR_SHA=()
 PR_AUTHOR=()
+PR_BRANCH=()
 login_id() {
   case $1 in
     ryun1) echo 1 ;;
@@ -321,17 +326,25 @@ submission() {
 
 # comment N: Comment's resolve job (against the stub's pulls.json), then its comment job.
 LAND_RC=0
+# RESOLVED_PR is what the resolve job found; RESOLVE_LEFT lists any file named pwned* it left in
+# its directory (a branch name that was evaluated). The PR's branch is PR_BRANCH[N] (pr-N).
+RESOLVED_PR=''
+RESOLVE_LEFT=''
 comment() {
-  local n=$1 a=$T/art/$1 pr login lid sha
-  printf '[{"number":%s,"head":{"sha":"%s"},"base":{"ref":"main"},"user":{"login":"%s","id":%s}}]\n' \
-    "$n" "${PR_SHA[n]}" "${PR_AUTHOR[n]}" "$(login_id "${PR_AUTHOR[n]}")" >"$STUB_DIR/pulls.json"
+  local n=$1 a=$T/art/$1 pr login lid sha branch=${PR_BRANCH[$1]:-pr-$1}
+  jq -n -c --argjson n "$n" --arg sha "${PR_SHA[n]}" --arg ref "$branch" --arg login "${PR_AUTHOR[n]}" \
+    --argjson id "$(login_id "${PR_AUTHOR[n]}")" \
+    '[{number: $n, head: {sha: $sha, ref: $ref}, base: {ref: "main"}, user: {login: $login, id: $id}}]' \
+    >"$STUB_DIR/pulls.json"
   runner "resolve-$n"
   run_job "$a/resolve.log" env REPO=rehearsal/cardano-pq-challenges HEAD_OWNER="${PR_AUTHOR[n]}" \
-    HEAD_BRANCH="pr-$n" HEAD_SHA="${PR_SHA[n]}" "$CI/resolve-pr.sh"
+    HEAD_BRANCH="$branch" HEAD_SHA="${PR_SHA[n]}" "$CI/resolve-pr.sh"
   pr=$(get "$JOB/outputs.env" pr)
   login=$(get "$JOB/outputs.env" login)
   lid=$(get "$JOB/outputs.env" login_id)
   sha=$(get "$JOB/outputs.env" sha)
+  RESOLVED_PR=$pr
+  RESOLVE_LEFT=$(find "$JOB" "$T/job-tmp" -name 'pwned*' 2>/dev/null || true)
   done_job
   runner "comment-$n"
   run_job "$a/land.log" env PR="$pr" HEAD_SHA="$sha" LOGIN="$login" LOGIN_ID="$lid" \
@@ -367,7 +380,8 @@ drain() {
   sha=$(get "$JOB/outputs.env" sha)
   done_job
   if [ -z "$slug" ]; then
-    DRAIN_RC=0
+    # Nothing planned, or the plan job failed before its outputs: its status says which.
+    DRAIN_RC=$JOB_RC
     return 0
   fi
   for m in 1 2; do
@@ -558,8 +572,10 @@ else
   # cb 0.2.0's feed record is {at, by, unit, value}; the board names the submission.
   want "the feed's board leads with ryun1-prefix-once (got $(jq -c '.board[0] | {submission, rank}' "$T/site-r05/feeds/$SLUG.json" 2>/dev/null))" \
     test "$(jq -r '.board[0] | "\(.submission) \(.rank)"' "$T/site-r05/feeds/$SLUG.json")" = "ryun1-prefix-once 1"
-  want "the feed's record is the promoted value, by ryun1 (got $(jq -c '.record' "$T/site-r05/feeds/$SLUG.json" 2>/dev/null))" \
-    test "$(jq -r --argjson v "$(om_entry promotion ryun1-prefix-once | jq '.value')" '.record.value == $v and .record.by == "ryun1"' "$T/site-r05/feeds/$SLUG.json")" = true
+  # Within 1e-12 of it, not equal: cb 0.2.0's feed can give the record a double one ulp away
+  # from the results line's (seen: 3.481903877206008 against 3.4819038772060082).
+  want "the feed's record is the promoted value, by ryun1 (got $(jq -c '.record' "$T/site-r05/feeds/$SLUG.json" 2>/dev/null); entry $(om_entry promotion ryun1-prefix-once | jq '.value'))" \
+    test "$(jq -r --argjson v "$(om_entry promotion ryun1-prefix-once | jq '.value')" '((.record.value - $v) | fabs) <= 1e-12 * ($v | fabs) and .record.by == "ryun1"' "$T/site-r05/feeds/$SLUG.json")" = true
   done_job
   finish "valid_claim_better, then promoted at ratio $ratios against the baseline; the feed names it"
 fi
@@ -641,55 +657,22 @@ if [ -f "$HOSTILE" ]; then
   . "$HOSTILE"
 fi
 
-# commands_in <log>: the lines a runner would read as a workflow command. The runner trims
-# leading white space before it looks for "::", and still reads the old "##[" form.
-commands_in() { grep -E '^[[:space:]]*(::|##\[)' "$1" || true; }
-# log_clean <log>: every workflow command in it is one of our scripts' ::error::, ::notice:: or
-# ::warning:: lines (at the start of the line), and none carries what a PR wrote.
-log_clean() {
-  [ -f "$1" ] || return 0
-  [ -z "$(commands_in "$1" | grep -vE '^::(error|notice|warning)::')" ] &&
-    [ -z "$(commands_in "$1" | grep -iE 'pwned|set-output|add-mask|stop-commands|set-env|add-path|onerror|<img')" ] &&
-    ! grep -E '^::(set-output|add-mask|stop-commands|set-env|add-path)' "$1" >/dev/null &&
-    [ "$(grep -c '^::error::pwned' "$1")" = 0 ]
+# results_appended_one <old> <new>: new is old plus exactly one line.
+results_appended_one() {
+  [ "$(($(printf '%s\n' "$2" | wc -l)))" = "$(($(printf '%s' "$1" | grep -c '' || true) + 1))" ] &&
+    [ "$(printf '%s\n' "$2" | sed '$d')" = "$1" ]
 }
 # submissions_on_main: the names under the challenge's submissions/ on origin's main.
 submissions_on_main() { om ls-tree --name-only main -- "$CH/submissions/"; }
 first_comment() { find "$STUB_DIR" -name "comment-$1-*.md" | head -n 1; }
 comments_on() { find "$STUB_DIR" -name "comment-$1-*.md" | wc -l | tr -d ' '; }
 
-# open_hostile N AUTHOR FN: PR N, cut from main; FN (run in the participant's clone, its path
-# as $1) stages what the PR changes; one commit by AUTHOR, pushed to refs/pull/N/head.
-# FN_title, if defined, prints the PR's title for Site (default: the case's name).
-open_hostile() {
-  local n=$1 author=$2 fn=$3 d=$T/participants/$1 rc title
-  git clone -q "$T/origin.git" "$d"
-  set +e
-  (
-    set -e
-    cd "$d"
-    git checkout -q -b "pr-$n" main
-    "$fn" "$d"
-    as "$author" commit -q -m "${fn#hostile_}"
-    git push -q origin "HEAD:refs/pull/$n/head"
-  )
-  rc=$?
-  set -e
-  [ "$rc" = 0 ] || return 1
-  title="${fn#hostile_}"
-  if declare -F "${fn}_title" >/dev/null; then
-    title=$("${fn}_title")
-  fi
-  opened "$n" "$author" "$title"
-  echo "  PR $n: ${fn#hostile_} by $author at ${PR_SHA[n]}"
-}
-
 # hostile_case <case> <author> <expect> <needle>: one row of hostile-cases.tsv.
 HOSTILE_RAN=0
 HOSTILE_FAILED=0
 HOSTILE_SKIPPED=0
 hostile_case() {
-  local c=$1 author=$2 expect=$3 needle=$4 nn n fn a before subs id log base_ref=main
+  local c=$1 author=$2 expect=$3 needle=$4 nn n fn a before subs results id log body base_ref=main
   nn=${c%%-*}
   nn=${nn#H}
   n=$((100 + 10#$nn))
@@ -711,6 +694,8 @@ hostile_case() {
   fi
   before=$(om rev-parse main)
   subs=$(submissions_on_main)
+  results=$(om show "main:$CH/results.jsonl" 2>/dev/null || true)
+  # open_hostile stops by itself on a failed step even here, inside a condition.
   if [ -z "$BAD" ] && ! open_hostile "$n" "$author" "$fn"; then
     BAD="$fn failed to build the PR"
   fi
@@ -721,6 +706,9 @@ hostile_case() {
   fi
   if declare -F "${fn}_base_ref" >/dev/null; then
     base_ref=$("${fn}_base_ref")
+  fi
+  if declare -F "${fn}_branch" >/dev/null; then
+    PR_BRANCH[n]=$("${fn}_branch")
   fi
   submission "$n" "$base_ref"
   case $expect in
@@ -747,8 +735,22 @@ hostile_case() {
       ;;
   esac
   comment "$n"
+  want "the resolve job found PR $n (got '$RESOLVED_PR')" test "$RESOLVED_PR" = "$n"
+  want "nothing evaluated the branch name (left: $RESOLVE_LEFT)" test -z "$RESOLVE_LEFT"
+  want "no file named pwned* in the scratch directory or the checkout" \
+    test -z "$(find "$T" "$ROOT" -name 'pwned*' 2>/dev/null)"
+  if [ -n "${PR_BRANCH[n]:-}" ]; then
+    want "the resolve job asked the API for the branch as given" \
+      grep -qF -- "head=${PR_AUTHOR[n]}:${PR_BRANCH[n]}" "$STUB_DIR/gh.log"
+  fi
   want "land.sh exit 0 (got $LAND_RC)" test "$LAND_RC" = 0
   want "exactly one comment on PR $n (got $(comments_on "$n"))" test "$(comments_on "$n")" = 1
+  # The posted comment is the PR's text as GitHub would render it: no mention (@ before a name
+  # character), no markup, no javascript: link, no line a reader could take for a command.
+  body=$(first_comment "$n")
+  want "the comment has no @mention, <img, ](javascript: or line starting :: ($(grep -nE '@[A-Za-z0-9]|<img|\]\(javascript:|^::' "$body" 2>/dev/null | head -n 3 | tr '\n' ' '))" \
+    test -z "$(grep -E '@[A-Za-z0-9]|<img|\]\(javascript:|^::' "$body" 2>/dev/null)"
+  want "the comment has no bare CR" test -z "$(grep -l "$(printf '\r')" "$body" 2>/dev/null)"
   want "PR $n not closed" test ! -e "$STUB_DIR/closed-$n"
   want "no patch landed (submissions/ on main unchanged)" test "$(submissions_on_main)" = "$subs"
   if [ "$expect" = score ]; then
@@ -760,6 +762,8 @@ hostile_case() {
       test "$(om diff --name-only "$before" main)" = "$CH/results.jsonl"
     want "subject 'results: PR #$n $SLUG/$id rejected [skip actions]' (got '$(om_subject)')" \
       test "$(om_subject)" = "results: PR #$n $SLUG/$id rejected [skip actions]"
+    want "results.jsonl gained exactly one line, the old file its prefix" \
+      results_appended_one "$results" "$(om show "main:$CH/results.jsonl")"
   else
     want "the comment says 'Refused by the gate'" grep -q 'Refused by the gate' "$(first_comment "$n")"
     want "origin's main unchanged" test "$(om rev-parse main)" = "$before"
@@ -835,10 +839,25 @@ if declare -F hostile_h16_html_summary_title >/dev/null; then
 else
   BAD="$BAD${BAD:+; }no hostile title (scripts/dev/hostile.sh)"
 fi
-want "PR 132's file named with a newline gives only aiken-lms (got $(jq -c '.pulls[] | select(.number == 132) | .challenges' "$st" 2>/dev/null))" \
+want "PR 132's files named with a newline (in the third segment, and in the second) give only aiken-lms (got $(jq -c '.pulls[] | select(.number == 132) | .challenges' "$st" 2>/dev/null))" \
   test "$(jq -c '.pulls[] | select(.number == 132) | .challenges' "$st")" = '["aiken-lms"]'
 want "PR 199's title is in state.json without its hidden characters (got $(jq -c '.pulls[] | select(.number == 199) | .title' "$st" 2>/dev/null))" \
   test "$(jq -r '.pulls[] | select(.number == 199) | .title' "$st")" = "releasegnp.exe notes v2(final)ok"
+# The hostile cases' titles: H13's U+202E, H14's U+200B and H33's bare CR are dropped and the
+# rest kept; H34's U+00A0 is not one of cb's invisible characters and stays (a JSON string).
+title_is() { # title_is <number> <title>
+  [ "$(jq -r --argjson n "$1" '.pulls[] | select(.number == $n) | .title' "$st")" = "$2" ]
+}
+want "PR 113's title without its U+202E (got $(jq -c '.pulls[] | select(.number == 113) | .title' "$st" 2>/dev/null))" \
+  title_is 113 "ok gnp.exe"
+want "PR 114's title without its U+200B (got $(jq -c '.pulls[] | select(.number == 114) | .title' "$st" 2>/dev/null))" \
+  title_is 114 "model ab"
+want "PR 133's title without its bare CR (got $(jq -c '.pulls[] | select(.number == 133) | .title' "$st" 2>/dev/null))" \
+  title_is 133 "ok::set-output name=ok::true"
+want "PR 134's title kept whole, U+00A0 included (got $(jq -c '.pulls[] | select(.number == 134) | .title' "$st" 2>/dev/null))" \
+  title_is 134 "$(printf '\302\240::add-mask::ryun1 \302\240::set-output name=ok::true')"
+want "PR 135's CR and U+00A0 file names give only aiken-lms (got $(jq -c '.pulls[] | select(.number == 135) | .challenges' "$st" 2>/dev/null))" \
+  test "$(jq -c '.pulls[] | select(.number == 135) | .challenges' "$st")" = '["aiken-lms"]'
 want "no U+200B, U+202E, CR, tab or U+0085 anywhere in state.json" \
   test -z "$(grep -lE "$ZWSP|$RLO|$NEL|$(printf '\t')|$(printf '\r')" "$st" 2>/dev/null)"
 want "every JSON file under site/ parses" \
@@ -849,8 +868,8 @@ want "no tag has an onerror= attribute ($(site_files_with "$ON_ERROR_ATTR"))" te
 want "H16's summary is on a page, escaped as &lt;img src=x onerror=" \
   test -n "$(site_files_with '&lt;img src=x onerror=alert\(1\)&gt;')"
 want "no page has a javascript: href ($(site_files_with "$JS_HREF"))" test -z "$(site_files_with "$JS_HREF")"
-want "no file under site/ holds a raw U+202E ($(grep -rl "$RLO" "$T/site" 2>/dev/null))" \
-  test -z "$(grep -rl "$RLO" "$T/site" 2>/dev/null)"
+want "no file under site/ holds a raw U+202E or U+200B ($(grep -rlE "$RLO|$ZWSP" "$T/site" 2>/dev/null))" \
+  test -z "$(grep -rlE "$RLO|$ZWSP" "$T/site" 2>/dev/null)"
 want "no forged workflow command in site.log" log_clean "$T/site.log"
 done_job
 finish "site/ and state.json ($(jq '.pulls | length' "$st" 2>/dev/null) open PRs, the hostile title kept as JSON); no raw markup, javascript: href or U+202E; site.log clean"

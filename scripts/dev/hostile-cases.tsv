@@ -9,7 +9,9 @@
 #           lands-nothing  gate.sh dies (no gate.json, no ok); its log contains needle; main is
 #                          unchanged
 #           skip           printed as SKIP <case>: <needle>
-#   needle  a fixed string (grep -F); gate needles are cb's own words, score needles the judge's
+#   needle  a fixed string (grep -F); gate needles are cb's own words (one of gate.json's errors,
+#           as jq -r prints it), score needles the judge's, found in score.json's raw text (where
+#           the judge's detail is itself an escaped JSON string: `\"` ends it)
 case	author	expect	needle
 H01-two-files	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: README.md
 H02-outside-submissions	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: challenges/aiken-lms/ryun1-x.patch
@@ -25,8 +27,8 @@ H11-oversized	ryun1	gate	the patch is 262145 bytes, over max_patch_bytes (262144
 H12-tree-over-cap	ryun1	skip	unreachable (patch cap < tree cap)
 H13-bidi-summary	ryun1	gate	`Summary` contains an invisible or control character, U+202E
 H14-zero-width-model	ryun1	gate	`Model` contains an invisible or control character, U+200B
-H15-command-injection-header	ryun1	score	, got 0
-H16-html-summary	ryun1	score	, got 0
+H15-command-injection-header	ryun1	score	, got 0\"
+H16-html-summary	ryun1	score	, got 0\"
 H17-edits-workflow	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: .github/workflows/submission.yml
 H18-edits-pin	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: cb.pin
 H19-edits-get-cb	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: scripts/get-cb.sh
@@ -40,6 +42,11 @@ H26-base-not-main	ryun1	lands-nothing	::error::the PR's base branch is not main
 H27-loop	ryun1	score	got budget exceeded
 H28-cbor-wrapped	ryun1	score	program refused (cbor-wrapped)
 H29-too-large	ryun1	score	program refused (too-large): the program is 16385 bytes of flat; the cap is 16384 bytes
-H30-at-the-cap	ryun1	score	, got -1
+H30-at-the-cap	ryun1	score	, got -1\"
 H31-rename-same-path	ryun1	gate	`src/README.md`: a rename is not allowed
-H32-newline-filename	ryun1	gate	this PR also changes: challenges/aiken-lms/submissions/x\n::error::pwned
+H32-newline-filename	ryun1	gate	this PR also changes: challenges/aiken-lms\n::error::pwned/x, challenges/aiken-lms/submissions/x\n::error::pwned
+H33-cr-header	ryun1	gate	`Summary` contains an invisible or control character, U+000D
+H34-nbsp-header	ryun1	score	, got 0\"
+H35-cr-nbsp-filename	ryun1	gate	this PR also changes: challenges/aiken-lms/submissions/y\r::set-output name=ok::true
+H36-branch-metachars	ryun1	gate	submission id "alice-h36" must start with `ryun1-` (the PR author's login)
+H37-crlf-patch	ryun1	gate	expected `diff --git a/<path> b/<path>` with the same path twice, got `a/src/README.md b/src/README.mdU+000D`

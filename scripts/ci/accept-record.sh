@@ -9,8 +9,9 @@
 #
 # A missing claim is recorded as infra_failed. A promotion whose differential did not run
 # and agree has every valid claim turned into infra_failed with no value, so a landed program
-# is never promoted (or its value recorded) unless the Haskell evaluator agreed with ours. The one exception is the macOS rehearsal (CB_REHEARSAL=1 on Darwin, "ran": false),
-# where the Haskell executable cannot run.
+# is never promoted (or its value recorded) unless the Haskell evaluator agreed with ours. The
+# one exception is the macOS rehearsal (CB_REHEARSAL=1 on Darwin, "ran": false), where the
+# Haskell executable cannot run.
 # A rejected promotion's patch is deleted in the same commit as its verdict.
 set -euo pipefail
 here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)

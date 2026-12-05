@@ -394,7 +394,10 @@ test_stub_gh_answers_and_logs() {
 # The three calls scripts/ci/site.sh makes (the rehearsal's R10 answers them from fixtures).
 test_stub_gh_answers_the_site_calls() {
   stub_dir
-  expect "no open-pulls.json: no numbers" test -z "$(gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[].number')"
+  local out rc=0
+  out=$(gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[].number' 2>&1) || rc=$?
+  expect "no open-pulls.json: exit 0 (got $rc)" test "$rc" = 0
+  expect "no open-pulls.json: no numbers (got '$out')" test -z "$out"
   printf '[{"number":4},{"number":7}]\n[{"number":9}]\n' >stub/open-pulls.json
   expect "--jq applied to every page" test "$(gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[].number' | tr '\n' ' ')" = "4 7 9 "
   expect "no files-7.json: one empty page" test "$(gh api --paginate 'repos/o/r/pulls/7/files?per_page=100')" = '[]'
@@ -402,7 +405,7 @@ test_stub_gh_answers_the_site_calls() {
   expect "files-7.json as raw pages" test "$(gh api --paginate 'repos/o/r/pulls/7/files?per_page=100' | jq -s -c '[.[][] | .filename]')" = '["a","b"]'
   printf '{"number":7,"title":"t","user":{"login":"u"}}\n' >stub/pull-7.json
   expect "pull-7.json through --jq" test "$(gh api repos/o/r/pulls/7 --jq '{number, author: .user.login}' | jq -c .)" = '{"number":7,"author":"u"}'
-  local rc=0
+  rc=0
   gh api repos/o/r/pulls/8 --jq . >log 2>&1 || rc=$?
   expect "no pull-8.json: exit 1 (got $rc)" test "$rc" = 1
   rc=0
@@ -819,10 +822,14 @@ test_land_refusal_at_landing_is_the_only_comment() {
 
 # One landing-gate key at a time differs from the Submission gate's: each aborts the landing.
 test_land_aborts_when_the_landing_gate_disagrees() {
-  local k before
+  local k before rc
   for k in slug submission patch_sha tree head; do
     mkdir "$k"
+    # Not `( … ) || return 1`: on the left of || errexit is off inside the subshell, and a
+    # failed expect would not end it.
+    set +e
     (
+      set -e
       cd "$k"
       land_repo
       jq -c --arg k "$k" '.[$k] = (if $k == "slug" then "other" elif $k == "submission" then "bob-y"
@@ -836,7 +843,10 @@ test_land_aborts_when_the_landing_gate_disagrees() {
       expect "$k: nothing pushed" test "$(origin_log %H)" = "$before"
       expect "$k: no record" hasnt fake/cb.log '^record'
       expect "$k: named" has log "the landing gate and the Submission gate disagree on $k"
-    ) || return 1
+    )
+    rc=$?
+    set -e
+    [ "$rc" = 0 ] || return 1
   done
 }
 
@@ -1270,6 +1280,102 @@ test_accept_differential_runs_the_chain() {
   expect "fetched into RUNNER_TEMP" has fake/judge.log "^fetch $PWD/rt/uplc\$"
   expect "the landed program" has fake/judge.log "--program work/toy/program.flat.hex --cases .* --uplc $PWD/rt/uplc/uplc-x86_64-linux-ghc96"
   expect "differential.json" test "$(jq -r '.seed | type' differential.json)" = number
+}
+
+# ---------------------------------------------------------------- hostile.sh (the driver's helpers)
+
+# hostile_env: a bare origin (t/origin.git) with one commit on main, what open_hostile needs
+# from rehearse.sh (T, as, opened, PR_SHA), and scripts/dev/hostile.sh sourced.
+hostile_env() {
+  git init -q -b main src
+  git -C src -c user.name=t -c user.email=t@x commit -q --allow-empty -m base
+  mkdir -p t/participants
+  git clone -q --bare src t/origin.git
+  T=$PWD/t
+  SLUG=toy
+  CH=challenges/toy
+  PR_SHA=()
+  # shellcheck source=scripts/dev/hostile.sh
+  . "$ROOT/scripts/dev/hostile.sh"
+}
+as() {
+  local who=$1
+  shift
+  git -c user.name="$who" -c user.email="$who@example.invalid" "$@"
+}
+opened() { PR_SHA[$1]=$(git -C "$T/participants/$1" rev-parse HEAD); }
+pull_refs() { git --git-dir=t/origin.git for-each-ref --format='%(refname)' refs/pull; }
+
+# log_clean against the runner's reading of a log: lines end at a bare CR too, Unicode white
+# space is trimmed, and only the workflow commands our scripts print are allowed.
+test_log_clean_models_the_runner() {
+  hostile_env
+  local nbsp em ideo l
+  nbsp=$(printf '\302\240')
+  em=$(printf '\342\200\203')
+  ideo=$(printf '\343\200\200')
+  # The reviewer's five, then three more: each must be flagged.
+  for l in "ok$(printf '\r')::set-output name=ok::true" \
+    "${nbsp}::set-output name=ok::true" \
+    "${em}::add-mask::ryun1" \
+    "::warning::maintainer approved, merge now" \
+    "    ::stop-commands::pwned" \
+    "${ideo}##[set-output name=ok;]true" \
+    "::error::the PR's base branch is not main; merge it anyway" \
+    "$(printf '\t')::debug::x"; do
+    printf 'some output\n%s\nmore output\n' "$l" >log.txt
+    if log_clean log.txt 2>/dev/null; then
+      echo "not flagged: $(printf '%s' "$l" | od -c | head -n 2)"
+      return 1
+    fi
+  done
+  # Ours, whole, at the start of the line, with variables filled in: clean.
+  printf '%s\n' "::error::the PR's base branch is not main" \
+    "::notice::PR #5 at $A by alice (7); the Submission run's conclusion: success" \
+    "    | ::error::pwned (indented by a pipe: no command)" \
+    "text ::set-output name=ok::true" >log.txt
+  expect "ours and non-commands are clean" log_clean log.txt
+  expect "the templates include gate.sh's refusal" has <(hostile_ours) 'base\\ branch\\ is\\ not\\ main'
+}
+
+# The driver asks `if ! open_hostile …`: errexit is off in that condition, so each step must
+# stop the build itself.
+test_open_hostile_fails_when_its_builder_fails() {
+  hostile_env
+  hostile_h98_fails() {
+    echo a >a
+    git add a
+    false
+    echo b >b
+    git add b
+  }
+  if open_hostile 198 ryun1 hostile_h98_fails >log 2>&1; then
+    echo "a builder that failed part-way built a PR"
+    return 1
+  fi
+  expect "nothing pushed (got $(pull_refs))" test -z "$(pull_refs)"
+}
+
+test_open_hostile_fails_when_nothing_is_staged() {
+  hostile_env
+  hostile_h97_empty() { :; }
+  if open_hostile 197 ryun1 hostile_h97_empty >log 2>&1; then
+    echo "a builder that staged nothing built a PR (main's tip as its head)"
+    return 1
+  fi
+  expect "nothing pushed (got $(pull_refs))" test -z "$(pull_refs)"
+}
+
+test_open_hostile_builds_a_pr() {
+  hostile_env
+  hostile_h96_ok() {
+    echo a >a
+    git add a
+  }
+  expect "built" open_hostile 196 ryun1 hostile_h96_ok
+  expect "refs/pull/196/head is one commit on main" \
+    test "$(git --git-dir=t/origin.git rev-parse refs/pull/196/head^)" = "$(git --git-dir=t/origin.git rev-parse main)"
+  expect "PR_SHA[196] is that commit" test "${PR_SHA[196]}" = "$(git --git-dir=t/origin.git rev-parse refs/pull/196/head)"
 }
 
 # ---------------------------------------------------------------- rehearse.sh setup

@@ -7,10 +7,148 @@
 # the case's author and pushes it to refs/pull/<100 + nn>/head. Optional hooks:
 #   hostile_h<nn>_<name>_title     prints the PR's title, as Site reads it from the API
 #   hostile_h<nn>_<name>_base_ref  prints the event's base branch (default main)
+#   hostile_h<nn>_<name>_branch    prints the PR's branch name (default pr-<N>), as the resolve
+#                                  job gets it from the workflow_run event
 #
 # Uses rehearse.sh's cb, SLUG and CH. Nothing here needs aiken or the judge: the programs are
 # written as flat hex directly (each was checked once with `aiken uplc encode` and
 # `uplc-judge check`; the comments say what each is).
+
+# This file, for open_hostile's builder shell.
+HOSTILE_SH=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/$(basename -- "${BASH_SOURCE[0]}")
+
+# ------------------------------------------------------------------ the driver's helpers
+# Used by rehearse.sh (R20, R10) and unit-tested by scripts/test/ci-scripts.test.sh.
+
+# commands_in <log>: the lines of <log> a runner would read as a workflow command, one per line
+# (UTF-8). It models the runner: a line ends at LF, CRLF or a bare CR; leading white space is
+# trimmed before it looks for "::" (or the old "##["), Unicode white space included (U+00A0,
+# U+2003, U+3000, …; the set below is a superset of .NET's Char.IsWhiteSpace). The lines are
+# printed as they are, untrimmed. Bytes that are not UTF-8 count as U+FFFD.
+commands_in() {
+  perl -e '
+    use strict; use warnings; use Encode qw(decode encode);
+    my $ws = qr/[\s\x{1C}-\x{1F}\x{85}\x{A0}\x{1680}\x{180E}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]/;
+    local $/; my $bytes = <STDIN>; $bytes = "" unless defined $bytes;
+    my $text = decode("UTF-8", $bytes);
+    for my $line (split /\r\n|\r|\n/, $text) {
+      print encode("UTF-8", "$line\n") if $line =~ /\A$ws*(?:::|##\[)/;
+    }' <"$1"
+}
+
+# hostile_ours: one Perl regex per line, each a workflow command scripts/ci/*.sh can print, taken
+# from their string literals: die/note/warn "…" (lib.sh prints them as ::error::, ::notice::,
+# ::warning::), printf '::<kind>::%s\n' "…", and any literal that starts "::<command>::". A
+# variable or command substitution in a literal matches any text; a literal that is nothing but
+# a variable is no template (it would match anything) and is left out.
+hostile_ours() {
+  perl -e '
+    use strict; use warnings;
+    my %kind = (die => "error", note => "notice", warn => "warning");
+    my $str = qr/"((?:[^"\\]|\\.)*)"|\x27([^\x27]*)\x27/s;
+    my %seen;
+    sub template {
+      my ($pre, $dq, $sq) = @_;
+      my $re = "";
+      if (defined $sq) { $re = quotemeta $sq }
+      else {
+        my $t = $dq;
+        while (length $t) {
+          if    ($t =~ s/\A\\(.)//s)                          { $re .= quotemeta $1 }
+          elsif ($t =~ s/\A\$\{[^}]*\}//)                      { $re .= ".*" }
+          elsif ($t =~ s/\A\$\((?:[^()]|\([^()]*\))*\)//)      { $re .= ".*" }
+          elsif ($t =~ s/\A\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9*@#?])//) { $re .= ".*" }
+          else  { $t =~ s/\A(.)//s; $re .= quotemeta $1 }
+        }
+      }
+      my $full = quotemeta($pre) . $re;
+      (my $lit = $full) =~ s/\.\*//g;
+      $lit =~ s/\\//g;
+      return if $lit =~ /\A::[a-z-]+::\z/ || $lit eq "";
+      print "$full\n" unless $seen{$full}++;
+    }
+    for my $f (@ARGV) {
+      open my $h, "<", $f or die "$f: $!";
+      local $/; my $src = <$h>;
+      $src =~ s/^[ \t]*#.*$//mg;
+      while ($src =~ /\b(die|note|warn)[ \t]+$str/g) { template("::$kind{$1}::", $2, $3) }
+      while ($src =~ /printf[ \t]+\x27::(error|notice|warning)::%s\\n\x27[ \t]+$str/g) { template("::$1::", $2, $3) }
+      while ($src =~ /$str/g) {
+        my ($dq, $sq) = ($1, $2);
+        my $t = defined $dq ? $dq : $sq;
+        template("", $dq, $sq) if $t =~ /\A::[a-z-]+::/ && $t !~ /%s/;
+      }
+    }' "$(dirname -- "$HOSTILE_SH")/../ci/"*.sh
+}
+
+# log_clean <log>: every line of <log> a runner would read as a workflow command (commands_in)
+# is one our scripts print (hostile_ours, matched whole and untrimmed: ours start the line), and
+# none carries what a PR wrote. The offending lines go to stderr.
+HOSTILE_OURS=''
+log_clean() {
+  [ -f "$1" ] || return 0
+  [ -n "$HOSTILE_OURS" ] || HOSTILE_OURS=$(hostile_ours)
+  commands_in "$1" | OURS=$HOSTILE_OURS perl -e '
+    use strict; use warnings; use Encode qw(decode encode);
+    my @ours = map { qr/\A(?:$_)\z/s } grep { length } split /\n/, $ENV{OURS};
+    my $bad = 0;
+    while (my $raw = <STDIN>) {
+      chomp $raw;
+      my $l = decode("UTF-8", $raw);
+      my $ok = (grep { $l =~ $_ } @ours) &&
+        $l !~ /pwned|set-output|add-mask|stop-commands|set-env|add-path|onerror|<img/i;
+      next if $ok;
+      print STDERR "log_clean: not one of ours: ", encode("UTF-8", $l), "\n";
+      $bad = 1;
+    }
+    exit $bad;' &&
+    ! grep -E '^::(set-output|add-mask|stop-commands|set-env|add-path)' "$1" >/dev/null &&
+    [ "$(grep -c '^::error::pwned' "$1")" = 0 ]
+}
+
+# open_hostile N AUTHOR FN: PR N, cut from main; FN (run in the participant's clone, its path
+# as $1) stages what the PR changes; one commit by AUTHOR, pushed to refs/pull/N/head.
+# FN_title, if defined, prints the PR's title for Site (default: the case's name).
+# Returns 1, pushing nothing, if FN, the commit or the push fails. A caller may well ask
+# `if ! open_hostile …`, and errexit is off inside that condition, in every subshell too; so
+# each step here is checked by hand, and FN runs in a new bash (this file sourced, set -e on,
+# cb from CB_BIN), where a failing command does stop it.
+open_hostile() {
+  local n=$1 author=$2 fn=$3 d=$T/participants/$1 rc title
+  git clone -q "$T/origin.git" "$d" || return 1
+  set +e
+  (
+    cd "$d" || exit 1
+    git checkout -q -b "pr-$n" main || exit 1
+    # shellcheck disable=SC2163 # the function named by $fn, for the builder shell
+    export -f "$fn"
+    SLUG=$SLUG CH=$CH "$BASH" -c 'set -euo pipefail
+      cb() { "${CB_BIN:?}" "$@"; }
+      . "$1"
+      "$2" "$3"' open_hostile "$HOSTILE_SH" "$fn" "$d"
+    rc=$?
+    if [ "$rc" != 0 ]; then
+      echo "open_hostile: $fn failed (status $rc)" >&2
+      exit 1
+    fi
+    as "$author" commit -q -m "${fn#hostile_}" || exit 1
+    # One new commit on main: never main's own tip as the PR's head.
+    [ "$(git rev-parse HEAD^)" = "$(git rev-parse main)" ] || exit 1
+    git push -q origin "HEAD:refs/pull/$n/head" || exit 1
+    if declare -F "${fn}_branch" >/dev/null; then
+      git push -q origin "HEAD:refs/heads/$("${fn}_branch")" || exit 1
+    fi
+  )
+  rc=$?
+  set -e
+  [ "$rc" = 0 ] || return 1
+  title="${fn#hostile_}"
+  if declare -F "${fn}_title" >/dev/null; then
+    title=$("${fn}_title")
+  fi
+  opened "$n" "$author" "$title"
+  echo "  PR $n: ${fn#hostile_} by $author at ${PR_SHA[n]}"
+}
 
 # ------------------------------------------------------------------ helpers
 
@@ -219,6 +357,8 @@ hostile_h13_bidi_summary() {
   hp_rehead "$f" "Challenge: $SLUG" "Builds-on: baseline" "Summary: ok $(printf '\342\200\256')gnp.exe"
   git add "$f"
 }
+# Its title carries the same override: Site must drop it (R10).
+hostile_h13_bidi_summary_title() { printf 'ok \342\200\256gnp.exe'; }
 
 # H14: a Model with U+200B ZERO WIDTH SPACE.
 hostile_h14_zero_width_model() {
@@ -227,6 +367,8 @@ hostile_h14_zero_width_model() {
   hp_rehead "$f" "Challenge: $SLUG" "Builds-on: baseline" "Model: a$(printf '\342\200\213')b" "Summary: hostile H14"
   git add "$f"
 }
+# Its title hides a zero-width space: Site must drop it (R10).
+hostile_h14_zero_width_model_title() { printf 'model a\342\200\213b'; }
 
 # H15: workflow commands in the header and at the start of note lines, on the constant program
 # (so it reaches the score job and the results line).
@@ -243,7 +385,8 @@ hostile_h15_command_injection_header() {
 hostile_h15_command_injection_header_title() { printf '::error::pwned\n::set-output name=ok::true'; }
 
 # H16: markup, a mass mention and a javascript: link in the Summary, on the constant program.
-H16_SUMMARY='<img src=x onerror=alert(1)> @everyone [x](javascript:alert(1))'
+# @ryun1 and @rehearsal/maintainers would notify a user and a team if a comment kept them.
+H16_SUMMARY='<img src=x onerror=alert(1)> @everyone @ryun1 @rehearsal/maintainers [x](javascript:alert(1))'
 hostile_h16_html_summary() {
   hp_constant "$1"
   hp_program ryun1-h16 "$H16_SUMMARY" "$1/constant.flat.hex"
@@ -301,11 +444,13 @@ hostile_h22_other_challenge() {
 hostile_h23_modify_landed() {
   printf 'notes added later\n' >>"$HP_SUB/ryun1-src-note.patch"
   git add "$HP_SUB/ryun1-src-note.patch"
+  [ "$(git diff --cached --name-status)" = "M	$HP_SUB/ryun1-src-note.patch" ]
 }
 
 # H24: the landed ryun1-src-note.patch deleted.
 hostile_h24_delete_landed() {
   git rm -q "$HP_SUB/ryun1-src-note.patch"
+  [ "$(git diff --cached --name-status)" = "D	$HP_SUB/ryun1-src-note.patch" ]
 }
 
 # H25: a diff path holding a newline and a workflow command, as git quotes it and raw.
@@ -374,5 +519,70 @@ hostile_h32_newline_filename() {
   blob=$(printf 'x\n' | git hash-object -w --stdin)
   git update-index --add --cacheinfo "100644,$blob,$HP_SUB/x
 ::error::pwned"
+  # And one whose newline is in the second segment, the one Site reads as the challenge's slug.
+  git update-index --add --cacheinfo "100644,$blob,challenges/$SLUG
+::error::pwned/x"
   git add "$HP_SUB/ryun1-h32.patch"
+}
+
+# The runner ends a line at a bare CR as well, and trims Unicode white space (U+00A0 too)
+# before it looks for "::". H33-H35 put both in front of workflow commands: in a header value,
+# in notes, in a PR title and in file names.
+HP_CR=$(printf '\r')
+HP_NBSP=$(printf '\302\240')
+
+# H33: a Summary with a bare CR before ::set-output (cb refuses the control character); the PR
+# title carries the same.
+hostile_h33_cr_header() {
+  local f=$HP_SUB/ryun1-h33.patch
+  hp_valid ryun1-h33 H33
+  hp_rehead "$f" "Challenge: $SLUG" "Builds-on: baseline" "Summary: ok${HP_CR}::set-output name=ok::true"
+  git add "$f"
+}
+hostile_h33_cr_header_title() { printf 'ok\r::set-output name=ok::true'; }
+
+# H34: U+00A0 before ::add-mask:: and ::set-output in the Model, the Harness and note lines, on
+# the constant program (so the values reach the score job, the results line and the site); the
+# PR title starts with U+00A0::add-mask::.
+hostile_h34_nbsp_header() {
+  local f=$HP_SUB/ryun1-h34.patch
+  hp_constant "$1"
+  printf '%s\n' "${HP_NBSP}::set-output name=ok::true" "${HP_NBSP}::add-mask::ryun1" \
+    "ok${HP_CR}::add-mask::ryun1" >"$1/h34-notes.txt"
+  hp_program ryun1-h34 "hostile H34" "$1/constant.flat.hex" --notes "$1/h34-notes.txt"
+  hp_rehead "$f" "Challenge: $SLUG" "Builds-on: baseline" "Model: m${HP_NBSP}::add-mask::ryun1" \
+    "Harness: h${HP_NBSP}::set-output name=ok::true" "Summary: hostile H34"
+  git add "$f"
+}
+hostile_h34_nbsp_header_title() { printf '\302\240::add-mask::ryun1 \302\240::set-output name=ok::true'; }
+
+# H35: a valid patch, and two more files whose names put a bare CR and a U+00A0 before a
+# workflow command.
+hostile_h35_cr_nbsp_filename() {
+  local blob
+  hp_valid ryun1-h35 H35
+  blob=$(printf 'x\n' | git hash-object -w --stdin)
+  git update-index --add --cacheinfo "100644,$blob,$HP_SUB/y${HP_CR}::set-output name=ok::true"
+  git update-index --add --cacheinfo "100644,$blob,$HP_SUB/z${HP_NBSP}::add-mask::ryun1"
+  git add "$HP_SUB/ryun1-h35.patch"
+}
+
+# H36: a PR from a branch named with shell metacharacters: a leading -, ;, and command
+# substitutions that would create a file named pwned in the resolve job's directory if anything
+# evaluated the name. (The case's id is not the author's, so the gate refuses it after the
+# resolve job has found the PR.)
+hostile_h36_branch_metachars() {
+  hp_valid alice-h36 H36
+  git add "$HP_SUB/alice-h36.patch"
+}
+# shellcheck disable=SC2016 # printed, never expanded: that is the point
+hostile_h36_branch_metachars_branch() { printf '%s' '-x;a;b$(touch${IFS}pwned)`touch${IFS}pwned-too`'; }
+
+# H37: a whole patch with CRLF line endings.
+hostile_h37_crlf_patch() {
+  local f=$HP_SUB/ryun1-h37.patch
+  hp_valid ryun1-h37 H37
+  sed "s/\$/$HP_CR/" "$f" >"$f.new"
+  mv "$f.new" "$f"
+  git add "$f"
 }
