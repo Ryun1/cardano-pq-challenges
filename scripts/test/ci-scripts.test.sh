@@ -612,7 +612,8 @@ test_daily_cap_the_tenth_run_is_judged_even_after_the_eleventh_exists() {
 test_daily_cap_needs_the_run_id() {
   stub_dir
   seq 1 3 >stub/runs.txt
-  if REPO=o/r ACTOR=alice CAP=10 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1; then
+  # env -u: on a runner the test itself has a GITHUB_RUN_ID.
+  if env -u GITHUB_RUN_ID REPO=o/r ACTOR=alice CAP=10 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1; then
     echo "ran without GITHUB_RUN_ID"
     return 1
   fi
@@ -1244,17 +1245,20 @@ test_record_cuts_the_differential_detail() {
 }
 
 test_record_rehearsal_exception() {
+  local rc=0
   record_repo
   echo '{"ran":false,"ok":null,"detail":"not run"}' >diff/differential.json
   (
     cd job && CB_REHEARSAL=1 SLUG=toy ID=alice-x STAGE=promotion LANDING=$LANDING BY=alice BY_ID=7 PR=5 \
       RUNS=$PWD/../runs DIFFERENTIAL=$PWD/../diff/differential.json SHA=$(git rev-parse HEAD) \
       "$CI/accept-record.sh"
-  ) >log 2>&1
+  ) >log 2>&1 || rc=$?
   if [ "$(uname -s)" = Darwin ]; then
+    expect "exit 0 on macOS" test "$rc" = 0
     expect "passes on macOS" test "$(jq -r .status fake/run-1.json)" = valid
     expect "with a warning" has log '^::warning::differential not run (macOS rehearsal)$'
   else
+    expect "elsewhere it fails" test "$rc" != 0
     expect "elsewhere it records nothing" hasnt fake/cb.log '^record'
   fi
   : >fake/cb.log
