@@ -269,7 +269,8 @@ open_pr() {
 }
 # opened N AUTHOR TITLE: PR N's head is the participant clone's HEAD. Records it for the jobs
 # (PR_SHA, PR_AUTHOR, the stub's pr-N.json) and for Site (pull-N.json, and files-N.json: the
-# files the PR changes, by their exact names, which may hold any byte but NUL).
+# files the PR changes, by their exact names, which may hold any byte but NUL); R10 turns them
+# into the GraphQL pages Site's one query reads.
 opened() {
   local n=$1 author=$2 title=$3 d=$T/participants/$1 name
   PR_SHA[n]=$(git -C "$d" rev-parse HEAD)
@@ -799,29 +800,40 @@ JS_HREF='[Hh][Rr][Ee][Ff][[:space:]]*=[[:space:]]*["'"'"']?[[:space:]]*[Jj][Aa][
 RLO=$(printf '\342\200\256')
 
 begin R10 "Site: scripts/ci/site.sh (cb feed, then state.json from the open pull requests)"
-# The open PRs: every rehearsal PR not closed, over two pages as the API would page them.
+# The open PRs: every rehearsal PR not closed, as GraphQL response pages of 20 (the real shape:
+# data.repository.pullRequests.nodes with author.login and files.nodes[].path, first 20 files).
 # PR 199 exists only for Site: its title hides a right-to-left override (U+202E), a zero-width
 # space (U+200B), a bare CR, a tab and a C1 control (U+0085), which state.json must not keep
-# (site.sh drops what cb's is_invisible matches).
+# (site.sh drops what cb's is_invisible matches), and its author's account is deleted (null).
 ZWSP=$(printf '\342\200\213')
 NEL=$(printf '\302\205')
 jq -n --arg t "release${RLO}gnp.exe notes${ZWSP} v2	(final)${NEL}$(printf '\r')ok" \
-  '{number: 199, title: $t, user: {login: "mallory"}, created_at: "2026-12-05T00:00:00Z", draft: false}' \
+  '{number: 199, title: $t, user: null, created_at: "2026-12-05T00:00:00Z", draft: false}' \
   >"$STUB_DIR/pull-199.json"
 echo '[{"filename": "README.md"}]' >"$STUB_DIR/files-199.json"
 {
   for n in "${!PR_SHA[@]}"; do
-    [ -e "$STUB_DIR/closed-$n" ] || printf '{"number": %s}\n' "$n"
+    [ -e "$STUB_DIR/closed-$n" ] || echo "$n"
   done
-  printf '{"number": 199}\n'
-} | jq -s -c '.[0:20], .[20:]' >"$STUB_DIR/open-pulls.json"
-open_n=$(jq -s -c '[.[][] | .number] | sort' "$STUB_DIR/open-pulls.json")
+  echo 199
+} | while read -r n; do
+  jq -n -c --slurpfile p "$STUB_DIR/pull-$n.json" --slurpfile f "$STUB_DIR/files-$n.json" \
+    '$p[0] | {number, title, author: (if .user == null then null else {login: .user.login} end),
+      createdAt: .created_at, isDraft: .draft, files: {nodes: ($f[0] | map({path: .filename}) | .[0:20])}}'
+done | jq -s -c 'def page($more; $c): {data: {repository: {pullRequests:
+    {nodes: ., pageInfo: {hasNextPage: $more, endCursor: $c}}}}};
+  (.[0:20] | page(true; "c1")), (.[20:] | page(false; "c2"))' >"$STUB_DIR/graphql-pulls.json"
+open_n=$(jq -s -c '[.[].data.repository.pullRequests.nodes[].number] | sort' "$STUB_DIR/graphql-pulls.json")
+site_pages=$(jq -s 'length' "$STUB_DIR/graphql-pulls.json")
+# (Count calls, not lines: the logged query spans several lines.)
+gh_before=$(grep -c '^gh ' "$STUB_DIR/gh.log" || true)
 runner site
 # site.sh works from the checkout it sits in (it cds to its repository root), so this job runs
 # the copy in its clone, overwritten with this working tree's scripts/ci/ as every job runs them.
 cp "$CI"/*.sh "$JOB/scripts/ci/"
 run_job "$T/site.log" env SITE_URL=http://localhost/ REPO=rehearsal/cardano-pq-challenges GH_TOKEN=stub \
   "$JOB/scripts/ci/site.sh"
+site_gh_calls=$(($(grep -c '^gh ' "$STUB_DIR/gh.log" || true) - gh_before))
 [ ! -d "$JOB/site" ] || cp -R "$JOB/site" "$T/site"
 mkdir -p "$T/site"
 st=$T/site/state.json
@@ -829,6 +841,13 @@ want "site.sh exit 0 (got $JOB_RC; see the output above)" test "$JOB_RC" = 0
 want "site/index.html" test -f "$T/site/index.html"
 want "site/feeds/$SLUG.json" test -f "$T/site/feeds/$SLUG.json"
 want "the site names context.toml's metrics" grep -q 'Execution fee inside the example validator (mean)' "$T/site/challenges.json"
+# One gh call, the paginated GraphQL query, whatever the number of open PRs (on GitHub it is one
+# request per page of 100: here $site_pages pages of 20).
+want "site.sh made one gh call for $(jq 'length' <<<"$open_n") open PRs in $site_pages pages (got $site_gh_calls)" \
+  test "$site_gh_calls" = 1
+want "that call is the GraphQL query" test "$(grep '^gh ' "$STUB_DIR/gh.log" | tail -n 1 | cut -c1-25)" = "gh api graphql --paginate"
+want "PR 199's deleted author is null in state.json" \
+  test "$(jq -c '.pulls[] | select(.number == 199) | .author' "$st")" = null
 want "state.json has exactly generated_at and pulls (got $(jq -c 'keys' "$st" 2>/dev/null))" \
   test "$(jq -c 'keys' "$st")" = '["generated_at","pulls"]'
 want "state.json lists the open PRs $open_n (got $(jq -c '[.pulls[].number] | sort' "$st" 2>/dev/null))" \

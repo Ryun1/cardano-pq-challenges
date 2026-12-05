@@ -391,29 +391,97 @@ test_stub_gh_answers_and_logs() {
   expect "every call logged" test "$(wc -l <stub/gh.log | tr -d ' ')" = 8
 }
 
-# The three calls scripts/ci/site.sh makes (the rehearsal's R10 answers them from fixtures).
-test_stub_gh_answers_the_site_calls() {
+# The one call scripts/ci/site.sh makes: gh api graphql --paginate, answered in the real shape.
+SITE_QUERY='query=x pullRequests(states: [OPEN], first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } }'
+test_stub_gh_answers_the_site_query() {
   stub_dir
   local out rc=0
-  out=$(gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[].number' 2>&1) || rc=$?
-  expect "no open-pulls.json: exit 0 (got $rc)" test "$rc" = 0
-  expect "no open-pulls.json: no numbers (got '$out')" test -z "$out"
-  printf '[{"number":4},{"number":7}]\n[{"number":9}]\n' >stub/open-pulls.json
-  expect "--jq applied to every page" test "$(gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[].number' | tr '\n' ' ')" = "4 7 9 "
-  expect "no files-7.json: one empty page" test "$(gh api --paginate 'repos/o/r/pulls/7/files?per_page=100')" = '[]'
-  printf '[{"filename":"a"}]\n[{"filename":"b"}]\n' >stub/files-7.json
-  expect "files-7.json as raw pages" test "$(gh api --paginate 'repos/o/r/pulls/7/files?per_page=100' | jq -s -c '[.[][] | .filename]')" = '["a","b"]'
-  printf '{"number":7,"title":"t","user":{"login":"u"}}\n' >stub/pull-7.json
-  expect "pull-7.json through --jq" test "$(gh api repos/o/r/pulls/7 --jq '{number, author: .user.login}' | jq -c .)" = '{"number":7,"author":"u"}'
+  out=$(gh api graphql --paginate -f owner=o -f name=r -f "$SITE_QUERY" 2>&1) || rc=$?
+  expect "no graphql-pulls.json: exit 0 (got $rc)" test "$rc" = 0
+  expect "no graphql-pulls.json: one empty page" test "$(jq -c '.data.repository.pullRequests.nodes' <<<"$out")" = '[]'
+  printf '%s\n%s\n' '{"data":{"repository":{"pullRequests":{"nodes":[{"number":4}],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}}}' \
+    '{"data":{"repository":{"pullRequests":{"nodes":[{"number":9}],"pageInfo":{"hasNextPage":false,"endCursor":"c2"}}}}}' >stub/graphql-pulls.json
+  expect "every page" test "$(gh api graphql --paginate -f owner=o -f name=r -f "$SITE_QUERY" | jq -s -c '[.[].data.repository.pullRequests.nodes[].number]')" = '[4,9]'
+  : >stub/graphql-fail
   rc=0
-  gh api repos/o/r/pulls/8 --jq . >log 2>&1 || rc=$?
-  expect "no pull-8.json: exit 1 (got $rc)" test "$rc" = 1
+  gh api graphql --paginate -f owner=o -f name=r -f "$SITE_QUERY" >log 2>&1 || rc=$?
+  expect "graphql-fail: exit 1 (got $rc)" test "$rc" = 1
   rc=0
-  gh api repos/o/r/pulls/7 >log 2>&1 || rc=$?
-  expect "a pull without --jq is unexpected (got $rc)" test "$rc" = 99
+  gh api graphql --paginate -f owner=o -f name=r -f query=other >log 2>&1 || rc=$?
+  expect "another query is unexpected (got $rc)" test "$rc" = 99
   rc=0
-  gh api --paginate 'repos/o/r/pulls/x/files' >log 2>&1 || rc=$?
-  expect "a files call without a number is unexpected (got $rc)" test "$rc" = 99
+  gh api 'repos/o/r/pulls/7' --jq . >log 2>&1 || rc=$?
+  expect "the old per-pull REST call is unexpected (got $rc)" test "$rc" = 99
+}
+
+# ---------------------------------------------------------------- site.sh
+
+# site_page <hasNextPage> <endCursor> <node JSON>...: one GraphQL response page.
+site_page() {
+  local more=$1 cursor=$2
+  shift 2
+  jq -n -c --argjson more "$more" --arg c "$cursor" '{data: {repository: {pullRequests:
+    {nodes: $ARGS.positional | map(fromjson), pageInfo: {hasNextPage: $more, endCursor: $c}}}}}' --args "$@"
+}
+# site_node <number> <title> <login|null> <path>...
+site_node() {
+  local n=$1 t=$2 l=$3
+  shift 3
+  jq -n -c --argjson n "$n" --arg t "$t" --arg l "$l" '{number: $n, title: $t,
+    author: (if $l == "null" then null else {login: $l} end), createdAt: "2026-12-05T00:00:00Z",
+    isDraft: false, files: {nodes: ($ARGS.positional | map({path: .}))}}' --args "$@"
+}
+run_site() {
+  mkdir -p repo/scripts/ci
+  cp "$CI"/*.sh repo/scripts/ci/
+  (cd repo && SITE_URL=http://localhost/ REPO=o/r GH_TOKEN=x scripts/ci/site.sh) >log 2>&1
+}
+
+test_site_builds_state_from_one_query() {
+  stub_dir
+  fake_dir
+  {
+    site_page true c1 \
+      "$(site_node 3 "a$(printf '\342\200\256')b$(printf '\r')c" alice challenges/aiken-lms/submissions/alice-x.patch)" \
+      "$(site_node 5 deleted null challenges/aiken-lms/x 'challenges/bad$(id)/y' 'challenges/Upper/z' README.md)"
+    site_page false c2 "$(site_node 8 "t" "bob$(printf '\342\200\213')" "$(printf 'challenges/aiken-lms\n/evil')")"
+  } >stub/graphql-pulls.json
+  expect "exit 0" run_site
+  local st=repo/site/state.json
+  expect "one gh call, the GraphQL query (got $(grep -c '^gh ' stub/gh.log))" test "$(grep -c '^gh ' stub/gh.log)" = 1
+  expect "it is the paginated graphql call" has stub/gh.log '^gh api graphql --paginate -f owner=o -f name=r -f query='
+  expect "only generated_at and pulls" test "$(jq -c keys "$st")" = '["generated_at","pulls"]'
+  expect "both pages, in order (got $(jq -c '[.pulls[].number]' "$st"))" test "$(jq -c '[.pulls[].number]' "$st")" = '[3,5,8]'
+  expect "the keys of a pull" test "$(jq -c '.pulls[0] | keys' "$st")" = '["author","challenges","created_at","draft","number","title"]'
+  expect "title stripped of U+202E and CR (got $(jq -c '.pulls[0].title' "$st"))" test "$(jq -r '.pulls[0].title' "$st")" = abc
+  expect "a deleted account's author is null" test "$(jq -c '.pulls[1].author' "$st")" = null
+  expect "only slug-shaped challenges (got $(jq -c '.pulls[1].challenges' "$st"))" test "$(jq -c '.pulls[1].challenges' "$st")" = '["aiken-lms"]'
+  expect "login stripped of U+200B" test "$(jq -r '.pulls[2].author' "$st")" = bob
+  expect "a newline in the slug segment is no slug (got $(jq -c '.pulls[2].challenges' "$st"))" test "$(jq -c '.pulls[2].challenges' "$st")" = '[]'
+}
+
+test_site_fails_on_a_failed_or_malformed_query() {
+  stub_dir
+  fake_dir
+  : >stub/graphql-fail
+  if run_site; then
+    echo "a failed query did not fail site.sh"
+    return 1
+  fi
+  expect "no state.json after a failed query" test ! -e repo/site/state.json
+  unlink stub/graphql-fail
+  echo '{"errors":[{"message":"x"}]}' >stub/graphql-pulls.json
+  if run_site; then
+    echo "a page without data did not fail site.sh"
+    return 1
+  fi
+  expect "no state.json after a malformed page" test ! -e repo/site/state.json
+  expect "says so" has log 'malformed'
+  site_page false c "$(site_node 0 t u)" >stub/graphql-pulls.json
+  if run_site; then
+    echo "number 0 did not fail site.sh"
+    return 1
+  fi
 }
 
 # ---------------------------------------------------------------- resolve-pr.sh

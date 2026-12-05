@@ -7,6 +7,7 @@
 #   record   copies each --run file to $FAKE/run-<k>.json, appends a line to
 #            challenges/<slug>/results.jsonl and prints $FAKE/decision.json
 #   comment  prints "BODY <its arguments>"
+#   feed     --out DIR: writes DIR/index.html
 #   pending  prints $FAKE/pending-<slug>.json
 #   work     writes work/<slug>/program.flat.hex from $FAKE/program.hex
 set -euo pipefail
@@ -57,6 +58,11 @@ case $cmd in
     cat "$F/decision.json"
     ;;
   comment) printf 'BODY %s\n' "$*" ;;
+  feed)
+    [ "$1" = --out ] || exit 97
+    mkdir -p "$2"
+    echo '<!doctype html>' >"$2/index.html"
+    ;;
   pending) cat "$F/pending-$1.json" ;;
   work)
     mkdir -p "work/$1"

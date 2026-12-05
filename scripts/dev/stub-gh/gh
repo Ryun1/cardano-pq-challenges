@@ -9,13 +9,12 @@
 #   api -X GET repos/*/pulls ...  prints $STUB_DIR/pulls.json
 #   api --paginate repos/*/actions/workflows/submission.yml/runs...
 #                                 prints $STUB_DIR/runs.txt (one run id per line, as --jq would)
-#   api --paginate repos/*/pulls?state=open... --jq F
-#                                 F applied to $STUB_DIR/open-pulls.json (one or more JSON
-#                                 arrays, one per page), as gh applies --jq per page; nothing if
-#                                 there is no such file
-#   api --paginate repos/*/pulls/N/files...
-#                                 prints $STUB_DIR/files-N.json (raw JSON pages), else []
-#   api repos/*/pulls/N --jq F    F applied to $STUB_DIR/pull-N.json (exit 1 if there is none)
+#   api graphql --paginate -f owner=O -f name=N -f query=Q   (Q: the open pull requests)
+#                                 prints $STUB_DIR/graphql-pulls.json: one GraphQL response per
+#                                 page, in the real shape (data.repository.pullRequests.nodes,
+#                                 pageInfo), as gh --paginate prints them; one empty page if there
+#                                 is no such file. With $STUB_DIR/graphql-fail: exit 1, as gh
+#                                 does on an HTTP or GraphQL error.
 #   workflow run accept.yml ...   only logged
 # Anything else exits 99 with "stub gh: unexpected call".
 set -euo pipefail
@@ -60,28 +59,26 @@ case "${1:-} ${2:-}" in
   "api --paginate")
     case ${3:-} in
       repos/*/actions/workflows/submission.yml/runs*) cat "$dir/runs.txt" ;;
-      'repos/'*'/pulls?state=open'*)
-        [ $# -eq 5 ] && [ "$4" = --jq ] || unexpected "$@"
-        if [ -f "$dir/open-pulls.json" ]; then jq -r "$5" "$dir/open-pulls.json"; fi
-        ;;
-      repos/*/pulls/*/files*)
-        n=${3#repos/*/pulls/}
-        n=${n%%/files*}
-        [ $# -eq 3 ] && number "$n" || unexpected "$@"
-        if [ -f "$dir/files-$n.json" ]; then cat "$dir/files-$n.json"; else echo '[]'; fi
-        ;;
       *) unexpected "$@" ;;
     esac
     ;;
-  "api repos/"*)
-    n=${2##*/}
-    case $2 in repos/*/pulls/*) ;; *) unexpected "$@" ;; esac
-    [ $# -eq 4 ] && [ "$3" = --jq ] && number "$n" || unexpected "$@"
-    if [ ! -f "$dir/pull-$n.json" ]; then
-      echo "stub gh: no $dir/pull-$n.json (HTTP 404)" >&2
+  "api graphql")
+    [ $# -eq 9 ] && [ "$3" = --paginate ] && [ "$4" = -f ] && [ "$6" = -f ] && [ "$8" = -f ] ||
+      unexpected "$@"
+    case "$5 $7" in owner=?*' 'name=?*) ;; *) unexpected "$@" ;; esac
+    case $9 in
+      query=*'pullRequests(states: [OPEN], first: 100, after: $endCursor)'*'pageInfo { hasNextPage endCursor }'*) ;;
+      *) unexpected "$@" ;;
+    esac
+    if [ -e "$dir/graphql-fail" ]; then
+      echo 'gh: API rate limit exceeded (stub)' >&2
       exit 1
     fi
-    jq -r "$4" "$dir/pull-$n.json"
+    if [ -f "$dir/graphql-pulls.json" ]; then
+      cat "$dir/graphql-pulls.json"
+    else
+      echo '{"data":{"repository":{"pullRequests":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}'
+    fi
     ;;
   "workflow run")
     [ "${3:-}" = accept.yml ] || unexpected "$@"
