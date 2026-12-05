@@ -1,5 +1,5 @@
-# Lint, the docs test and the challenges' own tests with cb preflight, and the end-to-end
-# rehearsal.
+# Lint, the docs test, the challenges' own tests, and the end-to-end
+# rehearsal (which runs cb preflight, R01).
 # A fork PR's CI runs the PR's own copy of these files with a read-only token and no secrets:
 # that is the standard pull_request model, and it is why CI may run PR code. A submission PR
 # never triggers CI (paths-ignore). On the runner, the rehearsal runs the real Haskell
@@ -39,7 +39,8 @@ jobs:
       - run: scripts/test/docs.test.sh
         env:
           CB_REQUIRE_ZSH: "1"
-      - run: scripts/ci/check-challenges.sh
+      # cb preflight runs once per CI run, in the rehearsal (R01).
+      - run: scripts/ci/check-challenges.sh --no-preflight
   rehearsal:
     runs-on: ubuntu-24.04
     timeout-minutes: 75

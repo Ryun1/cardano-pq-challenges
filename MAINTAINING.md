@@ -111,7 +111,8 @@ reference it runs) decides scores. A change:
   run (dispatch it) judges it with the new judge.
 
 Run `scripts/ci/check-challenges.sh` before the pull request (CI's
-challenges job runs it too), and dispatch Preflight after the merge.
+challenges job runs it with `--no-preflight`, because the rehearsal's R01
+runs `cb preflight` in the same CI run), and dispatch Preflight after the merge.
 
 Never change `challenges/<slug>/baseline/`: every landed patch applies to
 it, and `cb work --from`, `cb score --against-record` and the landing gate

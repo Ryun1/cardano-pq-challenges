@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks every challenge (CI's challenges job; run it locally before a PR that touches one).
 #
-#   scripts/ci/check-challenges.sh
+#   scripts/ci/check-challenges.sh [--no-preflight]
 #
 # For each challenges/<slug>/, in judge/: `rustup toolchain install` (what rust-toolchain.toml
 # names), `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings`,
@@ -10,9 +10,23 @@
 # makes; the explicit build makes sure it exists before any test runs). Then, from the
 # repository root, `cb preflight <slug> --out preflight-out`.
 #
+# --no-preflight skips the `cb preflight` step: CI's challenges job passes it, because the
+# rehearsal (scripts/dev/rehearse.sh, R01) runs the same `cb preflight aiken-lms` in the same
+# CI run and asserts more of its result. Run it without the flag locally.
+#
 # Stops at the first failure. Needs rustup, cargo and the pinned cb (CB_BIN, or cb on PATH:
 # scripts/get-cb.sh).
 set -euo pipefail
+usage() {
+  echo "usage: scripts/ci/check-challenges.sh [--no-preflight]" >&2
+  exit 2
+}
+preflight=true
+case $# in
+  0) ;;
+  1) [ "$1" = --no-preflight ] || usage; preflight=false ;;
+  *) usage ;;
+esac
 here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/ci/lib.sh
 . "$here/lib.sh"
@@ -45,6 +59,11 @@ for dir in challenges/*/; do
   in_judge cargo clippy --locked --all-targets -- -D warnings
   in_judge cargo build --locked --release
   in_judge cargo test --locked --release
+  if ! $preflight; then
+    echo "=== $slug: cb preflight skipped (the rehearsal's R01 runs it)"
+    n=$((n + 1))
+    continue
+  fi
   echo "=== $slug: cb preflight"
   # Not lib.sh's cb(): with CB_BIN unset (cb on PATH from get-cb.sh), "${CB_BIN:-cb}" inside a
   # function named cb calls the function again. `command` skips functions.

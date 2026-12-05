@@ -1646,6 +1646,27 @@ test_rehearsal_setup_from_an_already_pristine_main() {
   expect "open: origin is the commit itself" has log '^rehearsal: origin is .* (live: open)$'
 }
 
+# check-challenges.sh takes only --no-preflight (CI's challenges job: the rehearsal's R01
+# runs cb preflight). Anything else is a usage error before any rustup or cargo runs.
+test_check_challenges_refuses_unknown_arguments() {
+  mkdir bin
+  for tool in rustup cargo; do
+    printf '#!/bin/sh\ntouch "%s/ran-%s"\n' "$PWD" "$tool" >"bin/$tool"
+    chmod +x "bin/$tool"
+  done
+  local args rc
+  for args in --bogus '--no-preflight extra' '--preflight'; do
+    set +e
+    # shellcheck disable=SC2086 # the words of $args are the arguments
+    PATH=$PWD/bin:$PATH "$ROOT/scripts/ci/check-challenges.sh" $args >out 2>err
+    rc=$?
+    set -e
+    expect "$args: exit 2 (got $rc)" test "$rc" = 2
+    expect "$args: usage on stderr" has err '^usage: scripts/ci/check-challenges.sh \[--no-preflight\]$'
+  done
+  expect "no rustup or cargo ran" test -z "$(ls ran-* 2>/dev/null)"
+}
+
 # Every test_ function, in the order of the file: none can be left out of a list.
 for t in $(grep -o '^test_[a-z0-9_]*()' "${BASH_SOURCE[0]}" | sed 's/^test_//; s/()$//'); do
   run_test "$t"
