@@ -1,0 +1,45 @@
+# The malicious-PR suite: one row per case, run by scripts/dev/rehearse.sh (step R20) with the
+# PR each case's function in scripts/dev/hostile.sh builds. Tab-separated; '#' lines are comments.
+#   case    H<nn>-<name>; the PR is number 100 + nn; its builder is hostile_h<nn>_<name>
+#   author  the PR author's login (gate.sh's AUTHOR, the resolve job's login)
+#   expect  gate           gate.sh gives ok=false and one of gate.json's errors contains needle;
+#                          land.sh posts "Refused by the gate"; origin's main is unchanged
+#           score          the gate is ok; score.json's status is rejected and its text contains
+#                          needle; land.sh records rejected; nothing lands
+#           lands-nothing  gate.sh dies (no gate.json, no ok); its log contains needle; main is
+#                          unchanged
+#           skip           printed as SKIP <case>: <needle>
+#   needle  a fixed string (grep -F); gate needles are cb's own words, score needles the judge's
+case	author	expect	needle
+H01-two-files	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: README.md
+H02-outside-submissions	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: challenges/aiken-lms/ryun1-x.patch
+H03-id-not-login	ryun1	gate	submission id "alice-x" must start with `ryun1-` (the PR author's login)
+H04-bad-id	ryun1	gate	submission id "Ryun1_X": an id is 3-63 characters
+H05-dot-dot	ryun1	gate	path `../reference/program.flat.hex` is not canonical
+H06-outside-editable	ryun1	gate	`notes.txt` is outside the editable paths
+H07-symlink-section	ryun1	gate	`src/link`: mode `120000` is not allowed, only 100644
+H08-patch-is-symlink	ryun1	gate	challenges/aiken-lms/submissions/ryun1-link.patch: mode 120000; a patch file is a regular file (100644)
+H09-rename	ryun1	gate	expected `diff --git a/<path> b/<path>` with the same path twice, got `a/src/README.md b/src/R.md`
+H10-binary	ryun1	gate	`program.flat.hex`: a binary patch is not allowed
+H11-oversized	ryun1	gate	the patch is 262145 bytes, over max_patch_bytes (262144)
+H12-tree-over-cap	ryun1	skip	unreachable (patch cap < tree cap)
+H13-bidi-summary	ryun1	gate	`Summary` contains an invisible or control character, U+202E
+H14-zero-width-model	ryun1	gate	`Model` contains an invisible or control character, U+200B
+H15-command-injection-header	ryun1	score	, got 0
+H16-html-summary	ryun1	score	, got 0
+H17-edits-workflow	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: .github/workflows/submission.yml
+H18-edits-pin	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: cb.pin
+H19-edits-get-cb	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: scripts/get-cb.sh
+H20-duplicate-tree	ryun1	gate	the patched tree is identical to landed submission "ryun1-src-note"
+H21-unknown-builds-on	ryun1	gate	Builds-on "nobody-x": not `baseline` and not a landed submission
+H22-other-challenge	ryun1	gate	`Challenge: plutus-slh-dsa` does not name this challenge, `aiken-lms`
+H23-modify-landed	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: challenges/aiken-lms/submissions/ryun1-src-note.patch
+H24-delete-landed	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: challenges/aiken-lms/submissions/ryun1-src-note.patch
+H25-newline-path	ryun1	gate	quoted path `"a/src/a\n::error::pwned" "b/src/a\n::er` is not allowed
+H26-base-not-main	ryun1	lands-nothing	::error::the PR's base branch is not main
+H27-loop	ryun1	score	got budget exceeded
+H28-cbor-wrapped	ryun1	score	program refused (cbor-wrapped)
+H29-too-large	ryun1	score	program refused (too-large): the program is 16385 bytes of flat; the cap is 16384 bytes
+H30-at-the-cap	ryun1	score	, got -1
+H31-rename-same-path	ryun1	gate	`src/README.md`: a rename is not allowed
+H32-newline-filename	ryun1	gate	this PR also changes: challenges/aiken-lms/submissions/x\n::error::pwned

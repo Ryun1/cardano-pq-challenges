@@ -337,6 +337,28 @@ test_stub_gh_answers_and_logs() {
   expect "every call logged" test "$(wc -l <stub/gh.log | tr -d ' ')" = 8
 }
 
+# The three calls scripts/ci/site.sh makes (the rehearsal's R10 answers them from fixtures).
+test_stub_gh_answers_the_site_calls() {
+  stub_dir
+  expect "no open-pulls.json: no numbers" test -z "$(gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[].number')"
+  printf '[{"number":4},{"number":7}]\n[{"number":9}]\n' >stub/open-pulls.json
+  expect "--jq applied to every page" test "$(gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[].number' | tr '\n' ' ')" = "4 7 9 "
+  expect "no files-7.json: one empty page" test "$(gh api --paginate 'repos/o/r/pulls/7/files?per_page=100')" = '[]'
+  printf '[{"filename":"a"}]\n[{"filename":"b"}]\n' >stub/files-7.json
+  expect "files-7.json as raw pages" test "$(gh api --paginate 'repos/o/r/pulls/7/files?per_page=100' | jq -s -c '[.[][] | .filename]')" = '["a","b"]'
+  printf '{"number":7,"title":"t","user":{"login":"u"}}\n' >stub/pull-7.json
+  expect "pull-7.json through --jq" test "$(gh api repos/o/r/pulls/7 --jq '{number, author: .user.login}' | jq -c .)" = '{"number":7,"author":"u"}'
+  local rc=0
+  gh api repos/o/r/pulls/8 --jq . >log 2>&1 || rc=$?
+  expect "no pull-8.json: exit 1 (got $rc)" test "$rc" = 1
+  rc=0
+  gh api repos/o/r/pulls/7 >log 2>&1 || rc=$?
+  expect "a pull without --jq is unexpected (got $rc)" test "$rc" = 99
+  rc=0
+  gh api --paginate 'repos/o/r/pulls/x/files' >log 2>&1 || rc=$?
+  expect "a files call without a number is unexpected (got $rc)" test "$rc" = 99
+}
+
 # ---------------------------------------------------------------- resolve-pr.sh
 
 # resolve: runs resolve-pr.sh for alice:feature at $A; outputs in ./out.
