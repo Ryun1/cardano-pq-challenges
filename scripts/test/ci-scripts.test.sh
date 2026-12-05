@@ -1646,8 +1646,9 @@ test_rehearsal_setup_from_an_already_pristine_main() {
   expect "open: origin is the commit itself" has log '^rehearsal: origin is .* (live: open)$'
 }
 
-# check-challenges.sh takes only --no-preflight (CI's challenges job: the rehearsal's R01
-# runs cb preflight). Anything else is a usage error before any rustup or cargo runs.
+# check-challenges.sh takes only `--skip-preflight SLUG` (CI's challenges job skips aiken-lms:
+# the rehearsal's R01 runs its cb preflight; every other challenge still runs it). Anything
+# else is a usage error before any rustup or cargo runs.
 test_check_challenges_refuses_unknown_arguments() {
   mkdir bin
   for tool in rustup cargo; do
@@ -1655,16 +1656,46 @@ test_check_challenges_refuses_unknown_arguments() {
     chmod +x "bin/$tool"
   done
   local args rc
-  for args in --bogus '--no-preflight extra' '--preflight'; do
+  for args in --bogus --no-preflight --skip-preflight '--skip-preflight Bad/slug' \
+    '--skip-preflight aiken-lms extra'; do
     set +e
     # shellcheck disable=SC2086 # the words of $args are the arguments
     PATH=$PWD/bin:$PATH "$ROOT/scripts/ci/check-challenges.sh" $args >out 2>err
     rc=$?
     set -e
     expect "$args: exit 2 (got $rc)" test "$rc" = 2
-    expect "$args: usage on stderr" has err '^usage: scripts/ci/check-challenges.sh \[--no-preflight\]$'
+    expect "$args: usage on stderr" has err '^usage: scripts/ci/check-challenges.sh \[--skip-preflight SLUG\]$'
   done
+  # A slug with a newline: a line-wise check would accept its first line.
+  set +e
+  PATH=$PWD/bin:$PATH "$ROOT/scripts/ci/check-challenges.sh" --skip-preflight $'aiken-lms\nx' >out 2>err
+  rc=$?
+  set -e
+  expect "a slug with a newline: exit 2 (got $rc)" test "$rc" = 2
   expect "no rustup or cargo ran" test -z "$(ls ran-* 2>/dev/null)"
+}
+
+# The judge checks run for every challenge either way; cb preflight is skipped for the named
+# slug only.
+test_check_challenges_skips_preflight_for_the_named_slug_only() {
+  mkdir bin
+  for tool in rustup cargo cb; do
+    printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$tool" "$PWD" >"bin/$tool"
+    chmod +x "bin/$tool"
+  done
+  local args
+  for args in '' '--skip-preflight aiken-lms' '--skip-preflight another-slug'; do
+    : >calls
+    # shellcheck disable=SC2086 # the words of $args are the arguments
+    PATH=$PWD/bin:$PATH CB_BIN=$PWD/bin/cb "$ROOT/scripts/ci/check-challenges.sh" $args >out 2>&1
+    expect "${args:-no flag}: the judge is built and tested" has calls '^cargo test --locked --release$'
+    if [ "$args" = '--skip-preflight aiken-lms' ]; then
+      expect "$args: no cb preflight" hasnt calls '^cb preflight'
+      expect "$args: says why" has out "aiken-lms: cb preflight skipped (the rehearsal's R01 runs it)"
+    else
+      expect "${args:-no flag}: cb preflight aiken-lms" has calls '^cb preflight aiken-lms --out preflight-out$'
+    fi
+  done
 }
 
 # Every test_ function, in the order of the file: none can be left out of a list.

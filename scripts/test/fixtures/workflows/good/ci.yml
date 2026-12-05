@@ -39,8 +39,8 @@ jobs:
       - run: scripts/test/docs.test.sh
         env:
           CB_REQUIRE_ZSH: "1"
-      # cb preflight runs once per CI run, in the rehearsal (R01).
-      - run: scripts/ci/check-challenges.sh --no-preflight
+      # aiken-lms's cb preflight runs in the rehearsal (R01); every other challenge's runs here.
+      - run: scripts/ci/check-challenges.sh --skip-preflight aiken-lms
   rehearsal:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
