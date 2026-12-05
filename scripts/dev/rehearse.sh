@@ -796,9 +796,21 @@ RLO=$(printf '\342\200\256')
 
 begin R10 "Site: scripts/ci/site.sh (cb feed, then state.json from the open pull requests)"
 # The open PRs: every rehearsal PR not closed, over two pages as the API would page them.
-for n in "${!PR_SHA[@]}"; do
-  [ -e "$STUB_DIR/closed-$n" ] || printf '{"number": %s}\n' "$n"
-done | jq -s -c '.[0:20], .[20:]' >"$STUB_DIR/open-pulls.json"
+# PR 199 exists only for Site: its title hides a right-to-left override (U+202E), a zero-width
+# space (U+200B), a bare CR, a tab and a C1 control (U+0085), which state.json must not keep
+# (site.sh drops what cb's is_invisible matches).
+ZWSP=$(printf '\342\200\213')
+NEL=$(printf '\302\205')
+jq -n --arg t "release${RLO}gnp.exe notes${ZWSP} v2	(final)${NEL}$(printf '\r')ok" \
+  '{number: 199, title: $t, user: {login: "mallory"}, created_at: "2026-12-05T00:00:00Z", draft: false}' \
+  >"$STUB_DIR/pull-199.json"
+echo '[{"filename": "README.md"}]' >"$STUB_DIR/files-199.json"
+{
+  for n in "${!PR_SHA[@]}"; do
+    [ -e "$STUB_DIR/closed-$n" ] || printf '{"number": %s}\n' "$n"
+  done
+  printf '{"number": 199}\n'
+} | jq -s -c '.[0:20], .[20:]' >"$STUB_DIR/open-pulls.json"
 open_n=$(jq -s -c '[.[][] | .number] | sort' "$STUB_DIR/open-pulls.json")
 runner site
 # site.sh works from the checkout it sits in (it cds to its repository root), so this job runs
@@ -825,6 +837,10 @@ else
 fi
 want "PR 132's file named with a newline gives only aiken-lms (got $(jq -c '.pulls[] | select(.number == 132) | .challenges' "$st" 2>/dev/null))" \
   test "$(jq -c '.pulls[] | select(.number == 132) | .challenges' "$st")" = '["aiken-lms"]'
+want "PR 199's title is in state.json without its hidden characters (got $(jq -c '.pulls[] | select(.number == 199) | .title' "$st" 2>/dev/null))" \
+  test "$(jq -r '.pulls[] | select(.number == 199) | .title' "$st")" = "releasegnp.exe notes v2(final)ok"
+want "no U+200B, U+202E, CR, tab or U+0085 anywhere in state.json" \
+  test -z "$(grep -lE "$ZWSP|$RLO|$NEL|$(printf '\t')|$(printf '\r')" "$st" 2>/dev/null)"
 want "every JSON file under site/ parses" \
   test -z "$(find "$T/site" -type f -name '*.json' -exec sh -c 'for f; do jq -e . "$f" >/dev/null 2>&1 || echo "$f"; done' sh {} +)"
 want "no page holds '<img src=x' ($(site_files_with '<img src=x'))" test -z "$(site_files_with '<img src=x')"
