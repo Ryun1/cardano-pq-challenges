@@ -1548,6 +1548,84 @@ test_open_hostile_builds_a_pr() {
   expect "PR_SHA[196] is that commit" test "${PR_SHA[196]}" = "$(git --git-dir=t/origin.git rev-parse refs/pull/196/head)"
 }
 
+# ---------------------------------------------------------------- preflight.sh
+
+# preflight_repo: ./repo holding scripts/ci/ and challenges/toy with a setup.sh that succeeds,
+# a judge/bin/cases that prints no cases and an empty judge/crosscheck/. Off a runner the
+# uplc and Koios steps fail and fake-cb answers `preflight` with exit 98: only the crosscheck
+# row is under test.
+preflight_repo() {
+  local c=repo/challenges/toy
+  mkdir -p repo/scripts/ci "$c/judge/bin" "$c/judge/crosscheck"
+  cp "$CI"/*.sh repo/scripts/ci/
+  printf '[challenge]\nslug = "toy"\n' >"$c/challenge.toml"
+  printf '#!/bin/sh\nexit 0\n' >"$c/setup.sh"
+  printf '#!/bin/sh\necho %s\n' "'{\"cases\":[]}'" >"$c/judge/bin/cases"
+  chmod 755 "$c/setup.sh" "$c/judge/bin/cases"
+}
+# ref_py <file>: a cross-check in judge/crosscheck/ that reads stdin, leaves $FAKE/ran-<file>
+# and agrees.
+ref_py() {
+  cat >"repo/challenges/toy/judge/crosscheck/$1" <<'PY'
+import os, sys
+sys.stdin.read()
+open(os.path.join(os.environ["FAKE"], "ran-" + os.path.basename(__file__)), "w").close()
+print('{"ok": true, "n": 0, "mismatches": []}')
+PY
+}
+# run_preflight: Preflight for toy in ./repo; its output in ./log, its exit status in ./rc.
+run_preflight() {
+  local rc=0
+  (cd repo && SLUG=toy scripts/ci/preflight.sh) >log 2>&1 || rc=$?
+  echo "$rc" >rc
+}
+ran_none() { ! ls fake/ran-* >/dev/null 2>&1; }
+
+test_preflight_crosscheck_runs_the_one_ref() {
+  fake_dir
+  preflight_repo
+  ref_py toy_ref.py
+  ref_py toy_mutants.py
+  run_preflight
+  expect "the crosscheck row ran toy_ref.py and passed" grep -Fxq \
+    '| crosscheck | `cases --seed 7 --set verify --raw \| toy_ref.py --check -` | 0 | passed |' \
+    repo/preflight-out/summary.md
+  expect "toy_ref.py ran" test -f fake/ran-toy_ref.py
+  expect "toy_mutants.py did not run" test ! -f fake/ran-toy_mutants.py
+  expect "crosscheck.json is the reference's report" test "$(jq -r .ok repo/preflight-out/crosscheck.json)" = true
+  expect "an ::error:: line" has log '^::error::preflight toy: failed:'
+  expect "crosscheck is not in the failed list" \
+    test -z "$(grep '^::error::preflight toy: failed:' log | grep crosscheck || true)"
+}
+
+test_preflight_crosscheck_skipped_without_a_ref() {
+  fake_dir
+  preflight_repo
+  ref_py toy_mutants.py
+  run_preflight
+  expect "the crosscheck row is skipped" grep -Fxq \
+    '| crosscheck | `*_ref.py --check` | - | skipped: no judge/crosscheck/*_ref.py |' \
+    repo/preflight-out/summary.md
+  expect "nothing ran" ran_none
+  expect "an ::error:: line" has log '^::error::preflight toy: failed:'
+  expect "crosscheck is not in the failed list" \
+    test -z "$(grep '^::error::preflight toy: failed:' log | grep crosscheck || true)"
+}
+
+test_preflight_crosscheck_fails_with_two_refs() {
+  fake_dir
+  preflight_repo
+  ref_py a_ref.py
+  ref_py b_ref.py
+  run_preflight
+  expect "the crosscheck row names both" grep -Fxq \
+    '| crosscheck | `*_ref.py --check` | - | failed: more than one judge/crosscheck/*_ref.py: a_ref.py b_ref.py |' \
+    repo/preflight-out/summary.md
+  expect "nothing ran" ran_none
+  expect "crosscheck is in the failed list" \
+    test -n "$(grep '^::error::preflight toy: failed:' log | grep -F ' crosscheck' || true)"
+}
+
 # ---------------------------------------------------------------- rehearse.sh setup
 
 # rehearsal_checkout <mode>: ./co, a checkout holding rehearse.sh, the stub gh and a draft

@@ -14,8 +14,9 @@
 #   diff-seed-1    scripts/ci/differential.sh on baseline/program.flat.hex, seed 1
 #                                                               differential-seed-1.json
 #   diff-fresh     the same with a fresh random seed            differential-fresh.json
-#   crosscheck     judge/bin/cases --seed 7 --set verify --raw | python3 -I lms_ref.py --check -
-#                  (skipped when judge/crosscheck/lms_ref.py does not exist)   crosscheck.json
+#   crosscheck     judge/bin/cases --seed 7 --set verify --raw | python3 -I <ref> --check -, with
+#                  <ref> the one judge/crosscheck/*_ref.py (none: skipped; more than one: failed,
+#                  none run)                                    crosscheck.json
 #   koios          judge/cost-model/check-koios.sh               koios.json
 # Each step's whole output is also in preflight-out/<step>.log (and in the job log, grouped).
 # A table of the steps and their outcomes goes to $GITHUB_STEP_SUMMARY, a row as each step ends
@@ -48,6 +49,16 @@ trap 'rm -rf "$tmpd"' EXIT
 
 seed=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')
 valid "$seed" "$RE_NUM" || die "could not draw a seed"
+
+# The challenge's cross-check: its judge/crosscheck/*_ref.py. nref counts them, ref is the
+# last one's path, refs their basenames (each after a space).
+nref=0 ref='' refs=''
+for f in "$j"/crosscheck/*_ref.py; do
+  [ -f "$f" ] || continue
+  nref=$((nref + 1))
+  ref=$f
+  refs="$refs ${f##*/}"
+done
 
 # Each s_* runs in a subshell with set -e; its stdout and stderr go to the log. A step that
 # writes a JSON file writes it itself.
@@ -83,12 +94,12 @@ s_diff_fresh() {
 }
 
 # The report is printed whatever the verdict; a failing `cases` (left of the pipe) is named as
-# such rather than read as lms_ref.py's mismatch.
+# such rather than read as the reference's mismatch.
 s_crosscheck() {
   local left right
   set +e
   "$j/bin/cases" --seed 7 --set verify --raw |
-    python3 -I "$j/crosscheck/lms_ref.py" --check - >"$OUT/crosscheck.json"
+    python3 -I "$ref" --check - >"$OUT/crosscheck.json"
   left=${PIPESTATUS[0]} right=${PIPESTATUS[1]}
   set -e
   cat "$OUT/crosscheck.json"
@@ -169,11 +180,16 @@ step fetch-uplc "fetch-uplc.sh" s_fetch_uplc
 step run-ci "run-ci.sh" s_run_ci
 step diff-seed-1 "differential.sh, seed 1" s_diff_seed_1
 step diff-fresh "differential.sh, seed $seed" s_diff_fresh
-if [ -f "$j/crosscheck/lms_ref.py" ]; then
-  step crosscheck "cases --seed 7 --set verify --raw \| lms_ref.py --check -" s_crosscheck
-else
-  row crosscheck 'lms_ref.py --check' - 'skipped: no judge/crosscheck/lms_ref.py'
-fi
+case $nref in
+  0) row crosscheck '*_ref.py --check' - 'skipped: no judge/crosscheck/*_ref.py' ;;
+  1) step crosscheck "cases --seed 7 --set verify --raw \| ${ref##*/} --check -" s_crosscheck ;;
+  *)
+    # Nothing is run: which reference is this challenge's is not for Preflight to guess.
+    echo "-- crosscheck: failed: more than one judge/crosscheck/*_ref.py:$refs"
+    row crosscheck '*_ref.py --check' - "failed: more than one judge/crosscheck/*_ref.py:$refs"
+    failed="$failed crosscheck"
+    ;;
+esac
 step koios "check-koios.sh" s_koios
 
 {
