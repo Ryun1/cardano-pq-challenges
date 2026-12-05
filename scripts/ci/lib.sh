@@ -75,20 +75,30 @@ runner_hygiene() {
   fi
 }
 
-# is_patch_mode <challenge.toml>: has a [submissions] table with mode = "patch".
+# is_patch_mode <challenge.toml>: has a [submissions] table with mode = "patch" (or 'patch':
+# TOML allows both quote styles). A file it cannot read is an error that ends the script, never
+# "not patch mode".
 is_patch_mode() {
-  awk '/^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[submissions\][[:space:]]*(#.*)?$/) }
-       s && /^[[:space:]]*mode[[:space:]]*=[[:space:]]*"patch"/ { f = 1 }
-       END { exit !f }' "$1"
+  local rc=0
+  [ -f "$1" ] && [ -r "$1" ] || die "is_patch_mode: cannot read $1"
+  awk -v q="'" '/^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[submissions\][[:space:]]*(#.*)?$/) }
+       s && $0 ~ ("^[[:space:]]*mode[[:space:]]*=[[:space:]]*(\"patch\"|" q "patch" q ")") { f = 1 }
+       END { exit (f ? 0 : 1) }' "$1" || rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) die "is_patch_mode: reading $1 failed (awk exit status $rc)" ;;
+  esac
 }
 
 # push_main <build_fn>: up to 5 attempts of: fetch origin's main, reset to it, run build_fn,
 # push HEAD to main. Never a merge or a rebase: every attempt rebuilds the commit from scratch
 # on the main it just fetched. Between attempts, 3-12 s of jitter.
 # A push reported as failed may still have landed (the ref moved, the answer was lost). So
-# after each fetch, if the commit of the previous failed push is on origin's main, that push
-# landed: push_main returns 0 with HEAD at that commit and does not build again (a rebuild
-# would re-gate against its own landing). The check is by commit id, which a push keeps.
+# after each fetch, if the commit of ANY earlier failed push is on origin's main (one may land
+# late, after the next attempt has built and failed), that push landed: push_main returns 0
+# with HEAD at that commit and does not build again (a rebuild would re-gate against its own
+# landing). The check is by commit id, which a push keeps.
 #
 # build_fn runs in a subshell under set -e, so any failing command aborts it, and nothing it
 # sets survives: it hands results back in files. It ends in one of three ways:
@@ -113,7 +123,7 @@ push_main() {
 
 # push_main_attempts <build_fn>: push_main's loop, run with set -e off.
 push_main_attempts() {
-  local fn=$1 i rc marker ours=''
+  local fn=$1 i rc marker tried=''
   marker=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/push-main.XXXXXX")
   for i in 1 2 3 4 5; do
     if [ "$i" -gt 1 ]; then
@@ -124,7 +134,7 @@ push_main_attempts() {
       ! git reset -q --hard origin/main; then
       continue
     fi
-    if push_main_landed "$ours"; then
+    if push_main_landed $tried; then
       rm -f "$marker"
       return 0
     fi
@@ -148,24 +158,28 @@ push_main_attempts() {
       rm -f "$marker"
       return 0
     fi
-    ours=$(git rev-parse HEAD)
+    tried="$tried $(git rev-parse HEAD)"
   done
   rm -f "$marker"
-  if git fetch -q origin +refs/heads/main:refs/remotes/origin/main && push_main_landed "$ours"; then
+  if git fetch -q origin +refs/heads/main:refs/remotes/origin/main && push_main_landed $tried; then
     return 0
   fi
   printf '::error::%s\n' "five pushes to main failed"
   return 1
 }
 
-# push_main_landed <commit>: <commit> (non-empty) is on origin's main as last fetched; then
-# HEAD is set to it.
+# push_main_landed <commit>...: the first of the commits (ids; none means no) that is on
+# origin's main as last fetched; HEAD is set to it.
 push_main_landed() {
-  if [ -z "$1" ] || ! git merge-base --is-ancestor "$1" refs/remotes/origin/main 2>/dev/null; then
-    return 1
-  fi
-  note "the push reported as failed landed: $1 is on main; not building again"
-  git reset -q --hard "$1"
+  local c
+  for c in "$@"; do
+    if git merge-base --is-ancestor "$c" refs/remotes/origin/main 2>/dev/null; then
+      note "the push reported as failed landed: $c is on main; not building again"
+      git reset -q --hard "$c"
+      return 0
+    fi
+  done
+  return 1
 }
 
 # nothing_to_push: inside a build_fn, ends it with "nothing to push" (status 2 alone could be

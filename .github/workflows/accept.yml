@@ -1,6 +1,6 @@
 # The drain: decides the oldest landed patch with no verdict, against the record as it stands.
 # One run at a time (never cancelled while running); each run decides one id, then dispatches the next.
-# Two scores with fresh seeds and the Haskell differential (Ruling 17) before cb record.
+# Two scores with fresh seeds and the Haskell differential (no promotion unless it agrees) before cb record.
 # Dispatch with baseline=<slug> once at launch to record the baseline.
 name: Accept
 on:

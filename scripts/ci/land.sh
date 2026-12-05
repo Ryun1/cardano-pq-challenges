@@ -29,6 +29,8 @@ valid "$conclusion" '^[a-z_]{1,20}$' || die "CONCLUSION is malformed"
 note "PR #$PR at $HEAD_SHA by $LOGIN ($LOGIN_ID); the Submission run's conclusion: $conclusion"
 
 T=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/land.XXXXXX")
+# The temp directory goes on any exit; the exit status is the script's.
+trap 'rm -rf "$T"' EXIT
 gate=$ARTIFACTS/gate/gate.json
 score=$ARTIFACTS/score/score.json
 
@@ -77,8 +79,8 @@ fi
 git fetch -q --no-tags origin "+refs/pull/$PR/head:refs/cb/head"
 [ "$(git rev-parse refs/cb/head)" = "$HEAD_SHA" ] || die "refs/pull/$PR/head moved since $HEAD_SHA was scored"
 
-# 6. No claim: say so on the PR, and fail.
-if ! regular "$score"; then
+# 6. No claim (no score.json, or one that is not a JSON object): say so on the PR, and fail.
+if ! regular "$score" || ! jq -e 'type == "object"' "$score" >/dev/null 2>&1; then
   cb comment --gate "$gate" >"$T/body.md"
   printf '\n%s\n' "The score job failed; see the Submission run. Push again or ask the maintainer to re-run it." >>"$T/body.md"
   post "$T/body.md"

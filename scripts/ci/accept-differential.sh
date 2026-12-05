@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Accept's differential job: the Haskell differential on a landed submission, before its
-# verdict (Ruling 17). Writes ./differential.json (scripts/ci/differential.sh); the record job
+# verdict (no promotion unless the Haskell evaluator agrees with ours). Writes ./differential.json (scripts/ci/differential.sh); the record job
 # turns every valid claim into infra_failed unless it says the differential ran and agreed.
 #
 # Env: SLUG ID (the plan job's outputs). RUNNER_TEMP (falls back to TMPDIR, for the rehearsal).

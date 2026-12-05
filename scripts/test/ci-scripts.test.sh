@@ -177,6 +177,22 @@ test_cb_runs_cb_bin() {
   expect "fake cb was called" has fake/cb.log '^comment --gate x$'
 }
 
+test_is_patch_mode_reads_both_quote_styles_and_fails_loudly() {
+  printf '[submissions]\nmode = "patch"\n' >dq.toml
+  printf "[submissions]\nmode = 'patch'\n" >sq.toml
+  printf '[submissions]\nmode = "pr"\n[other]\nmode = "patch"\n' >no.toml
+  expect "double quotes" bash -c '. "$1" && is_patch_mode dq.toml' _ "$CI/lib.sh"
+  expect "single quotes" bash -c '. "$1" && is_patch_mode sq.toml' _ "$CI/lib.sh"
+  expect "another table's mode is not it" bash -c '. "$1" && ! is_patch_mode no.toml' _ "$CI/lib.sh"
+  local rc
+  set +e
+  bash -c '. "$1" && if is_patch_mode missing.toml; then exit 0; else exit 7; fi' _ "$CI/lib.sh" >log 2>&1
+  rc=$?
+  set -e
+  expect "a missing file ends the script, not 'not patch mode' (got $rc)" test "$rc" = 1
+  expect "and says so" has log 'cannot read missing.toml'
+}
+
 # cb_on_path: ./cbpath/cb is the fake cb; the runner has no CB_BIN, only cb on PATH.
 cb_on_path() {
   mkdir -p cbpath
@@ -291,6 +307,44 @@ EOF
 b_count() {
   echo x >>../builds
   pm_build_adds ours
+}
+
+# late_git: ./late/git is git, except that push 1 reports failure without landing (yet), and
+# push 2 first lands push 1's commit, then really pushes (and fails: not a fast-forward).
+late_git() {
+  local real
+  real=$(command -v git)
+  mkdir -p late
+  cat >late/git <<EOF
+#!/bin/sh
+if [ "\$1" = push ]; then
+  n=\$(cat "$PWD/pushes" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n >"$PWD/pushes"
+  case \$n in
+    1) "$real" rev-parse HEAD >"$PWD/first"; echo "fatal: the remote end hung up unexpectedly" >&2; exit 128 ;;
+    2) "$real" push -q origin "\$(cat "$PWD/first"):refs/heads/main" || exit 9 ;;
+  esac
+fi
+exec "$real" "\$@"
+EOF
+  chmod 755 late/git
+}
+
+# Attempt 1 lands late, attempt 2 fails (not a fast-forward), attempt 3 must see attempt 1's
+# commit on main and succeed without building again.
+test_push_main_an_earlier_push_that_lands_late_is_success() {
+  pm_setup
+  late_git
+  local rc
+  set +e
+  (cd job && PATH=$PWD/../late:$PATH && . "$CI/lib.sh" && push_main b_count && git rev-parse HEAD >../head) >log 2>&1
+  rc=$?
+  set -e
+  expect "push_main returned 0 (got $rc)" test "$rc" = 0
+  expect "two pushes (got $(cat pushes))" test "$(cat pushes)" = 2
+  expect "two builds, no third (got $(wc -l <builds | tr -d ' '))" test "$(wc -l <builds | tr -d ' ')" = 2
+  expect "main is attempt 1's commit" test "$(git --git-dir=origin.git rev-parse main)" = "$(cat first)"
+  expect "HEAD is attempt 1's commit" test "$(cat head)" = "$(cat first)"
+  expect "says so" has log 'the push reported as failed landed'
 }
 
 test_push_main_a_lost_answer_is_success() {
@@ -467,6 +521,11 @@ gate_repo() {
     cd seed
     git checkout -q -b pr
     echo p >challenges/toy/submissions/alice-x.patch
+    # PR_EXTRA: the head also adds a second patch and edits challenge.toml.
+    if [ -n "${PR_EXTRA:-}" ]; then
+      echo o >challenges/toy/submissions/other.patch
+      echo '# edited by the PR' >>challenges/toy/challenge.toml
+    fi
     git add -A
     git commit -q -m pr
     git push -q origin HEAD:refs/pull/5/head
@@ -715,6 +774,37 @@ test_land_says_the_score_job_failed() {
   expect "no record" hasnt fake/cb.log '^record'
 }
 
+test_land_says_the_score_job_failed_on_a_malformed_score_json() {
+  land_repo
+  echo '{' >art/score/score.json
+  if run_land; then
+    echo "a malformed score.json did not fail the job"
+    return 1
+  fi
+  expect "the sentence" has stub/comment-5-1.md '^The score job failed; see the Submission run. Push again or ask the maintainer to re-run it.$'
+  expect "no record" hasnt fake/cb.log '^record'
+}
+
+# land.sh leaves no temp directory, whether it succeeds or fails, and keeps its exit status.
+test_land_removes_its_temp_directory() {
+  land_repo
+  mkdir tmp1 tmp2
+  local rc
+  set +e
+  (cd job && TMPDIR=$PWD/../tmp1 PR=5 HEAD_SHA=$PRHEAD LOGIN=alice LOGIN_ID=7 ARTIFACTS=$PWD/../art CONCLUSION=success "$CI/land.sh") >log 2>&1
+  rc=$?
+  set -e
+  expect "success exits 0 (got $rc)" test "$rc" = 0
+  expect "nothing left after success" test -z "$(ls -A tmp1)"
+  echo '{' >art/score/score.json
+  set +e
+  (cd job && TMPDIR=$PWD/../tmp2 PR=5 HEAD_SHA=$PRHEAD LOGIN=alice LOGIN_ID=7 ARTIFACTS=$PWD/../art CONCLUSION=success "$CI/land.sh") >log 2>&1
+  rc=$?
+  set -e
+  expect "a failure keeps its status 1 (got $rc)" test "$rc" = 1
+  expect "nothing left after failure" test -z "$(ls -A tmp2)"
+}
+
 test_land_refusal_at_landing_is_the_only_comment() {
   land_repo
   gate_json false >fake/gate-out.json
@@ -727,17 +817,41 @@ test_land_refusal_at_landing_is_the_only_comment() {
   expect "not closed" test ! -e stub/closed-5
 }
 
+# One landing-gate key at a time differs from the Submission gate's: each aborts the landing.
 test_land_aborts_when_the_landing_gate_disagrees() {
-  land_repo
-  sed "s/$A/$B/" fake/gate-out.json >g && mv g fake/gate-out.json # another tree
-  local before
-  before=$(origin_log %H)
-  if run_land; then
-    echo "a landing gate with another tree did not fail the job"
+  local k before
+  for k in slug submission patch_sha tree head; do
+    mkdir "$k"
+    (
+      cd "$k"
+      land_repo
+      jq -c --arg k "$k" '.[$k] = (if $k == "slug" then "other" elif $k == "submission" then "bob-y"
+        else "cccccccccccccccccccccccccccccccccccccccc" end)' fake/gate-out.json >g
+      mv g fake/gate-out.json
+      before=$(origin_log %H)
+      if run_land; then
+        echo "a landing gate with another $k did not fail the job"
+        return 1
+      fi
+      expect "$k: nothing pushed" test "$(origin_log %H)" = "$before"
+      expect "$k: no record" hasnt fake/cb.log '^record'
+      expect "$k: named" has log "the landing gate and the Submission gate disagree on $k"
+    ) || return 1
+  done
+}
+
+# The PR's head also adds another patch and edits challenge.toml; the gates (fake) say ok.
+# The landing commit holds exactly the results line and the one patch.
+test_land_lands_only_the_one_patch() {
+  PR_EXTRA=1 land_repo
+  expect "exit 0" run_land
+  expect "exactly results.jsonl and alice-x.patch (got $(git --git-dir=origin.git diff --name-only main~1 main | tr '\n' ' '))" \
+    test "$(git --git-dir=origin.git diff --name-only main~1 main | tr '\n' ' ')" = "challenges/toy/results.jsonl challenges/toy/submissions/alice-x.patch "
+  if git --git-dir=origin.git cat-file -e main:challenges/toy/submissions/other.patch 2>/dev/null; then
+    echo "other.patch landed"
     return 1
   fi
-  expect "nothing pushed" test "$(origin_log %H)" = "$before"
-  expect "no record" hasnt fake/cb.log '^record'
+  expect "challenge.toml unchanged" hasnt <(git --git-dir=origin.git show main:challenges/toy/challenge.toml) 'edited by the PR'
 }
 
 # ---------------------------------------------------------------- accept-plan.sh
@@ -883,6 +997,26 @@ test_record_promotion() {
   expect "claims passed as they were" test "$(jq -r .status fake/run-1.json)$(jq -r .status fake/run-2.json)" = validvalid
 }
 
+# accept-record.sh leaves no temp directory, on success or failure, and keeps its exit status.
+test_record_removes_its_temp_directory() {
+  record_repo
+  mkdir tmp1 tmp2
+  local rc
+  set +e
+  (export TMPDIR=$PWD/tmp1 && run_record promotion)
+  rc=$?
+  set -e
+  expect "success exits 0 (got $rc)" test "$rc" = 0
+  expect "nothing left after success" test -z "$(ls -A tmp1)"
+  echo '{"entry":{"status":"promoted"},"remove":"challenges/toy/results.jsonl"}' >fake/decision.json
+  set +e
+  (export TMPDIR=$PWD/tmp2 && run_record promotion)
+  rc=$?
+  set -e
+  expect "a refused remove fails with status 1 (got $rc)" test "$rc" = 1
+  expect "nothing left after failure" test -z "$(ls -A tmp2)"
+}
+
 test_record_baseline() {
   record_repo
   echo '{"slug":"toy","submission":"baseline","status":"valid","value":1}' >runs/score-1/score.json
@@ -911,6 +1045,7 @@ test_record_turns_valid_into_infra_failed_when_the_differential_disagrees() {
   expect "exit 0" run_record promotion
   expect "valid became infra_failed" test "$(jq -r .status fake/run-1.json)" = infra_failed
   expect "with the differential's reason" test "$(jq -r .reason fake/run-1.json)" = "differential: cpu 1 vs 2"
+  expect "and no value (got $(jq -c .value fake/run-1.json))" test "$(jq -c .value fake/run-1.json)" = null
   expect "a rejection stays" test "$(jq -r .status fake/run-2.json)" = rejected
 }
 
@@ -1175,6 +1310,8 @@ rehearsal_setup_in() {
   expect "$1: setup succeeded ($rc)" test "$rc" = 0
   expect "$1: the first line names the commit" has <(head -n 1 log) "^rehearsal: commit $rev (the commit to rehearse)"
   expect "$1: origin is that commit plus the open commit" has log '^rehearsal: origin is .* (rehearsal: open aiken-lms)$'
+  expect "$1: the second line says challenges/ is not clean, scripts/ is" \
+    has <(sed -n 2p log) '^rehearsal: working tree against [0-9a-f]\{12\}: scripts/ clean; challenges/ NOT clean (1 path(s) differ from the commit)$'
 }
 test_rehearsal_setup_from_a_detached_checkout() { rehearsal_setup_in detached; }
 test_rehearsal_setup_from_another_branch() { rehearsal_setup_in branch; }

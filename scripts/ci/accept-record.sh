@@ -8,8 +8,8 @@
 # Working directory: a full checkout of main whose origin can push (the deploy key).
 #
 # A missing claim is recorded as infra_failed. A promotion whose differential did not run
-# and agree has every valid claim turned into infra_failed (Ruling 17), so it cannot be
-# promoted. The one exception is the macOS rehearsal (CB_REHEARSAL=1 on Darwin, "ran": false),
+# and agree has every valid claim turned into infra_failed with no value, so a landed program
+# is never promoted (or its value recorded) unless the Haskell evaluator agreed with ours. The one exception is the macOS rehearsal (CB_REHEARSAL=1 on Darwin, "ran": false),
 # where the Haskell executable cannot run.
 # A rejected promotion's patch is deleted in the same commit as its verdict.
 set -euo pipefail
@@ -36,6 +36,8 @@ done
 note "score jobs: ${SCORE_RESULT:-unknown}; differential job: ${DIFFERENTIAL_RESULT:-unknown}"
 
 T=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/record.XXXXXX")
+# The temp directory goes on any exit; the exit status is the script's.
+trap 'rm -rf "$T"' EXIT
 regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
 
 # The claims.
@@ -77,6 +79,7 @@ if [ "$STAGE" = promotion ]; then
     for n in 1 2; do
       jq --arg d "$detail" 'if .status == "valid" then
           .status = "infra_failed"
+          | .value = null
           | .reason = ("differential: " + ($d | gsub("[[:cntrl:]]"; " ") | .[0:200]))
         else . end' "$T/r$n.json" >"$T/r$n.tmp"
       mv "$T/r$n.tmp" "$T/r$n.json"

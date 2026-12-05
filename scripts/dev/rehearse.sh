@@ -18,7 +18,10 @@
 # - origin is `git clone --bare` of this repository, its main set to the committed HEAD
 #   (whether HEAD is main, another branch or detached, as actions/checkout leaves a pull
 #   request's merge commit); a maintainer clone opens aiken-lms (status = "open") on it.
-#   Uncommitted changes are not in it. The first line names the commit.
+#   Uncommitted changes are not in it. The first line names the commit; the second says
+#   whether scripts/ and challenges/ in the working tree are clean against it (scripts/ci,
+#   rehearse.sh and the stub gh run from the working tree, so a dirty scripts/ means the
+#   transcript ran scripts that are not in that commit).
 # - The scripts under test are this working tree's scripts/ci/, run in each job's clone the
 #   way the workflow steps run them (working directory, environment, outputs file).
 # - Each job is a fresh clone of origin at main (or at the commit the workflow checks out).
@@ -126,6 +129,13 @@ if $setup_only; then
 else
   echo "rehearsal: commit $REV ($(git -C "$ROOT" log -1 --format=%s "$REV")); cb is $CB_BIN ($(cb --version)); scratch $T; $(uname -s) $(uname -m)"
 fi
+# worktree_state <dir>: "clean", or how many paths differ from HEAD (git status --porcelain).
+worktree_state() {
+  local n
+  n=$(git -C "$ROOT" status --porcelain -- "$1" | wc -l | tr -d ' ')
+  if [ "$n" = 0 ]; then echo clean; else echo "NOT clean ($n path(s) differ from the commit)"; fi
+}
+echo "rehearsal: working tree against ${REV:0:12}: scripts/ $(worktree_state scripts); challenges/ $(worktree_state challenges)"
 
 # ------------------------------------------------------------------ bookkeeping
 
@@ -506,8 +516,8 @@ want "(a) entry infra_failed, run 1 valid, run 2 infra_failed with no value (got
 want "(a) the record log says score job 2 failed" grep -q '^::warning::score job 2 failed or timed out' "$DRAIN/record.log"
 drain disagree
 want "(b) plan chose ryun1-src-note" test "$PLAN_ID/$PLAN_STAGE" = ryun1-src-note/promotion
-want "(b) entry infra_failed, both runs infra_failed (got $(om_entry promotion ryun1-src-note | jq -c '{status, runs: [.runs[] | .status]}'))" \
-  entry_is promotion ryun1-src-note '.status == "infra_failed" and ([.runs[] | .status] == ["infra_failed", "infra_failed"])'
+want "(b) entry infra_failed, both runs infra_failed with no value (got $(om_entry promotion ryun1-src-note | jq -c '{status, runs: [.runs[] | {status, value}]}'))" \
+  entry_is promotion ryun1-src-note '.status == "infra_failed" and ([.runs[] | [.status, .value]] == [["infra_failed", null], ["infra_failed", null]])'
 want "(b) the record log says the differential did not run and agree" grep -q '^::warning::the differential did not run and agree' "$DRAIN/record.log"
 drain full
 want "(c) plan chose ryun1-src-note" test "$PLAN_ID/$PLAN_STAGE" = ryun1-src-note/promotion
