@@ -1,0 +1,13 @@
+Challenge: aiken-lms
+Builds-on: baseline
+Summary: live check L2
+
+diff --git a/src/README.md b/src/README.md
+--- a/src/README.md
++++ b/src/README.md
+@@ -19,3 +19,5 @@
+ `out.hex` is then byte-identical to `../program.flat.hex`: 1,852 bytes of
+ flat, sha256 `631cbb95d7c36e95dbb86f6f70781db1e6f511043cd7286dfdd99124f5e02192`.
+ `../../reference/program.flat.hex` is the same program.
++
++Live check L2: a note that changes no program.
