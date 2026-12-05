@@ -184,3 +184,5 @@ The site is rebuilt after each Comment and Accept run.
 
 Licensed under Apache-2.0 ([`LICENSE`](LICENSE)); a submission is
 contributed under the same licence.
+
+Submissions are accepted without review.
