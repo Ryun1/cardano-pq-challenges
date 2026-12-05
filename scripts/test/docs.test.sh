@@ -9,22 +9,23 @@
 # a transcript, the flag check prints SKIP. zsh is optional unless CB_REQUIRE_ZSH=1.
 #
 # Checks:
-#   files     README.md, CONTRIBUTING.md, SECURITY.md, the PR template and the issue templates exist.
-#   commands  every command in those docs and in challenges/aiken-lms/{SUBMITTING,PROMPT}.md
-#             (fenced and indented code, and inline code) that starts with `cb ` or `scripts/`:
-#             each cb subcommand and flag exists (cb --help, cb <sub> --help) or was exercised
-#             (TRANSCRIPT); each scripts/ path is an executable file whose text names each flag
-#             (or, ending in /, a directory).
+#   files     README.md, AGENT.md, CONTRIBUTING.md, SECURITY.md, the PR template, the issue
+#             templates and challenges/aiken-lms/{SUBMITTING,PROMPT,RULES,SCORING,SAFETY}.md exist.
+#   commands  every command in those docs (fenced and indented code, and inline code) that starts
+#             with `cb ` or `scripts/`: each cb subcommand and flag exists (cb --help,
+#             cb <sub> --help) or was exercised (TRANSCRIPT); each scripts/ path is an executable
+#             file whose text names each flag (or, ending in /, a directory).
 #   blocks    every fenced block (``` or ~~~, any info string) in README.md, CONTRIBUTING.md,
 #             SUBMITTING.md and PROMPT.md is fenced as ```sh, contains no '#', '<' or '>'
 #             (pasted into interactive zsh, '#' is no comment and '<'/'>' redirect) and parses
-#             with `bash -n` and `zsh -n`; indented (4-space) code is refused there: write it
-#             fenced, or as inline code. README.md's blocks are SUBMITTING.md's first blocks, byte
-#             for byte, and include its set-up, guarded-line and after-editing blocks.
-#             SUBMITTING.md's set-up block ends in the guarded line, which is also a block of its
-#             own; its after-editing block keeps the guard and the score.json check. PROMPT.md
-#             has SUBMITTING.md's after-editing block and guarded line byte for byte, and its
-#             set-up block is SUBMITTING.md's without the fork and cd lines.
+#             with `bash -n` and `zsh -n`; or it is fenced as ```text: a prompt pasted into a
+#             coding agent, never into a shell, so not checked as shell. Indented (4-space) code
+#             is refused there: write it fenced, or as inline code. README.md, SUBMITTING.md and
+#             PROMPT.md each have, in their sh blocks, the lines that start
+#             `scripts/join.sh aiken-lms`, `cb score aiken-lms` and
+#             `cb submit aiken-lms --summary`, with the same text in all three (README.md's first
+#             line of each is the one the other two must carry), and none of the three contains
+#             `ID=yourlogin` (the old paste-an-id blocks).
 #   facts     README.md names the build-from-source command get-cb.sh prints for the pinned
 #             version, the site URL site.yml deploys to, every challenge and every [[upcoming]]
 #             slug in site.toml; README.md and CONTRIBUTING.md state the daily cap and window
@@ -51,8 +52,10 @@ if [ -n "$TRANSCRIPT" ] && [ ! -f "$TRANSCRIPT" ]; then
   exit 2
 fi
 
-REPO_DOCS="README.md CONTRIBUTING.md SECURITY.md MAINTAINING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/judge-bug.md .github/ISSUE_TEMPLATE/question.md .github/ISSUE_TEMPLATE/config.yml"
-CHALLENGE_DOCS="challenges/aiken-lms/SUBMITTING.md challenges/aiken-lms/PROMPT.md"
+REPO_DOCS="README.md AGENT.md CONTRIBUTING.md SECURITY.md MAINTAINING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/judge-bug.md .github/ISSUE_TEMPLATE/question.md .github/ISSUE_TEMPLATE/config.yml"
+CHALLENGE_DOCS="challenges/aiken-lms/SUBMITTING.md challenges/aiken-lms/PROMPT.md challenges/aiken-lms/RULES.md challenges/aiken-lms/SCORING.md challenges/aiken-lms/SAFETY.md"
+# The docs that say where the record is and how to build on a landed patch (facts).
+RECORD_DOCS="challenges/aiken-lms/SUBMITTING.md challenges/aiken-lms/PROMPT.md"
 BLOCK_DOCS="README.md CONTRIBUTING.md challenges/aiken-lms/SUBMITTING.md challenges/aiken-lms/PROMPT.md"
 
 N_OK=0 N_SKIP=0 FAILED=''
@@ -316,15 +319,23 @@ for f in $BLOCK_DOCS; do
   else
     ok "blocks: $f has no indented code"
   fi
+  : >"$T/sh-$key"
   n=$(extract_blocks "$f" "$T/b-$key")
   printf '%s\n' "$n" >"$T/count-$key"
   i=1
   while [ "$i" -le "$n" ]; do
     b=$T/b-$key.$i
-    if [ "$(cat "$b.info")" = sh ]; then
+    info=$(cat "$b.info")
+    if [ "$info" = text ]; then
+      # A prompt for a coding agent: never pasted into a shell, so not checked as shell.
+      ok "blocks: $f, block $i is fenced as text (a prompt, not shell)"
+      i=$((i + 1))
+      continue
+    fi
+    if [ "$info" = sh ]; then
       ok "blocks: $f, block $i is fenced as sh"
     else
-      fail "blocks: $f, block $i is fenced with info '$(cat "$b.info")', not exactly sh"
+      fail "blocks: $f, block $i is fenced with info '$info', not exactly sh (or text, for a prompt)"
     fi
     if grep -q '[#<>]' "$b"; then
       fail "blocks: $f, block $i contains '#', '<' or '>': $(grep '[#<>]' "$b" | head -n 1)"
@@ -347,110 +358,45 @@ for f in $BLOCK_DOCS; do
     else
       skip "blocks: $f, block $i: zsh -n" "zsh is not installed"
     fi
+    cat "$b" >>"$T/sh-$key"
     i=$((i + 1))
   done
 done
 
-rk=README_md sk=challenges_aiken-lms_SUBMITTING_md pk=challenges_aiken-lms_PROMPT_md
-count() { if [ -f "$T/count-$1" ]; then cat "$T/count-$1"; else echo 0; fi; }
-# find_block <key> <file>: the number of the first block of <key> equal to <file>, or nothing.
-find_block() {
-  local i=1 n
-  n=$(count "$1")
-  while [ "$i" -le "$n" ]; do
-    if cmp -s "$T/b-$1.$i" "$2"; then
-      echo "$i"
-      return
-    fi
-    i=$((i + 1))
-  done
+# The three entry lines, the same in README.md, SUBMITTING.md and PROMPT.md: README.md's first
+# sh-block line that is the prefix, or starts with it and a space, is the line the other two
+# must carry byte for byte (leading and trailing blanks aside).
+ENTRY_DOCS="README.md challenges/aiken-lms/SUBMITTING.md challenges/aiken-lms/PROMPT.md"
+# sh_lines <file>: the lines of the file's sh blocks, trimmed.
+sh_lines() {
+  local key
+  key=$(printf '%s' "$1" | tr '/.' '__')
+  if [ -f "$T/sh-$key" ]; then sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$T/sh-$key"; fi
 }
-rn=$(count "$rk") sn=$(count "$sk")
-if [ -f README.md ] && [ -f challenges/aiken-lms/SUBMITTING.md ]; then
-  same=true
-  if [ "$rn" = 0 ] || [ "$rn" -gt "$sn" ]; then
-    same=false
-  else
-    i=1
-    while [ "$i" -le "$rn" ]; do
-      cmp -s "$T/b-$rk.$i" "$T/b-$sk.$i" || same=false
-      i=$((i + 1))
-    done
+for prefix in 'scripts/join.sh aiken-lms' 'cb score aiken-lms' 'cb submit aiken-lms --summary'; do
+  want=$(sh_lines README.md | awk -v p="$prefix" '$0 == p || index($0, p " ") == 1 { print; exit }')
+  if [ -z "$want" ]; then
+    fail "blocks: README.md has no sh-block line starting '$prefix'"
+    continue
   fi
-  if $same; then
-    ok "blocks: README.md's $rn blocks are SUBMITTING.md's first $rn, byte for byte"
-  else
-    fail "blocks: README.md's $rn blocks must be SUBMITTING.md's first $rn (of $sn), byte for byte"
-  fi
-fi
-
-# SUBMITTING.md's blocks: set-up (forks), the guarded line alone, after-editing (cb patch).
-guard_line='[ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms'
-printf '%s\n' "$guard_line" >"$T/guard.sh"
-setup='' after=''
-i=1
-while [ "$i" -le "$sn" ]; do
-  if [ -z "$setup" ] && grep -q '^gh repo fork ' "$T/b-$sk.$i"; then setup=$i; fi
-  if [ -z "$after" ] && grep -q 'cb patch ' "$T/b-$sk.$i"; then after=$i; fi
-  i=$((i + 1))
-done
-if [ -f challenges/aiken-lms/SUBMITTING.md ]; then
-  if [ -n "$setup" ] && [ "$(tail -n 1 "$T/b-$sk.$setup")" = "$guard_line" ]; then
-    ok "blocks: SUBMITTING.md's set-up block ends in the guarded line"
-  else
-    fail "blocks: SUBMITTING.md has no set-up block ending in: $guard_line"
-  fi
-  if [ -n "$(find_block "$sk" "$T/guard.sh")" ]; then
-    ok "blocks: SUBMITTING.md gives the guarded line as a block of its own"
-  else
-    fail "blocks: SUBMITTING.md does not give the guarded line as a block of its own"
-  fi
-  if [ -n "$after" ] &&
-    [ "$(sed -n 1p "$T/b-$sk.$after")" = 'ID=yourlogin-short-name' ] &&
-    sed -n 2p "$T/b-$sk.$after" | grep -Fq '[ "$ID" != yourlogin-short-name ] && cb patch aiken-lms ' &&
-    grep -Fq -- "&& grep -q '^  \"status\": \"valid\"' score.json && git add " "$T/b-$sk.$after"; then
-    ok "blocks: SUBMITTING.md's after-editing block keeps the guard and the score.json check"
-  else
-    fail "blocks: SUBMITTING.md's after-editing block lost the ID line, the guard or the score.json check"
-  fi
-fi
-if [ -f README.md ]; then
-  for which in setup after; do
-    eval "num=\$$which"
-    if [ -n "$num" ] && [ -n "$(find_block "$rk" "$T/b-$sk.$num")" ]; then
-      ok "blocks: README.md has SUBMITTING.md's $which block"
+  for f in $ENTRY_DOCS; do
+    [ "$f" = README.md ] && continue
+    [ -f "$f" ] || continue
+    if sh_lines "$f" | grep -Fxq -- "$want"; then
+      ok "blocks: $f has README.md's line: $want"
     else
-      fail "blocks: README.md lacks SUBMITTING.md's $which block"
+      fail "blocks: $f lacks README.md's sh-block line, byte for byte: $want"
     fi
   done
-  if [ -n "$(find_block "$rk" "$T/guard.sh")" ]; then
-    ok "blocks: README.md gives the guarded line as a block of its own"
+done
+for f in $ENTRY_DOCS; do
+  [ -f "$f" ] || continue
+  if hits=$(grep -n 'ID=yourlogin' "$f"); then
+    fail "blocks: $f still has the old paste-an-id block (ID=yourlogin): $(printf '%s' "$hits" | head -n 1)"
   else
-    fail "blocks: README.md does not give the guarded line as a block of its own"
+    ok "blocks: $f has no ID=yourlogin"
   fi
-fi
-if [ -f challenges/aiken-lms/PROMPT.md ]; then
-  if [ -n "$after" ] && [ -n "$(find_block "$pk" "$T/b-$sk.$after")" ]; then
-    ok "blocks: PROMPT.md has SUBMITTING.md's after-editing block, byte for byte"
-  else
-    fail "blocks: PROMPT.md lacks SUBMITTING.md's after-editing block, byte for byte"
-  fi
-  if [ -n "$(find_block "$pk" "$T/guard.sh")" ]; then
-    ok "blocks: PROMPT.md gives the guarded line as a block of its own"
-  else
-    fail "blocks: PROMPT.md does not give the guarded line as a block of its own"
-  fi
-  if [ -n "$setup" ]; then
-    grep -v -e '^gh repo fork ' -e '^cd ' "$T/b-$sk.$setup" >"$T/setup-prompt.sh"
-  else
-    : >"$T/setup-prompt.sh"
-  fi
-  if [ -s "$T/setup-prompt.sh" ] && [ -n "$(find_block "$pk" "$T/setup-prompt.sh")" ]; then
-    ok "blocks: PROMPT.md's set-up block is SUBMITTING.md's without the fork and cd lines"
-  else
-    fail "blocks: PROMPT.md has no set-up block equal to SUBMITTING.md's without the fork and cd lines"
-  fi
-fi
+done
 
 # --- facts -------------------------------------------------------------------------------------
 if [ -f README.md ]; then
@@ -543,7 +489,7 @@ done <"$T/wf-words"
 [ "$nw" -gt 0 ] || fail "facts: the docs name no workflow"
 
 # What a newcomer must beat and may build on: the landed patches and `cb work --from`.
-for f in $CHALLENGE_DOCS; do
+for f in $RECORD_DOCS; do
   [ -f "$f" ] || continue
   for want in 'cb work aiken-lms --from' 'challenges/aiken-lms/submissions/' 'results.jsonl' '--against-record'; do
     if tr '\n' ' ' <"$f" | tr -s ' ' | grep -Fq -- "$want"; then

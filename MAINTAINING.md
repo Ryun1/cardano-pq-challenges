@@ -149,6 +149,7 @@ Launch it as above. Before that, know what is still single-challenge:
   adds its build and tests to it.
 - `scripts/dev/rehearse.sh` rehearses aiken-lms only (its slug is fixed in
   the script), and `scripts/test/docs.test.sh` checks aiken-lms's
-  `SUBMITTING.md` and `PROMPT.md` only.
+  `SUBMITTING.md`, `PROMPT.md`, `RULES.md`, `SCORING.md` and `SAFETY.md`
+  only.
 - The daily limit counts an account's Submission runs across all
   challenges.

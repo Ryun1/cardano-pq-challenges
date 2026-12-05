@@ -3,7 +3,10 @@
 Most contributions here are submissions to a challenge. Each challenge's
 `SUBMITTING.md` says how to make one, step by step
 ([`challenges/aiken-lms/SUBMITTING.md`](challenges/aiken-lms/SUBMITTING.md)
-for aiken-lms); this file gives the rules that apply to all of them.
+for aiken-lms), and its `RULES.md` gives its rules
+([`challenges/aiken-lms/RULES.md`](challenges/aiken-lms/RULES.md)); a coding
+agent also follows [`AGENT.md`](AGENT.md). This file gives the rules that
+apply to all of them.
 
 ## Submissions
 
@@ -14,18 +17,18 @@ for aiken-lms); this file gives the rules that apply to all of them.
   you give them.
 - **One patch per pull request, and nothing else.** A submission pull
   request adds exactly one file, `challenges/<slug>/submissions/<id>.patch`,
-  written by `cb patch`. The gate refuses a pull request that adds, changes
+  written by `cb submit`. The gate refuses a pull request that adds, changes
   or deletes any other file. To submit another idea, open another pull
-  request with a new id.
+  request with a new id (`cb submit` with `--id`).
 - **The id** matches `[a-z0-9][a-z0-9-]{2,62}` and starts with your GitHub
   login in lower case and `-`, for example `alice-prefix-once`. An id is
   used once: an id that has landed on `main`, or has a promotion entry in
   `results.jsonl`, cannot be submitted again, even after its patch was
   removed.
-- **Check it first** with
-  `cb score aiken-lms --patch "challenges/aiken-lms/submissions/$ID.patch"`
-  (with `ID` set to your id): it runs the same verify and score as the
-  judging workflows, and writes `score.json`.
+- **Check it first** with `cb score aiken-lms`: it scores your
+  `work/aiken-lms/` with the same verify and score as the judging
+  workflows, and writes `score.json`. `cb submit` scores it again and stops
+  unless it is valid.
 - **The pinned cb.** A pull request is gated and scored with the `cb` that
   `cb.pin` names on `main` when its Submission run starts. It is not
   re-run when `main` changes: pushing again gates and scores it again on
@@ -36,8 +39,9 @@ for aiken-lms); this file gives the rules that apply to all of them.
   If Accept later rejects it, its file is deleted from `main` and the id
   still cannot be used again.
 - **Limits.** Only an account's first 10 Submission runs in any 24 hours
-  are judged; later ones are refused and still count. See "How judging
-  works" in [`README.md`](README.md).
+  are judged; later ones are refused and still count. See
+  [`challenges/aiken-lms/SCORING.md`](challenges/aiken-lms/SCORING.md) for
+  how a submission goes from pull request to record.
 
 ## Other changes
 
