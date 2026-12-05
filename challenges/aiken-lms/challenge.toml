@@ -2,7 +2,7 @@
 slug      = "aiken-lms"
 family    = "resource"
 direction = "maximise"
-status    = "draft"          # draft | open | closed
+status    = "open"           # draft | open | closed
 kit       = "uplc"
 runner    = "ubuntu-24.04"   # pinned image
 
