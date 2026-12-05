@@ -167,11 +167,12 @@ valid ACVP `sigVer` case is pure with an empty context;
 candidate's (see "Scoring" below): per run, the execution fee plus 15
 lovelace per byte of the program wrapped once as a CBOR bytestring. The
 reference is the baseline. A submission must beat the record by at least
-2.5% (`min_improvement_bips = 250`). That is twice the noise measured on
-one program: the spike's optimised variant scored between 2.3176 and
-2.3297 over ten seeds (1001 to 1010), a spread of 120 bips, because the
-number of chain steps varies by signature and the reference pays far more
-per step than an optimised program. `fits_tx` is reported, never ranked.
+2.5% (`min_improvement_bips = 250`). That is about five times the noise
+measured on one program: the spike's optimised variant scored between
+2.3176 and 2.3297 over ten seeds (1001 to 1010), a spread of about 52 bips
+(0.52%), because the number of chain steps varies by signature and the
+reference pays far more per step than an optimised program. `fits_tx` is
+reported, never ranked.
 
 ### Fitting one transaction
 
