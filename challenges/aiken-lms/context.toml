@@ -28,7 +28,7 @@ sources = [
 
 name = "LMS"
 title = "LMS signatures in Plutus V3"
-headline = "Quantum-safe Cardano is here. Now make it cheap."
+headline = "Reduce the cost of verifying LMS signatures on Cardano."
 params = "RFC 8554 · SHA-256 · H10 · W4"
 plain = [
   "Every Cardano wallet today proves ownership with a signature (Ed25519) that a large enough quantum computer could forge.",

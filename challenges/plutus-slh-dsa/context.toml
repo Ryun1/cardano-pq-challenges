@@ -24,6 +24,107 @@ sources = [
   "https://github.com/Ryun1/auto-research-challenge-builder/issues/121",
 ]
 
+# Display fields for the redesigned site (cb >= 0.3.0; docs/site.md, "Display fields in
+# context.toml"). Published: write to be read by anyone.
+
+name = "SLH-DSA"
+title = "SLH-DSA signatures in Plutus V3"
+headline = "Reduce the cost of verifying SLH-DSA signatures on Cardano."
+params = "FIPS 205 · SHA2-128s · SHA-256"
+plain = [
+  "Every Cardano wallet today proves ownership with a signature (Ed25519) that a large enough quantum computer could forge.",
+  "SLH-DSA is NIST's standard hash-based signature, built only from hash functions, which quantum computers are not expected to break. Unlike LMS, the signer keeps no state, so a key can sign safely any number of times. Cardano smart contracts can already check one, but it's very expensive: the starting program costs about 7.65 ₳ per check and nearly five times the compute one transaction allows.",
+  "Your job: make that check cheaper, without ever accepting a bad signature. A program cheap enough to fit in one transaction would make stateless quantum-safe wallets on Cardano possible today.",
+]
+diagram = """
+           public key (root)
+                  ▲
+     hypertree: 7 layers of trees,
+            9 levels each
+                  ▲
+    14 FORS trees sign the message
+
+ signature = 7,856 bytes, ~2,100 hashes"""
+diagram_title = "slh-dsa-key.txt"
+diagram_caption = "How an SLH-DSA signature is checked: hash from the message up through the FORS trees, then up seven layers of trees to the public key."
+rules = [
+  "Change only the program (program.flat.hex) and its source.",
+  "Never accept a bad signature. It's tested on 135 fresh cases, valid and broken.",
+  "Beat the record by 2.5%, measured on 64 fresh signatures.",
+  "One entry per pull request, up to 10 a day.",
+  "Be honest about which AI model helped, or leave it out.",
+]
+judge_note = "It's a faithful re-implementation with extra safety checks. Every new record is also run on the real node's evaluator (Haskell uplc), and the two must agree before it counts. THREAT_MODEL.md lists the known differences."
+
+# The README's baseline fee: 7,646,339.42 lovelace per run (7,615,184.42 to execute, 31,155
+# for the reference-script bytes). Cost now = baseline ÷ the record's fee_ratio.
+[cost]
+baseline = 7646339
+unit = "lovelace"
+per = "signature check"
+
+# Limits from judge/cost-model/mainnet.json (max_tx_cpu, max_tx_mem, max_script_bytes).
+[[budget]]
+key = "cpu_max"
+label = "Compute"
+limit = 10000000000
+
+[[budget]]
+key = "mem_max"
+label = "Memory"
+limit = 16500000
+
+[[budget]]
+key = "script_bytes"
+label = "Program size"
+limit = 16384
+
+[scoring]
+formula = "fee = memory × 0.0577 + compute × 0.0000721 + bytes × 15  (lovelace)"
+explain = [
+  "Size is paid every time the program runs, so a smaller program and a faster program both help. Trading one for the other is most of the game.",
+  "Your score is the starting program's fee divided by yours, so higher wins. The starting program costs about 7.65 ₳ per check; a score of 4× means about 1.91 ₳.",
+  "The starting program does not fit in one transaction, so programs that don't fit can still score and hold the record. A score of about 4.49× is roughly where a program could fit; whether its costliest signature really fits is shown separately and never changes the ranking.",
+  "Each run makes a new key and 64 new signatures from a fresh seed, so there is no fixed test to memorise. Before it is scored, your program must answer all 135 correctness cases.",
+]
+
+# The verify classes of README.md (salted, length, edge, shape, foreign, mutation, trap),
+# 135 cases in all.
+[[checks]]
+group = "Valid signatures"
+cases = 16
+catches = "fresh keys, messages of 0 to 1,024 bytes"
+
+[[checks]]
+group = "Message lengths"
+cases = 3
+catches = "empty, 1-byte and 4,096-byte messages"
+
+[[checks]]
+group = "Edge positions"
+cases = 7
+catches = "first and last leaves and trees; unused index bits set"
+
+[[checks]]
+group = "Wrong sizes"
+cases = 6
+catches = "key or signature too short, too long, empty"
+
+[[checks]]
+group = "Wrong mode or key"
+cases = 4
+catches = "a context, pre-hash, raw message, another key"
+
+[[checks]]
+group = "Flipped bits"
+cases = 67
+catches = "one bit changed in every part of the signature, or in the message"
+
+[[checks]]
+group = "Tampered keys"
+cases = 32
+catches = "one byte of the public key changed"
+
 # What bench measures, named for the site (cb >= 0.2.0). The keys are the ones bench writes
 # in a run's `metrics`; fee_ratio is the score.
 [[metrics]]

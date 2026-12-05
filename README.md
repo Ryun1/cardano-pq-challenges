@@ -35,7 +35,7 @@ You need git (with your name and e-mail set), the GitHub CLI (`gh`, logged
 in) and Rust installed with rustup. The pinned `cb` comes prebuilt for macOS
 on Apple silicon and for Linux on x86_64 (glibc 2.39 or later); elsewhere
 `scripts/get-cb.sh` exits 3 and prints the command that builds it,
-`cargo install --locked --git https://github.com/Ryun1/auto-research-challenge-builder --tag cb-v0.4.0 cb`
+`cargo install --locked --git https://github.com/Ryun1/auto-research-challenge-builder --tag cb-v0.5.0 cb`
 (then set `CB_BIN` to the built `cb` and run `join.sh` again). On Windows,
 use WSL.
 

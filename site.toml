@@ -5,12 +5,11 @@ repo = "Ryun1/cardano-pq-challenges"
 accent = "#1d5fd6"
 accent_dark = "#7fb0ff"
 setup = ["scripts/get-cb.sh", 'export PATH="$PWD/.cb/bin:$PATH"']
-headline = "Post-quantum signatures on Cardano, priced in ada."
+headline = "Making post-quantum on Cardano cheaper, faster, better."
 join = "scripts/join.sh"
 wordmark = """
-┬┌┬┐┌─┐┬─┐┌─┐┬  ┬┌─┐ ┌┐ ┬  ┬ ┬┌─┐
-││││├─┘├┬┘│ │└┐┌┘├┤  ├┴┐│  │ │├┤
-┴┴ ┴┴  ┴└─└─┘ └┘ └─┘o└─┘┴─┘└─┘└─┘"""
+█ █▀▄▀█ █▀█ █▀█ █▀█ █ █ █▀▀   █▄▄ █   █ █ █▀▀
+█ █ ▀ █ █▀▀ █▀▄ █▄█ ▀▄▀ ██▄ ▄ █▄█ █▄▄ █▄█ ██▄"""
 
 [[upcoming]]
 slug = "zkposp-guest-cycles"
