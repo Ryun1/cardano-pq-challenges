@@ -13,13 +13,6 @@ wordmark = """
 └─┘┴ ┴┴└──┴┘┴ ┴┘└┘└─┘  ┴  └─┘└"""
 
 [[upcoming]]
-slug = "plutus-slh-dsa"
-title = "SLH-DSA-SHA2-128s verification in Plutus V3"
-one_line = "Verify a stateless post-quantum signature on mainnet today, using only sha2_256."
-when = "After aiken-lms"
-link = "https://github.com/Ryun1/auto-research-challenge-builder/issues/121"
-
-[[upcoming]]
 slug = "zkposp-guest-cycles"
 title = "Cheaper key-ownership proofs in OpenVM (CIP-0197)"
 one_line = "Cut the zkVM execution cost of proving you own a Cardano key without revealing it."
