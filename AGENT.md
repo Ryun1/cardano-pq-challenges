@@ -10,8 +10,9 @@ judge refuses.
 From the root of a clone of your person's fork, `scripts/join.sh <slug>`
 gets the pinned `cb`, makes a branch named `<login>-try-<date>` (or
 `<login>-<short-name>` with `scripts/join.sh <slug> <short-name>`) and copies
-the starting program to `work/<slug>/`. `cb` is then on no PATH yet: run
-`source .cb/env` in every new shell before `cb`.
+the starting program to `work/<slug>/`. Given no short name while you are
+already on a branch starting `<login>-`, it stays on that branch. `cb` is not
+on your PATH yet: run `source .cb/env` first, and again in every new shell.
 
 ## Do
 
@@ -19,7 +20,8 @@ the starting program to `work/<slug>/`. `cb` is then on no PATH yet: run
   `PROMPT.md` lists as editable.
 - Judge every attempt locally with `cb score <slug>` before you suggest it.
   It runs the same verify and score as CI. A program it does not find valid
-  will not be valid in CI either.
+  is not worth submitting; one it finds valid can still fail in CI, which
+  draws fresh seeds.
 - Tell your person every result, pass or fail, with the `status`, the score
   and the `reason` from `score.json`.
 - Use the network only for what the commands need: `join.sh`, `cb`, the
@@ -43,7 +45,7 @@ the starting program to `work/<slug>/`. `cb` is then on no PATH yet: run
 
 ## The loop
 
-```sh
+```text
 source .cb/env
 cb score <slug>
 cb submit <slug> --summary "what you changed"

@@ -353,9 +353,11 @@ which `cb preflight` (from `cb` 0.2.0) reports as a placeholder.
    reference's fee divided by the candidate's.
 6. `preflight/broken/*.patch`: three patches against the new baseline, each
    a wrong program that verify must refuse, named for what is wrong with it.
-   Make each with `cb work <slug>` and `cb patch <slug> --id <id> --summary
-   "broken: …"` (see `SUBMITTING.md`), which write its `Challenge:` line, then
-   move it from `submissions/<id>.patch` to `preflight/broken/<name>.patch`.
+   Make each with `cb work <slug>`, then `cb patch <slug> --id <id> --summary
+   "broken: …"`, which writes the patch file with its `Challenge:` line and
+   no more (unlike `cb submit`, it neither scores, commits nor opens a pull
+   request); then move it from `submissions/<id>.patch` to
+   `preflight/broken/<name>.patch`.
 7. `judge/differential/programs/`, `toy-cases.json` and `sample/`, and the
    expected results in `run-ci.sh` (in the kit as shipped, `sample/` and
    `run-ci.sh` carry the KIT-TOY marker, in square brackets; aiken-lms has

@@ -24,8 +24,10 @@
 #             PROMPT.md each have, in their sh blocks, the lines that start
 #             `scripts/join.sh aiken-lms`, `cb score aiken-lms` and
 #             `cb submit aiken-lms --summary`, with the same text in all three (README.md's first
-#             line of each is the one the other two must carry), and none of the three contains
-#             `ID=yourlogin` (the old paste-an-id blocks).
+#             line of each is the one the other two must carry), each runs `source .cb/env` on
+#             the line right after the join.sh line, and none of the three contains
+#             `ID=yourlogin` (the old paste-an-id blocks). A text block holds no line starting
+#             `cb ` or `scripts/`, except README.md's agent prompt.
 #   facts     README.md names the build-from-source command get-cb.sh prints for the pinned
 #             version, the site URL site.yml deploys to, every challenge and every [[upcoming]]
 #             slug in site.toml; README.md and CONTRIBUTING.md state the daily cap and window
@@ -327,8 +329,16 @@ for f in $BLOCK_DOCS; do
     b=$T/b-$key.$i
     info=$(cat "$b.info")
     if [ "$info" = text ]; then
-      # A prompt for a coding agent: never pasted into a shell, so not checked as shell.
-      ok "blocks: $f, block $i is fenced as text (a prompt, not shell)"
+      # A text block is never pasted into a shell, so it is not checked as shell. So that no
+      # command escapes the sh checks by being fenced as text, a text block may hold no line
+      # that starts with `cb ` or `scripts/`, with one exception: README.md's agent prompt (the
+      # block that says "Read AGENT.md"), which lists the set-up commands for the agent to run.
+      if grep -Eq '^[[:space:]]*(cb |scripts/)' "$b" &&
+        ! { [ "$f" = README.md ] && grep -Fq 'Read AGENT.md' "$b"; }; then
+        fail "blocks: $f, block $i is fenced as text but holds a command (fence it as sh): $(grep -E '^[[:space:]]*(cb |scripts/)' "$b" | head -n 1)"
+      else
+        ok "blocks: $f, block $i is fenced as text (a prompt or a formula, no command)"
+      fi
       i=$((i + 1))
       continue
     fi
@@ -388,6 +398,16 @@ for prefix in 'scripts/join.sh aiken-lms' 'cb score aiken-lms' 'cb submit aiken-
       fail "blocks: $f lacks README.md's sh-block line, byte for byte: $want"
     fi
   done
+done
+# join.sh cannot change its caller's PATH: the line right after it must be `source .cb/env`.
+for f in $ENTRY_DOCS; do
+  [ -f "$f" ] || continue
+  next=$(sh_lines "$f" | awk '$0 == "scripts/join.sh aiken-lms" || index($0, "scripts/join.sh aiken-lms ") == 1 { getline n; print n; exit }')
+  if [ "$next" = 'source .cb/env' ]; then
+    ok "blocks: $f runs source .cb/env right after scripts/join.sh"
+  else
+    fail "blocks: $f does not run 'source .cb/env' on the line right after scripts/join.sh aiken-lms (got '$next')"
+  fi
 done
 for f in $ENTRY_DOCS; do
   [ -f "$f" ] || continue

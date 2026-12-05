@@ -59,7 +59,8 @@ to replace an existing `work/aiken-lms/`, so ask first).
 
 ## The loop
 
-Once, from the root of the clone (skip it if `join.sh` has run):
+Once, from the root of the clone (skip `scripts/join.sh` if it has run;
+run `source .cb/env` in every new shell):
 
 ```sh
 scripts/join.sh aiken-lms
@@ -98,8 +99,10 @@ fee.
 ## The fee
 
 ```text
-fee = mem × 0.0577 + cpu × 0.0000721 + bytes × 15     (lovelace, per run)
+fee = mem × 0.0577 + cpu × 0.0000721 + ref_bytes × 15     (lovelace, per run)
 ```
+
+`ref_bytes` is the flat size plus 1 to 3 bytes of CBOR header.
 
 Bytes are paid on every run, so a smaller program and a faster program both
 raise the score: trading size for steps is the game. The ~515 SHA-256 calls
