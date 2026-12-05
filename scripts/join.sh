@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Start on a challenge, from a clone of your fork of this repository:
+#
+#   scripts/join.sh <slug> [short-name]
+#
+# 1. Checks for git, the GitHub CLI (signed in) and a git identity; warns if rustup is missing.
+# 2. Fetches the pinned cb with scripts/get-cb.sh (sha256-checked), or uses $CB_BIN if set.
+# 3. Writes .cb/env: `source .cb/env` puts that cb on PATH in a new shell.
+# 4. Names the branch <login>-<short-name>: the login is `gh api user`'s, lower-cased
+#    (CB_LOGIN overrides it); the short name defaults to try-<YYYYMMDD>.
+# 5. Switches to that branch, creating it from the current commit if it is new.
+# 6. Runs `cb work <slug>` only if work/<slug>/ does not exist yet. An existing work/<slug>/ is
+#    kept, never wiped.
+# 7. Prints the next steps. Later attempts go through `cb submit --id`, not through join.sh.
+#
+# Running it again is safe. Exit codes: 0 ok; 1 a check or step failed; 5 bad usage.
+set -euo pipefail
+
+die() { # message [code]
+  printf 'join.sh: %s\n' "$1" >&2
+  exit "${2:-1}"
+}
+say() { printf '%s\n' "$1"; }
+
+usage='usage: scripts/join.sh <slug> [short-name]'
+[ $# -ge 1 ] && [ $# -le 2 ] || die "$usage" 5
+slug=$1
+short=${2:-try-$(date +%Y%m%d)}
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+
+re_slug='^[a-z0-9][a-z0-9-]{0,62}$'
+re_short='^[a-z0-9][a-z0-9-]*$'
+re_id='^[a-z0-9][a-z0-9-]{2,62}$' # cb's id rule
+[[ $slug =~ $re_slug ]] && [ -d "challenges/$slug" ] || die "no challenge '$slug' in challenges/" 5
+[[ $short =~ $re_short ]] || die "short name '$short': use a-z, 0-9 and -, not starting with -" 5
+
+# 1. The tools.
+command -v git >/dev/null 2>&1 || die "git is missing: install git first"
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$ROOT is not a git clone: run gh repo fork <repo> --clone first"
+command -v gh >/dev/null 2>&1 || die "gh is missing: install the GitHub CLI (https://cli.github.com), then run gh auth login"
+gh auth status >/dev/null 2>&1 || die "gh is not signed in: run gh auth login"
+if ! git config user.name >/dev/null 2>&1 || ! git config user.email >/dev/null 2>&1; then
+  die "set your git identity: git config --global user.name 'Your Name' and git config --global user.email you@example.com"
+fi
+if ! command -v rustup >/dev/null 2>&1; then
+  printf 'join.sh: warning: rustup is missing; cb score needs Rust to build the judge: https://rustup.rs\n' >&2
+fi
+
+# 4 (early, so a bad name stops before anything is fetched or switched).
+if [ -n "${CB_LOGIN:-}" ]; then
+  login=$CB_LOGIN
+else
+  login=$(gh api user --jq .login) || die "gh api user failed: is gh signed in? (gh auth status)"
+fi
+login=$(printf '%s' "$login" | tr '[:upper:]' '[:lower:]')
+[[ $login =~ $re_short ]] || die "unexpected GitHub login '$login'"
+id="$login-$short"
+[[ $id =~ $re_id ]] || die "branch name '$id' is too long or too short (3 to 63 characters): pick another short name" 5
+
+# 2. cb.
+if [ -n "${CB_BIN:-}" ]; then
+  [ -f "$CB_BIN" ] && [ -x "$CB_BIN" ] || die "CB_BIN=$CB_BIN is not an executable file"
+  cb=$(CDPATH='' cd -- "$(dirname -- "$CB_BIN")" && pwd)/$(basename -- "$CB_BIN")
+else
+  cb=$(bash scripts/get-cb.sh) || die "could not get cb (see above)"
+fi
+say "cb: $cb"
+
+# 3. .cb/env, in single quotes so any path survives `source` in bash or zsh.
+cb_dir=$(dirname -- "$cb")
+quoted=$(printf '%s' "$cb_dir" | sed "s/'/'\\\\''/g")
+mkdir -p .cb
+{
+  printf '# Written by scripts/join.sh. "source .cb/env" puts cb on PATH.\n'
+  printf "export PATH='%s':\"\$PATH\"\n" "$quoted"
+} >.cb/env
+
+# 5. The branch.
+current=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+if [ "$current" = "$id" ]; then
+  say "branch: $id (already on it)"
+elif git show-ref --verify --quiet "refs/heads/$id"; then
+  git switch -q "$id" || die "could not switch to $id (commit or stash your changes to tracked files first)"
+  say "branch: $id"
+else
+  git switch -q -c "$id" || die "could not create branch $id"
+  say "branch: $id (new)"
+fi
+
+# 6. work/<slug>/, only if there is none.
+if [ -e "work/$slug" ]; then
+  say "keeping your work/$slug/"
+else
+  "$cb" work "$slug" || die "cb work $slug failed (see above)"
+fi
+
+# 7. Next steps.
+cat <<EOF
+
+in a new shell, first: source .cb/env
+next: edit work/$slug/, then cb score $slug
+when it's good: cb submit $slug --summary "what you changed"
+another attempt later: cb submit $slug --id $login-<new-name> …
+EOF
