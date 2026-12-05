@@ -28,7 +28,10 @@ use rand_chacha::ChaCha20Rng;
 use rand_core::{RngCore, SeedableRng};
 use sha2::{Digest as _, Sha256};
 use std::time::Duration;
-use uplc_kit::context::SpendContext;
+use uplc_kit::context::{
+    out_ref_data, serialise_data, tx_out_data, Address, Credential, OutDatum, OutRef, SpendContext,
+    TxOut,
+};
 use uplc_kit::data;
 use uplc_kit::watchdog::TimeLimits;
 
@@ -459,28 +462,105 @@ pub fn workload(seed: u64) -> Vec<Case> {
 }
 
 /// The wrapper `bench` applies the candidate to, relative to the challenge
-/// directory. Missing or unreadable, `bench` still scores and reports
-/// `fidelity_wrapper_fee: null` with the reason.
+/// directory: the stateless lock (`judge/wrapper/wrapper.uplc`, see
+/// [`wrapper_cases`]). Missing or unreadable, `bench` still scores and
+/// reports `fidelity_wrapper_fee: null` with the reason.
 pub const WRAPPER: &str = "judge/wrapper/wrapper.flat.hex";
 
-/// Mixed into the seed of the wrapper cases ("WRAPPER").
-const WRAPPER_SALT: u64 = 0x0057_5241_5050_4552;
+/// Mixed into the seed of the wrapper cases ("WRAP").
+const WRAPPER_SALT: u64 = 0x5752_4150;
+
+/// The lock's ada, in each case's spent input.
+const LOCKED_LOVELACE: u64 = 5_000_000;
+
+/// Each case's fee, and so the payee's output (the lock's ada less it).
+const SPEND_FEE: u64 = 300_000;
+
+/// What the lock's spender signs, as the wrapper computes it (its step 3):
+/// blake2b-256 of `serialiseData (List [ownRef, List outputs])`, where the
+/// caller passes `out_ref_data(own_ref)` and each output's `tx_out_data`.
+pub fn lock_message(own_ref: &PlutusData, outputs: &[PlutusData]) -> [u8; 32] {
+    use blake2::digest::consts::U32;
+    use blake2::{Blake2b, Digest as _};
+    let signed = data::list(vec![own_ref.clone(), data::list(outputs.to_vec())]);
+    Blake2b::<U32>::digest(serialise_data(&signed)).into()
+}
+
+fn drawn_array<const L: usize>(rng: &mut ChaCha20Rng) -> [u8; L] {
+    let mut b = [0u8; L];
+    rng.fill_bytes(&mut b);
+    b
+}
+
+/// The spends [`wrapper_cases`] is made of, with the key that signed them.
+///
+/// RNG: `ChaCha20Rng::seed_from_u64(seed ^ 0x5752_4150)`, then
+/// `Key::generate`; then for case k in 0..4, in this order: the transaction
+/// id (32 bytes), `own_ref`'s transaction id (32), the lock's script hash
+/// (28) and the payee's key hash (28). Each case spends one input, the lock
+/// (5 ada, inline datum `B pk`), at `own_ref` index 0, to one output, the
+/// payee's 4.7 ada with no datum; fee 0.3 ada; no signatories; the
+/// redeemer is `B sig`, `Key::sign` over [`lock_message`].
+pub fn lock_spends(seed: u64) -> (Key, Vec<SpendContext>) {
+    let mut rng = ChaCha20Rng::seed_from_u64(seed ^ WRAPPER_SALT);
+    let key = Key::generate(&mut rng);
+    let spends = (0..WRAPPER_CASES)
+        .map(|_| {
+            let tx_id = drawn_array::<32>(&mut rng);
+            let own_ref = OutRef {
+                tx_id: drawn_array::<32>(&mut rng),
+                index: 0,
+            };
+            let lock = Address {
+                payment: Credential::Script(drawn_array::<28>(&mut rng)),
+                stake: None,
+            };
+            let payee = Address {
+                payment: Credential::PubKey(drawn_array::<28>(&mut rng)),
+                stake: None,
+            };
+            let datum = data::bytes(&key.pk);
+            let input = TxOut {
+                address: lock,
+                lovelace: LOCKED_LOVELACE,
+                datum: OutDatum::Inline(datum.clone()),
+            };
+            let outputs = vec![TxOut {
+                address: payee,
+                lovelace: LOCKED_LOVELACE - SPEND_FEE,
+                datum: OutDatum::None,
+            }];
+            let msg = lock_message(
+                &out_ref_data(&own_ref),
+                &outputs.iter().map(tx_out_data).collect::<Vec<_>>(),
+            );
+            let sig = key.sign(&msg);
+            SpendContext {
+                tx_id,
+                inputs: vec![(own_ref.clone(), input)],
+                outputs,
+                fee: SPEND_FEE,
+                signatories: vec![],
+                own_ref,
+                datum: Some(datum),
+                redeemer: data::bytes(&sig),
+            }
+        })
+        .collect();
+    (key, spends)
+}
 
 /// The mock ScriptContexts `bench` runs `[[wrapper candidate] context]` on
-/// (`fidelity_wrapper_fee`, reported, never ranked). Toy: 4 cases,
-/// `SpendContext::minimal(Some(I a), I b)` with a, b in [1, 2^62), so the
-/// toy wrapper's `f a b > 0` holds for a correct candidate.
-/// RNG: ChaCha20Rng::seed_from_u64(seed ^ 0x0057_5241_5050_4552).
+/// (`fidelity_wrapper_fee`, reported, never ranked): four spends of the
+/// stateless lock ([`lock_spends`]). The wrapper reads the lock's datum
+/// `B pk`, computes the message with [`lock_message`], calls the candidate
+/// on `(B pk, B message, redeemer)`, and accepts only if it returns `True`.
 pub fn wrapper_cases(seed: u64) -> Vec<WrapperCase> {
-    let mut rng = ChaCha20Rng::seed_from_u64(seed ^ WRAPPER_SALT);
-    let mut positive = || 1 + (rng.next_u64() >> 2) % ((1 << 62) - 1);
-    (0..4)
-        .map(|_| {
-            let (a, b) = (positive(), positive());
-            let ctx = SpendContext::minimal(Some(data::int(&a.into())), data::int(&b.into()));
-            WrapperCase {
-                context: ctx.to_data(),
-            }
+    lock_spends(seed)
+        .1
+        .iter()
+        .map(|c| WrapperCase {
+            context: c.to_data(),
         })
         .collect()
 }

@@ -33,6 +33,8 @@ rand_core = "0.6"
 slh-dsa = "=0.2.0"
 hmac = "0.12"
 sha2 = "0.10"
+# blake2b-256, for the messages that wrapper cases sign (iface::lock_message).
+blake2 = "0.10"
 
 [dev-dependencies]
 # Builds the measurement programs from text (already in the lock via uplc-kit).
