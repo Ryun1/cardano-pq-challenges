@@ -34,7 +34,9 @@
 # - R20 is the malicious-PR suite: every row of scripts/dev/hostile-cases.tsv, its PR built by
 #   scripts/dev/hostile.sh, must be refused by the rule the row names, land nothing and leave no
 #   forged workflow command in any job's log. R10 then runs Site (scripts/ci/site.sh) over all of
-#   it, open PRs included, and checks the pages for raw markup.
+#   it, open PRs included, and checks the pages for raw markup. The hostile text reaches the site
+#   only as JSON (open PRs render in the browser from state.json), so its control is that the
+#   text is in state.json and challenges.json and on no page in any form.
 #
 # Each step prints PASS <id>: <detail> or FAIL <id>: <what was wrong>; the last line is
 # "rehearsal: <n> passed, <m> failed". Exit 1 on any FAIL.
@@ -966,9 +968,22 @@ want "every JSON file under site/ parses" \
   test -z "$(find "$T/site" -type f -name '*.json' -exec sh -c 'for f; do jq -e . "$f" >/dev/null 2>&1 || echo "$f"; done' sh {} +)"
 want "no page holds '<img src=x' ($(site_files_with '<img src=x'))" test -z "$(site_files_with '<img src=x')"
 want "no tag has an onerror= attribute ($(site_files_with "$ON_ERROR_ATTR"))" test -z "$(site_files_with "$ON_ERROR_ATTR")"
-# The control: H16's summary did reach a page, escaped (else the checks above prove nothing).
-want "H16's summary is on a page, escaped as &lt;img src=x onerror=" \
-  test -n "$(site_files_with '&lt;img src=x onerror=alert\(1\)&gt;')"
+# The control (else the checks above prove nothing): H16's summary does reach the site, as data.
+# Since cb 0.3.0 no page is rendered with an open or refused PR's title or summary: the challenge
+# page lists open PRs in the browser from state.json (enhance.js, as text), so hostile text
+# reaches the deploy only inside JSON strings, and no page may carry it in any form.
+if declare -F hostile_h16_html_summary_title >/dev/null; then
+  want "H16's summary is verbatim in challenges.json (ryun1-h16's attempt) as well as state.json" \
+    test "$(jq --arg t "$(hostile_h16_html_summary_title)" '[.. | objects | select(.submission == "ryun1-h16" and .summary == $t)] | length > 0' "$T/site/challenges.json" 2>/dev/null)" = true
+fi
+want "aiken-lms/index.html holds the open-PR list that renders state.json for aiken-lms" \
+  grep -q 'id="open-prs" data-slug="aiken-lms"' "$T/site/aiken-lms/index.html"
+H16_TEXT='onerror=alert|@everyone|rehearsal/maintainers'
+want "no page carries H16's summary in any form, raw or escaped ($(site_files_with "$H16_TEXT"))" \
+  test -z "$(site_files_with "$H16_TEXT")"
+MARKUP_SINK='innerHTML|outerHTML|insertAdjacentHTML|document\.write'
+want "no site script writes markup ($MARKUP_SINK) ($(find "$T/site" -type f -name '*.js' -exec grep -lE -- "$MARKUP_SINK" {} + || true))" \
+  test -z "$(find "$T/site" -type f -name '*.js' -exec grep -lE -- "$MARKUP_SINK" {} + || true)"
 want "no page has a javascript: href ($(site_files_with "$JS_HREF"))" test -z "$(site_files_with "$JS_HREF")"
 want "no file under site/ holds a raw U+202E or U+200B ($(grep -rlE "$RLO|$ZWSP" "$T/site" 2>/dev/null))" \
   test -z "$(grep -rlE "$RLO|$ZWSP" "$T/site" 2>/dev/null)"

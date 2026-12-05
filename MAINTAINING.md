@@ -5,7 +5,7 @@ into `main`, like any other maintainer change (`CONTRIBUTING.md`); the
 commands use the GitHub CLI (`gh`) from a full clone of this repository.
 How the workflows fit together is in the README ("How judging works") and
 in the builder's
-[pipeline documentation](https://github.com/Ryun1/auto-research-challenge-builder/blob/cb-v0.2.0/docs/pipeline.md).
+[pipeline documentation](https://github.com/Ryun1/auto-research-challenge-builder/blob/cb-v0.3.0/docs/pipeline.md).
 
 ## Launching a challenge
 
@@ -158,18 +158,14 @@ shared, or still written for one challenge:
   the script before any pull request that touches a judge.
 - `scripts/dev/rehearse.sh` rehearses aiken-lms only (its slug is fixed in
   the script). `scripts/test/docs.test.sh` checks every challenge's
-  `SUBMITTING.md` and `PROMPT.md`; the README's "Enter aiken-lms" blocks
-  are compared with aiken-lms's only.
-- Preflight's cross-check runs the challenge's one
-  `judge/crosscheck/*_ref.py` (`lms_ref.py`, `slh_ref.py`) on the verify
-  cases of seed 7. With none the step is skipped; with two or more it
-  fails and runs none. Other files there, such as the modelled wrong
-  verifiers, are run by the harness tests, not by Preflight.
-- `scripts/dev/build-program.sh` builds an Aiken project with a
-  challenge's judge:
-  `scripts/dev/build-program.sh <project> <out> [<slug> <module> <function>]`,
-  by default `aiken-lms lms hss_verify`; for plutus-slh-dsa,
-  `scripts/dev/build-program.sh challenges/plutus-slh-dsa/baseline/src out.hex plutus-slh-dsa slh slh_verify`.
-  It needs that challenge's `./setup.sh` run first.
+  `SUBMITTING.md` and `PROMPT.md`, and `RULES.md`, `SCORING.md` and
+  `SAFETY.md` where a challenge has them (aiken-lms must). The README's
+  entry lines (`scripts/join.sh`, `cb score`, `cb submit`) are compared
+  with aiken-lms's only. plutus-slh-dsa's docs still give the older
+  paste-an-id blocks (`cb work`, `cb patch`), which the test checks
+  instead of the `join.sh` lines; aiken-lms's agent-first docs
+  (`join.sh`, `cb submit`, `RULES.md`, `SCORING.md`, `SAFETY.md`, the
+  site's display fields in `context.toml`) have no plutus-slh-dsa
+  counterpart yet.
 - The daily limit counts an account's Submission runs across all
   challenges.

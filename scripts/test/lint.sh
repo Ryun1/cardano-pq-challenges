@@ -9,7 +9,7 @@
 #    from it, so only verified bytes are ever run). A tarball with any other hash is refused and
 #    leaves nothing behind.
 # 2. shellcheck -S warning on every scripts/**/*.sh and scripts/dev/stub-gh/gh.
-# 3. The script tests: workflows.test.sh, get-cb.test.sh and ci-scripts.test.sh.
+# 3. The script tests: workflows.test.sh, get-cb.test.sh, ci-scripts.test.sh and join.test.sh.
 # 4. .gitattributes: `git check-attr text -- x.patch` is `unset`.
 # 5. cb.pin parses: scripts/get-cb.sh, pointed at a release URL that does not exist and an
 #    empty directory, so it never downloads; its exit 4 (bad cb.pin) is a failure.
@@ -28,7 +28,7 @@ ACTIONLINT_VERSION=1.7.12
 SHA_LINUX_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
 SHA_DARWIN_ARM64=aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f
 # The files named in the plan: a missing one is a failure, not a skip.
-REQUIRED="scripts/dev/stub-gh/gh scripts/test/workflows.test.sh scripts/test/get-cb.test.sh scripts/test/ci-scripts.test.sh"
+REQUIRED="scripts/dev/stub-gh/gh scripts/test/workflows.test.sh scripts/test/get-cb.test.sh scripts/test/ci-scripts.test.sh scripts/test/join.test.sh"
 
 FAILED=''
 pass() { printf 'ok %s\n' "$1"; }
@@ -119,7 +119,7 @@ else
 fi
 
 # 3. The script tests.
-for t in workflows get-cb ci-scripts; do
+for t in workflows get-cb ci-scripts join; do
   f=scripts/test/$t.test.sh
   if [ ! -f "$f" ]; then continue; fi # reported as missing above
   echo "--- $f"
