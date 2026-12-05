@@ -23,7 +23,9 @@ The gate refuses every submission to a challenge that is not open.
    the baseline twice and records a `baseline` line in
    `challenges/<slug>/results.jsonl` (it refuses if one is there already).
    Check that the line is on `main` before going on.
-3. Open it: a pull request that sets `status = "open"`.
+3. Open it: a pull request that sets `status = "open"` and, if `site.toml`
+   lists the slug under `[[upcoming]]`, removes that entry (otherwise the
+   site lists it once and warns on every build).
 
 The baseline comes first because every attempt is recorded against the
 record. Without a `baseline` line, `cb record` refuses the attempt ("no
@@ -139,20 +141,35 @@ uses the `cb` it fetched. Participants with the old binary must fetch the
 new one (`CONTRIBUTING.md`: use the pinned `cb`). Dispatch Preflight for
 each open challenge after the merge.
 
-## Adding a second challenge
+## More than one challenge
 
-Launch it as above. Before that, know what is still single-challenge:
+The repository has two challenges, aiken-lms and plutus-slh-dsa, and every
+workflow takes the slug from the pull request or the dispatch. What is
+shared, or still written for one challenge:
 
 - Accept drains challenges in slug name order: it always takes the oldest
-  pending patch of the first challenge (by name) that has one, so a busy
-  challenge earlier in the alphabet delays every later one.
+  pending patch of the first challenge (by name) that has one, so
+  plutus-slh-dsa's landed patches wait while aiken-lms has one pending.
 - CI's challenges job checks every challenge's judge in one job
-  (`scripts/ci/check-challenges.sh`, 45-minute timeout): a second judge
-  adds its build and tests to it.
+  (`scripts/ci/check-challenges.sh --skip-preflight aiken-lms`, 90-minute
+  timeout). It skips only aiken-lms's `cb preflight`, which the rehearsal's
+  R01 runs in the same CI run, so plutus-slh-dsa's preflight runs there;
+  that and plutus-slh-dsa's judge tests take most of the 90 minutes. Run
+  the script before any pull request that touches a judge.
 - `scripts/dev/rehearse.sh` rehearses aiken-lms only (its slug is fixed in
-  the script); CI's challenges job skips only aiken-lms's `cb preflight`
-  (`--skip-preflight aiken-lms`, R01 runs it), so a new challenge's preflight
-  still runs there, and `scripts/test/docs.test.sh` checks aiken-lms's
-  `SUBMITTING.md` and `PROMPT.md` only.
+  the script). `scripts/test/docs.test.sh` checks every challenge's
+  `SUBMITTING.md` and `PROMPT.md`; the README's "Enter aiken-lms" blocks
+  are compared with aiken-lms's only.
+- Preflight's cross-check runs the challenge's one
+  `judge/crosscheck/*_ref.py` (`lms_ref.py`, `slh_ref.py`) on the verify
+  cases of seed 7. With none the step is skipped; with two or more it
+  fails and runs none. Other files there, such as the modelled wrong
+  verifiers, are run by the harness tests, not by Preflight.
+- `scripts/dev/build-program.sh` builds an Aiken project with a
+  challenge's judge:
+  `scripts/dev/build-program.sh <project> <out> [<slug> <module> <function>]`,
+  by default `aiken-lms lms hss_verify`; for plutus-slh-dsa,
+  `scripts/dev/build-program.sh challenges/plutus-slh-dsa/baseline/src out.hex plutus-slh-dsa slh slh_verify`.
+  It needs that challenge's `./setup.sh` run first.
 - The daily limit counts an account's Submission runs across all
   challenges.

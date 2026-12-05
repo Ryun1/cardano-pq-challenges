@@ -15,7 +15,7 @@ with a coding agent.
 | Challenge | State | The task |
 |---|---|---|
 | [`aiken-lms`](challenges/aiken-lms/) | open ([site page](https://ryun1.github.io/cardano-pq-challenges/aiken-lms/)) | Make a Plutus V3 program that verifies one LMS signature (RFC 8554) cheaper to run on mainnet. The score is `fee_ratio`: the baseline's fee over yours (higher is better). |
-| `plutus-slh-dsa` | upcoming, after aiken-lms | SLH-DSA-SHA2-128s verification in Plutus V3 ([builder issue #121](https://github.com/Ryun1/auto-research-challenge-builder/issues/121)). |
+| [`plutus-slh-dsa`](challenges/plutus-slh-dsa/) | draft: opens after its launch checks | Make a Plutus V3 program that verifies one SLH-DSA-SHA2-128s signature (FIPS 205) cheaper to run on mainnet. The score is `fee_ratio`: the baseline's fee over yours (higher is better). |
 | `zkposp-guest-cycles` | upcoming, later | Cheaper key-ownership proofs in OpenVM, CIP-0197 ([builder issue #123](https://github.com/Ryun1/auto-research-challenge-builder/issues/123)). |
 
 ## Enter aiken-lms
@@ -85,6 +85,12 @@ explains each step, what the judge refuses and how the fee is computed.
 [`PROMPT.md`](challenges/aiken-lms/PROMPT.md) says the same to a coding
 agent: hand it that file. [`README.md`](challenges/aiken-lms/README.md)
 states the full contract and how the judge works.
+
+The same steps enter `plutus-slh-dsa` once it is open: put
+`plutus-slh-dsa` in place of `aiken-lms` everywhere in both blocks. Its
+[`SUBMITTING.md`](challenges/plutus-slh-dsa/SUBMITTING.md) gives them
+written out, and its [`README.md`](challenges/plutus-slh-dsa/README.md)
+states its contract. Until then the gate refuses a submission to it.
 
 ### Where there is no prebuilt cb
 
