@@ -568,7 +568,7 @@ test_resolve_refuses_a_bad_head_sha_env() {
 test_daily_cap_under_the_cap() {
   stub_dir
   printf '1\n2\n3\n' >stub/runs.txt
-  REPO=o/r ACTOR=alice CAP=10 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1
+  REPO=o/r ACTOR=alice CAP=10 GITHUB_RUN_ID=3 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1
   expect "capped=false" has out '^capped=false$'
   expect "no gate.json" test ! -e gate.json
   expect "asked for submission.yml runs by alice" has stub/gh.log 'submission.yml/runs?actor=alice&created=>='
@@ -577,10 +577,50 @@ test_daily_cap_under_the_cap() {
 test_daily_cap_over_the_cap() {
   stub_dir
   seq 1 11 >stub/runs.txt
-  REPO=o/r ACTOR=alice CAP=10 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1
+  REPO=o/r ACTOR=alice CAP=10 GITHUB_RUN_ID=11 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1
   expect "capped=true" has out '^capped=true$'
   expect "gate.json refuses" test "$(jq -r '.ok' gate.json)" = false
   expect "names the cap" has gate.json 'daily cap: alice started 11 Submission runs'
+  expect "no billing words" hasnt gate.json 'billed'
+}
+
+# A burst of 15 runs (ids 1001..1015, the API listing newest first) whose gate jobs reach the cap
+# step in any order: each counts only the runs created up to itself, so runs 1001-1010 are judged
+# and 1011-1015 capped, whichever asks first.
+test_daily_cap_a_burst_judges_the_first_cap_runs() {
+  stub_dir
+  seq 1015 -1 1001 >stub/runs.txt
+  local id judged='' capped=''
+  for id in 1015 1003 1010 1011 1001 1014 1007 1012 1002 1004 1005 1006 1008 1009 1013; do
+    unlink out 2>/dev/null || true
+    unlink gate.json 2>/dev/null || true
+    REPO=o/r ACTOR=alice CAP=10 GITHUB_RUN_ID=$id GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1
+    if grep -q '^capped=true$' out; then capped="$capped $id"; else judged="$judged $id"; fi
+  done
+  expect "judged: 1001-1010 (got$judged)" test "$(tr ' ' '\n' <<<"$judged" | sort -n | tr '\n' ' ')" = " 1001 1002 1003 1004 1005 1006 1007 1008 1009 1010 "
+  expect "capped: 1011-1015 (got$capped)" test "$(tr ' ' '\n' <<<"$capped" | sort -n | tr '\n' ' ')" = " 1011 1012 1013 1014 1015 "
+}
+
+test_daily_cap_the_tenth_run_is_judged_even_after_the_eleventh_exists() {
+  stub_dir
+  seq 1 12 >stub/runs.txt
+  REPO=o/r ACTOR=alice CAP=10 GITHUB_RUN_ID=10 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1
+  expect "capped=false" has out '^capped=false$'
+  expect "counted 10" has log 'up to run 10: 10 (cap 10)'
+}
+
+test_daily_cap_needs_the_run_id() {
+  stub_dir
+  seq 1 3 >stub/runs.txt
+  if REPO=o/r ACTOR=alice CAP=10 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1; then
+    echo "ran without GITHUB_RUN_ID"
+    return 1
+  fi
+  printf '1\nx\n' >stub/runs.txt
+  if REPO=o/r ACTOR=alice CAP=10 GITHUB_RUN_ID=3 GITHUB_OUTPUT=$PWD/out "$CI/daily-cap.sh" >log 2>&1; then
+    echo "accepted a malformed run id"
+    return 1
+  fi
 }
 
 # ---------------------------------------------------------------- gate.sh
@@ -769,6 +809,46 @@ test_land_lands_a_verified_patch() {
   local short
   short=$(git --git-dir=origin.git rev-parse --short main)
   expect "closed with the landing message" test "$(cat stub/closed-5)" = "Landed on main as $short. Accept scores it twice more against the record and runs the Haskell differential; the verdict appears in results.jsonl and on the site."
+  expect "closed before the score comment" test "$(grep -oE '^gh pr (close|comment)' stub/gh.log | tr '\n' ' ')" = "gh pr close gh pr comment "
+}
+
+# A gh that fails on the given subcommand ("pr comment" or "pr close") and is the stub otherwise.
+failing_gh() { # failing_gh <sub> <sub2>
+  mkdir -p failgh
+  printf '#!/usr/bin/env bash\nif [ "${1:-} ${2:-}" = "%s %s" ]; then echo "gh: HTTP 502 (failing gh)" >&2; exit 1; fi\nexec "%s/gh" "$@"\n' \
+    "$1" "$2" "$STUB" >failgh/gh
+  chmod +x failgh/gh
+}
+run_land_failing() {
+  (cd job && PATH=$PWD/../failgh:$PATH PR=5 HEAD_SHA=$PRHEAD LOGIN=alice LOGIN_ID=7 ARTIFACTS=$PWD/../art \
+    CONCLUSION=success "$CI/land.sh") >log 2>&1
+}
+
+test_land_closes_first_and_a_failed_comment_after_the_push_is_a_warning() {
+  land_repo
+  failing_gh pr comment
+  local rc=0 short
+  run_land_failing || rc=$?
+  short=$(git --git-dir=origin.git rev-parse --short main)
+  expect "the patch is on main" git --git-dir=origin.git cat-file -e main:challenges/toy/submissions/alice-x.patch
+  expect "exit 0 (got $rc)" test "$rc" = 0
+  expect "closed with the Landed comment" has stub/closed-5 "^Landed on main as $short\\."
+  expect "no score comment" test ! -e stub/comment-5-1.md
+  expect "a warning that it DID land, naming the commit" \
+    has log "^::warning::PR #5: toy/alice-x DID land on main as $short, but its score comment could not be posted"
+  expect "no ::error::" hasnt log '^::error::'
+}
+
+test_land_a_failed_close_after_the_push_is_a_warning() {
+  land_repo
+  failing_gh pr close
+  local rc=0 short
+  run_land_failing || rc=$?
+  short=$(git --git-dir=origin.git rev-parse --short main)
+  expect "exit 0 (got $rc)" test "$rc" = 0
+  expect "a warning that it DID land and to close the PR by hand" \
+    has log "^::warning::PR #5: toy/alice-x DID land on main as $short, but closing the PR failed: close it by hand"
+  expect "the score comment is still posted" has stub/comment-5-1.md '--entry'
 }
 
 test_land_records_a_rejected_attempt_without_landing() {

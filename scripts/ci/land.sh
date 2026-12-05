@@ -135,24 +135,49 @@ if [ "$rc" = 2 ]; then
   exit 0
 fi
 
-# 8. The comment: the landing gate, the claim and the entry (or, if no entry was made, the
-# Submission run's gate and claim).
-if regular "$T/entry.json" && regular "$T/land.json"; then
-  cb comment --gate "$T/land.json" --score "$score" --entry "$T/entry.json" >"$T/body.md"
-else
-  cb comment --gate "$gate" --score "$score" >"$T/body.md"
+# From here the push has either happened (rc 0) or not. Once it has, nothing may fail the job
+# or leave a landed patch's PR open: each later step that fails is a ::warning:: that says what
+# DID happen (the landing commit is named), and the job still succeeds.
+pushed=''
+if [ "$rc" = 0 ]; then
+  pushed=$(git rev-parse --short HEAD 2>/dev/null) || pushed=unknown
 fi
-if [ "$rc" != 0 ]; then
-  printf '\n%s\n' "This attempt could not be recorded on main; the maintainer will see the failed Comment run." >>"$T/body.md"
-fi
-post "$T/body.md"
+after_push() { # after_push <what failed>: a warning that names what is on main
+  if [ -e "$T/landed" ]; then
+    warn "PR #$PR: $slug/$id DID land on main as $pushed, but $1"
+  else
+    warn "PR #$PR: its entry is on main as $pushed, but $1"
+  fi
+}
 
-# 9. Landed: close the PR.
+# 8. Landed: close the PR first, with the "Landed" comment, so nothing after the push can leave
+# it open.
 if [ "$rc" = 0 ] && [ -e "$T/landed" ]; then
-  short=$(git rev-parse --short HEAD)
-  gh pr close "$PR" --comment "Landed on main as $short. Accept scores it twice more against the record and runs the Haskell differential; the verdict appears in results.jsonl and on the site."
-  note "PR #$PR: $slug/$id landed on main as $short"
+  if gh pr close "$PR" --comment "Landed on main as $pushed. Accept scores it twice more against the record and runs the Haskell differential; the verdict appears in results.jsonl and on the site."; then
+    note "PR #$PR: $slug/$id landed on main as $pushed"
+  else
+    after_push "closing the PR failed: close it by hand"
+  fi
+fi
+
+# 9. The comment: the landing gate, the claim and the entry (or, if no entry was made, the
+# Submission run's gate and claim).
+comment() {
+  if regular "$T/entry.json" && regular "$T/land.json"; then
+    cb comment --gate "$T/land.json" --score "$score" --entry "$T/entry.json" >"$T/body.md" || return 1
+  else
+    cb comment --gate "$gate" --score "$score" >"$T/body.md" || return 1
+  fi
+  if [ "$rc" != 0 ]; then
+    printf '\n%s\n' "This attempt could not be recorded on main; the maintainer will see the failed Comment run." >>"$T/body.md" || return 1
+  fi
+  post "$T/body.md"
+}
+if [ "$rc" = 0 ]; then
+  comment || after_push "its score comment could not be posted"
+  exit 0
 fi
 
 # 10. Nothing pushed: the PR has its comment; the job fails.
-[ "$rc" = 0 ] || die "nothing was pushed to main for PR #$PR"
+comment
+die "nothing was pushed to main for PR #$PR"

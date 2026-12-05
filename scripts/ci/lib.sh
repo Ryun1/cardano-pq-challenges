@@ -12,7 +12,7 @@ set -euo pipefail
 # Regexes and ranges such as [a-z] mean bytes, whatever the runner's locale.
 export LC_ALL=C
 
-# The plan's Global Constraints ("Outputs").
+# The shapes every value a job outputs or reads from another job must have.
 RE_SLUG='^[a-z0-9][a-z0-9-]{0,62}$'
 RE_ID='^[a-z0-9][a-z0-9-]{2,62}$'
 RE_LOGIN='^[A-Za-z0-9-]{1,39}$'

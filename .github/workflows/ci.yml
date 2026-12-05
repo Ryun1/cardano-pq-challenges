@@ -3,8 +3,9 @@
 # A fork PR's CI runs the PR's own copy of these files with a read-only token and no secrets:
 # that is the standard pull_request model, and it is why CI may run PR code. A submission PR
 # never triggers CI (paths-ignore). On the runner, the rehearsal runs the real Haskell
-# differential in R04(c), because fetch-uplc.sh is allowed there. It skips R05: there is no
-# --good program in CI.
+# differential when it drains a landed patch to its verdict, because fetch-uplc.sh is allowed
+# there. It skips the step that lands and promotes a better program: there is no --good
+# program in CI.
 name: CI
 on:
   pull_request:
