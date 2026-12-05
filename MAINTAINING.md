@@ -111,7 +111,9 @@ reference it runs) decides scores. A change:
   run (dispatch it) judges it with the new judge.
 
 Run `scripts/ci/check-challenges.sh` before the pull request (CI's
-challenges job runs it too), and dispatch Preflight after the merge.
+challenges job runs it with `--skip-preflight aiken-lms`, because the
+rehearsal's R01 runs that `cb preflight` in the same CI run), and dispatch
+Preflight after the merge.
 
 Never change `challenges/<slug>/baseline/`: every landed patch applies to
 it, and `cb work --from`, `cb score --against-record` and the landing gate
@@ -148,7 +150,9 @@ Launch it as above. Before that, know what is still single-challenge:
   (`scripts/ci/check-challenges.sh`, 45-minute timeout): a second judge
   adds its build and tests to it.
 - `scripts/dev/rehearse.sh` rehearses aiken-lms only (its slug is fixed in
-  the script), and `scripts/test/docs.test.sh` checks aiken-lms's
+  the script); CI's challenges job skips only aiken-lms's `cb preflight`
+  (`--skip-preflight aiken-lms`, R01 runs it), so a new challenge's preflight
+  still runs there, and `scripts/test/docs.test.sh` checks aiken-lms's
   `SUBMITTING.md`, `PROMPT.md`, `RULES.md`, `SCORING.md` and `SAFETY.md`
   only.
 - The daily limit counts an account's Submission runs across all
