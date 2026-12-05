@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Scores candidate/program.flat.hex against reference/program.flat.hex: `cb`
+# runs this from the challenge directory with CB_SEED set. The judge binary
+# prints the one JSON object ({"metrics": {...}, ...} or {"error": ...}) and
+# sets the exit code: 0 scored, 1 the candidate failed, 2 the judge or its
+# environment failed ("infra": true).
+# This script runs the judge and waits for it, its stdout held in a
+# temporary file. A judge killed by a signal (a stack overflow aborts it;
+# the kernel can kill it) prints nothing whole: then this script prints
+# the candidate's failure, code judge-died, and exits 1, whichever phase
+# it died in (the wrapper's included). Otherwise it prints what the judge
+# printed and exits with the judge's status. It prints an object of the
+# same shape, "infra": true, when it cannot start the judge or the judge
+# exits 0 having printed nothing: one JSON object on stdout on every path
+# but its own death (a kill sent to it is passed on to the judge; then it
+# exits 143 and prints nothing).
+set -euo pipefail
+infra() {
+    printf '{"error": "bench/run: %s", "infra": true}\n' "$1"
+    exit 2
+}
+CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null || infra "cannot enter the challenge directory"
+[ -f judge/bin/bench ] && [ -x judge/bin/bench ] ||
+    infra "judge/bin/bench is missing or not executable: run ./setup.sh first"
+out=$(mktemp "${TMPDIR:-/tmp}/uplc-bench.XXXXXX" 2>/dev/null) ||
+    infra "cannot create a temporary file"
+trap 'rm -f -- "$out"' EXIT
+# A kill sent to this script (cb's timeout) is passed on to the judge, which
+# must not run on: the judge runs in the background so that the trap runs at
+# once, and the script waits for the judge before it exits. The trap exits,
+# so a `wait` it interrupted never reaches the judge-died path below.
+pid=""
+trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' TERM INT HUP
+set +e
+./judge/bin/bench >"$out" &
+pid=$!
+wait "$pid"
+status=$?
+set -e
+if [ "$status" -ge 128 ]; then
+    printf '{"error": "judge-died: the judge was killed by signal %d while running the program"}\n' \
+        "$((status - 128))"
+    exit 1
+fi
+case $status in
+126 | 127) infra "judge/bin/bench could not be started" ;;
+esac
+# Exit 0 with nothing printed is no verdict (a full disk, a judge cut
+# short): the judge's environment failed.
+if [ "$status" -eq 0 ] && [ ! -s "$out" ]; then
+    infra "the judge printed nothing"
+fi
+cat -- "$out" || infra "cannot read the judge's output"
+exit "$status"

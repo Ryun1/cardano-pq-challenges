@@ -1,0 +1,10 @@
+Challenge: plutus-slh-dsa
+Builds-on: baseline
+Summary: broken: always 0
+
+diff --git a/program.flat.hex b/program.flat.hex
+--- a/program.flat.hex
++++ b/program.flat.hex
+@@ -1 +1 @@
+-01010022337006eb4008cdc01bad00148001
++01010022480001

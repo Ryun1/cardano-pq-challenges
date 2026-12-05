@@ -1,0 +1,11 @@
+-- The toy wrapper: a Plutus V3 spending validator that calls the candidate.
+-- `bench` evaluates [[wrapper candidate] context] on the mock ScriptContexts
+-- of `harness::iface::wrapper_cases` and reports the mean fee as
+-- `fidelity_wrapper_fee` (never ranked). It reads the datum (I a) from the
+-- script info and the redeemer (I b), calls `f a b`, and returns unit if the
+-- result is > 0, else fails. A challenge maker replaces it with a validator
+-- that calls their own program the way a real one would (or deletes
+-- judge/wrapper/: the metric is then null, with the reason). [KIT-TOY]
+-- The judge reads wrapper.flat.hex, which is this text encoded:
+--   judge/bin/uplc-judge import judge/wrapper/wrapper.uplc --out <file>
+(program 1.1.0 (lam f (lam ctx [(lam fields [(lam si [(lam r (force [(force (builtin ifThenElse)) [(builtin lessThanInteger) (con integer 0) r] (delay (con unit ())) (delay (error))])) [f [(force (builtin headList)) [(force (force (builtin sndPair))) [(builtin unConstrData) [(force (builtin headList)) [(force (builtin tailList)) [(force (force (builtin sndPair))) [(builtin unConstrData) si]]]]]]] [(force (builtin headList)) [(force (builtin tailList)) fields]]]]) [(force (builtin headList)) [(force (builtin tailList)) [(force (builtin tailList)) fields]]]]) [(force (force (builtin sndPair))) [(builtin unConstrData) ctx]]])))

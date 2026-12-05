@@ -1,0 +1,1 @@
+(program 1.1.0 [[[(builtin lookupCoin) (con bytestring #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)] (con bytestring #02)] [[[[(builtin insertCoin) (con bytestring #01)] (con bytestring #02)] (con integer 7)] [(builtin unValueData) (con data (Map []))]]])

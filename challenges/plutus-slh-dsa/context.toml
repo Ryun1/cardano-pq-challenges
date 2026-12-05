@@ -1,0 +1,13 @@
+# Why this challenge matters, shown on the public site. The site is
+# public: write to be published. Every value below describes the kit's toy
+# and ends in the marker; rewrite all of it for a real challenge.
+
+one_line = "Make a toy Plutus V3 program that adds two Data integers cheaper to run on Cardano mainnet. [KIT-TOY]"
+
+stakes = "This is the UPLC kit's toy: it exists to show the judge working, not to matter. A real challenge says here why a cheaper script is worth having. [KIT-TOY]"
+
+why_this_instance = "The toy's cases are two Data integers in [−2^62, 2^62); every case costs the same, so the score measures one program shape. [KIT-TOY]"
+
+cautions = [
+  "The ranked fee counts one run of the program with its arguments, not a whole transaction or a validator's ScriptContext; `fidelity_wrapper_fee` reports, without ranking, the script part of the fee inside a toy spending validator on a mock ScriptContext, not a transaction's fee. The mock leaves out six things a real transaction has: the spent input is not listed among the inputs, the redeemers map is empty, the fee is 0, the transaction id is all zeros, the toy wrapper reads only the datum and the redeemer, and the size-based minimum fee is not counted. [KIT-TOY]",
+]

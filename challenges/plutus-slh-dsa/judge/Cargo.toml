@@ -1,0 +1,10 @@
+[workspace]
+members = ["kit", "harness"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+
+# Panics unwind so the judge can catch and report them; never "abort".
+[profile.release]
+panic = "unwind"
