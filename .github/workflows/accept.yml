@@ -1,7 +1,10 @@
-# The drain: decides the oldest landed patch with no verdict, against the record as it stands.
-# One run at a time (never cancelled while running); each run decides one id, then dispatches the next.
+# The drain: decides a challenge's oldest landed patch with no verdict, against its record as it stands.
+# One drain per challenge (slug=<slug>), one run at a time in each (concurrency group accept-<slug>,
+# never cancelled while running); drains of different challenges run side by side. Each run decides one
+# id, then dispatches its challenge's drain again. A landing push, the daily run or a dispatch with no
+# input is the fan-out: plan is skipped and next dispatches one drain per challenge with a pending patch.
 # Two scores with fresh seeds and the Haskell differential (no promotion unless it agrees) before cb record.
-# Dispatch with baseline=<slug> once at launch to record the baseline.
+# Dispatch with baseline=<slug> once at launch to record the baseline (it shares that challenge's group).
 name: Accept
 on:
   push:
@@ -15,13 +18,18 @@ on:
         description: "record this challenge's baseline (slug); leave empty to drain"
         required: false
         default: ""
+      slug:
+        description: "drain this challenge (slug); leave both empty to start every challenge's drain"
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
-  group: accept
+  group: accept-${{ inputs.baseline || inputs.slug || 'fan-out' }}
   cancel-in-progress: false
 jobs:
   plan:
+    if: ${{ inputs.baseline || inputs.slug }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -44,6 +52,7 @@ jobs:
         run: scripts/ci/accept-plan.sh
         env:
           BASELINE: ${{ inputs.baseline }}
+          SLUG: ${{ inputs.slug }}
   score:
     needs: plan
     if: needs.plan.outputs.slug != ''
@@ -130,7 +139,7 @@ jobs:
           DIFFERENTIAL_RESULT: ${{ needs.differential.result }}
   next:
     needs: [plan, record]
-    if: ${{ !cancelled() && needs.record.result == 'success' }}
+    if: ${{ !cancelled() && (needs.record.result == 'success' || needs.plan.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

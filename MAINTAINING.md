@@ -59,7 +59,7 @@ promotion lines. To retry it, open a pull request that deletes that id's
 With fewer than three left the id is pending again (check with
 `cb pending aiken-lms` on the branch). Merge it while no Accept run is in
 progress (Accept and Comment push to the same file), then dispatch Accept
-with no input, `gh workflow run accept.yml`: a change to `results.jsonl`
+with the slug, `gh workflow run accept.yml -f slug=<slug>`: a change to `results.jsonl`
 alone does not start it (Accept starts on a landing, on its daily
 schedule at 05:23 UTC, or by dispatch). The deleted lines stay in the
 history.
@@ -76,8 +76,8 @@ log `infra_failed` (one strike). A differential that could not run at all
 fails, Accept does not dispatch the next run, and the patch stays pending.
 The same goes for a record job that fails to push. In every case the next
 Accept run, on the daily schedule, at the next landing, or dispatched with
-`gh workflow run accept.yml`, plans from `main` as it is then and picks the
-oldest pending patch again. Prefer that to re-running jobs of the failed
+`gh workflow run accept.yml -f slug=<slug>`, plans from `main` as it is then and
+picks that challenge's oldest pending patch again. Prefer that to re-running jobs of the failed
 run, whose plan was made on an older `main`.
 
 **Comment.** A Comment run that failed before landing (an API error, or
@@ -147,9 +147,15 @@ The repository has two challenges, aiken-lms and plutus-slh-dsa, and every
 workflow takes the slug from the pull request or the dispatch. What is
 shared, or still written for one challenge:
 
-- Accept drains challenges in slug name order: it always takes the oldest
-  pending patch of the first challenge (by name) that has one, so
-  plutus-slh-dsa's landed patches wait while aiken-lms has one pending.
+- Accept runs one drain per challenge, side by side: `accept.yml -f
+  slug=<slug>`, in concurrency group `accept-<slug>`, so one run at a time
+  within a challenge and each run deciding that challenge's oldest pending
+  patch. A landing, the daily run and a dispatch with no input are the
+  fan-out: they start the drain of every challenge with a pending patch.
+  Two challenges' verdicts can reach `main` at the same moment; each
+  touches only its own `results.jsonl` and is rebuilt on the `main` it
+  fetched, so neither is lost. A baseline record (`-f baseline=<slug>`)
+  shares that challenge's group.
 - CI's challenges job checks every challenge's judge in one job
   (`scripts/ci/check-challenges.sh --skip-preflight aiken-lms`, 90-minute
   timeout). It skips only aiken-lms's `cb preflight`, which the rehearsal's

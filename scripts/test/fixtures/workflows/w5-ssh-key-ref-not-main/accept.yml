@@ -11,6 +11,10 @@ on:
         description: "record this challenge's baseline (slug); leave empty to drain"
         required: false
         default: ""
+      slug:
+        description: "drain this challenge (slug); leave both empty to start every challenge's drain"
+        required: false
+        default: ""
 permissions:
   contents: read
 jobs:

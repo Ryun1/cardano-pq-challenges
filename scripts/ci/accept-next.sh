@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Accept's next job: after a verdict, dispatches Accept again if any landed patch is still
-# pending. Each run decides one id, so the drain continues one run at a time.
+# Accept's next job. Each challenge has its own drain: `accept.yml -f slug=<slug>`, one run at
+# a time per challenge (concurrency group accept-<slug>), each run deciding one id. Drains of
+# different challenges run side by side; each verdict touches only its own results.jsonl and
+# push_main rebuilds it on the main it fetched, so they do not conflict.
 #
-# Env: REPO (owner/name), GH_TOKEN (actions: write); SLUG ID (what this run decided; logged).
+# With SLUG (after a verdict for that challenge): dispatches its drain again if it still has a
+# pending patch. Without SLUG (a landing push, the daily run or a dispatch with no input: the
+# fan-out): dispatches one drain for every patch-mode challenge with a pending patch.
+#
+# Env: REPO (owner/name), GH_TOKEN (actions: write); SLUG ID (what this run decided; may be empty).
 # Working directory: a full-history checkout of main.
 set -euo pipefail
 here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -10,8 +16,11 @@ here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib.sh"
 
 need REPO "$RE_REPO"
-if valid "${SLUG:-}" "$RE_SLUG" && valid "${ID:-}" "$RE_ID"; then
-  note "this run decided $SLUG/$ID"
+only=''
+if [ -n "${SLUG:-}" ]; then
+  need SLUG "$RE_SLUG"
+  only=$SLUG
+  if valid "${ID:-}" "$RE_ID"; then note "this run decided $SLUG/$ID"; fi
 fi
 
 # The verdict was pushed after this job's checkout was made.
@@ -24,15 +33,13 @@ for toml in challenges/*/challenge.toml; do
   slug=${toml#challenges/}
   slug=${slug%/challenge.toml}
   valid "$slug" "$RE_SLUG" || continue
+  [ -z "$only" ] || [ "$slug" = "$only" ] || continue
   is_patch_mode "$toml" || continue
   n=$(cb pending "$slug" | jq '.pending | length')
   valid "$n" "$RE_NUM" || die "cb pending $slug: unexpected output"
-  [ "$n" = 0 ] || note "$slug: $n pending"
+  [ "$n" != 0 ] || continue
+  gh workflow run accept.yml --ref main -R "$REPO" -f "slug=$slug"
+  note "$slug: $n pending; dispatched its drain"
   left=$((left + n))
 done
-if [ "$left" -gt 0 ]; then
-  gh workflow run accept.yml --ref main -R "$REPO"
-  note "dispatched Accept for the next pending patch"
-else
-  note "nothing pending"
-fi
+[ "$left" -gt 0 ] || note "nothing pending"

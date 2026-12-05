@@ -109,10 +109,16 @@ FILES = {
   'accept.yml' => ['Accept', {
     'push' => { 'branches' => %w[main], 'paths' => ['challenges/*/submissions/*.patch'] },
     'schedule' => [{ 'cron' => '23 5 * * *' }],
-    'workflow_dispatch' => { 'inputs' => { 'baseline' => {
-      'description' => "record this challenge's baseline (slug); leave empty to drain",
-      'required' => false, 'default' => ''
-    } } }
+    'workflow_dispatch' => { 'inputs' => {
+      'baseline' => {
+        'description' => "record this challenge's baseline (slug); leave empty to drain",
+        'required' => false, 'default' => ''
+      },
+      'slug' => {
+        'description' => "drain this challenge (slug); leave both empty to start every challenge's drain",
+        'required' => false, 'default' => ''
+      }
+    } }
   }],
   'site.yml' => ['Site', {
     'push' => { 'branches' => %w[main], 'paths-ignore' => NO_RESULTS },

@@ -1119,6 +1119,34 @@ x' "$CI/accept-plan.sh") >log 2>&1; then
   fi
 }
 
+# SLUG drains one challenge: an earlier challenge's pending patch is not chosen.
+test_plan_with_a_slug_decides_only_that_challenge() {
+  plan_repo
+  second_challenge aaa
+  echo '{"pending":["dan-q"],"stuck":["sam-s"]}' >fake/pending-aaa.json
+  echo '{"pending":["alice-x"],"stuck":[]}' >fake/pending-toy.json
+  expect "exit 0" sh -c "cd job && SLUG=toy '$CI/accept-plan.sh' >../log 2>&1"
+  expect "slug toy" has job/outputs.env '^slug=toy$'
+  expect "id alice-x" has job/outputs.env '^id=alice-x$'
+  expect "aaa was not read" hasnt fake/cb.log '^pending aaa'
+  rm job/outputs.env
+  echo '{"pending":[],"stuck":[]}' >fake/pending-toy.json
+  expect "exit 0 with toy drained" sh -c "cd job && SLUG=toy '$CI/accept-plan.sh' >../log 2>&1"
+  expect "no outputs, though aaa has one pending" test ! -s job/outputs.env
+  for bad in nope 'toy
+x' ../toy; do
+    if (cd job && SLUG=$bad "$CI/accept-plan.sh") >log 2>&1; then
+      echo "slug '$bad' was accepted"
+      return 1
+    fi
+  done
+  if (cd job && SLUG=toy BASELINE=toy "$CI/accept-plan.sh") >log 2>&1; then
+    echo "slug and baseline together were accepted"
+    return 1
+  fi
+  expect "says to give one" has log 'baseline and slug are both set'
+}
+
 test_plan_refuses_a_shallow_clone() {
   plan_repo
   git clone -q --depth 1 "file://$PWD/origin.git" shallow
@@ -1314,7 +1342,59 @@ test_next_dispatches_only_with_pending_ids() {
   (cd job && REPO=o/r "$CI/accept-next.sh") >log 2>&1
   echo '{"pending":[],"stuck":["bob-y"]}' >fake/pending-toy.json
   (cd job && REPO=o/r "$CI/accept-next.sh") >log 2>&1
-  expect "exactly one dispatch" test "$(grep -c '^gh workflow run accept.yml --ref main -R o/r$' stub/gh.log)" = 1
+  expect "exactly one dispatch" test "$(grep -c '^gh workflow run accept.yml --ref main -R o/r -f slug=toy$' stub/gh.log)" = 1
+}
+
+# second_challenge <slug>: another patch-mode challenge in origin's main, re-cloned into ./job.
+second_challenge() {
+  (
+    cd seed
+    mkdir -p "challenges/$1/submissions"
+    printf '[challenge]\nslug = "%s"\nstatus = "open"\n\n[submissions]\nmode = "patch"\nbase = "baseline"\n' "$1" \
+      >"challenges/$1/challenge.toml"
+    : >"challenges/$1/results.jsonl"
+    git add -A
+    git commit -q -m "$1"
+    git push -q origin HEAD:main
+  )
+  rm -rf job
+  runner_clone job
+}
+
+# The fan-out (no SLUG): one drain dispatched per challenge with a pending patch, none for the rest.
+test_next_fans_out_one_drain_per_pending_challenge() {
+  plan_repo
+  stub_dir
+  second_challenge aaa
+  second_challenge zzz
+  echo '{"pending":["alice-x"],"stuck":[]}' >fake/pending-toy.json
+  echo '{"pending":["dan-q"],"stuck":[]}' >fake/pending-aaa.json
+  echo '{"pending":[],"stuck":["eve-r"]}' >fake/pending-zzz.json
+  expect "exit 0" sh -c "cd job && REPO=o/r '$CI/accept-next.sh' >../log 2>&1"
+  expect "aaa and toy dispatched, in name order, nothing else" test "$(grep '^gh workflow run' stub/gh.log | tr '\n' '|')" = \
+    'gh workflow run accept.yml --ref main -R o/r -f slug=aaa|gh workflow run accept.yml --ref main -R o/r -f slug=toy|'
+}
+
+# With SLUG (after a verdict): only that challenge's drain, and only while it has a pending patch.
+test_next_with_a_slug_redispatches_only_that_drain() {
+  plan_repo
+  stub_dir
+  second_challenge aaa
+  echo '{"pending":["alice-x"],"stuck":[]}' >fake/pending-toy.json
+  echo '{"pending":["dan-q"],"stuck":[]}' >fake/pending-aaa.json
+  expect "exit 0" sh -c "cd job && REPO=o/r SLUG=toy ID=alice-x '$CI/accept-next.sh' >../log 2>&1"
+  expect "only toy dispatched" test "$(grep '^gh workflow run' stub/gh.log | tr '\n' '|')" = \
+    'gh workflow run accept.yml --ref main -R o/r -f slug=toy|'
+  expect "aaa's pending was not read" hasnt fake/cb.log '^pending aaa'
+  echo '{"pending":[],"stuck":[]}' >fake/pending-toy.json
+  : >stub/gh.log
+  expect "exit 0 with nothing left" sh -c "cd job && REPO=o/r SLUG=toy '$CI/accept-next.sh' >../log 2>&1"
+  expect "no dispatch once toy is drained, though aaa has one pending" test ! -s stub/gh.log
+  if (cd job && REPO=o/r SLUG='toy
+x' "$CI/accept-next.sh") >log 2>&1; then
+    echo "a malformed SLUG was accepted"
+    return 1
+  fi
 }
 
 # As on the runner: CB_BIN unset, cb found on PATH.

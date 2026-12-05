@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Accept's plan job: what this run decides. One thing per run.
 #
-# Env: BASELINE (workflow_dispatch input; may be empty).
+# Env: BASELINE, SLUG (workflow_dispatch inputs; either may be empty, not both set).
 # Working directory: a full-history checkout of main (cb pending reads landing order from git).
 #
 # With BASELINE: that challenge's baseline, once. Outputs slug, stage=baseline, sha.
-# Without: the first pending landed patch, over the patch-mode challenges in name order.
+# With SLUG: the first pending landed patch of that challenge only. Accept runs one drain per
+# challenge (concurrency group accept-<slug>), so challenges are decided side by side.
+# With neither (off a runner): the first pending landed patch, over the patch-mode challenges
+# in name order. The workflow never plans with neither: that run fans out in its next job.
 # Its author, their id and the PR come from the landing commit's trailers, which only
 # Comment's land.sh writes. Outputs slug id stage=promotion landing by by_id pr sha.
 # Nothing to do: no outputs (the other jobs are skipped).
@@ -18,6 +21,17 @@ here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   die "accept-plan.sh needs the full history (actions/checkout with fetch-depth: 0)"
 sha=$(git rev-parse HEAD)
 valid "$sha" "$RE_SHA" || die "cannot read HEAD"
+
+if [ -n "${BASELINE:-}" ] && [ -n "${SLUG:-}" ]; then
+  die "baseline and slug are both set; give one"
+fi
+only=''
+if [ -n "${SLUG:-}" ]; then
+  valid "$SLUG" "$RE_SLUG" || die "slug: not a challenge slug"
+  [ -f "challenges/$SLUG/challenge.toml" ] || die "slug: there is no challenge $SLUG"
+  is_patch_mode "challenges/$SLUG/challenge.toml" || die "slug: $SLUG is not a patch-mode challenge"
+  only=$SLUG
+fi
 
 if [ -n "${BASELINE:-}" ]; then
   valid "$BASELINE" "$RE_SLUG" || die "baseline: not a challenge slug"
@@ -45,6 +59,7 @@ for toml in challenges/*/challenge.toml; do
   slug=${toml#challenges/}
   slug=${slug%/challenge.toml}
   valid "$slug" "$RE_SLUG" || continue
+  [ -z "$only" ] || [ "$slug" = "$only" ] || continue
   is_patch_mode "$toml" || continue
   pending=$(cb pending "$slug") || die "cb pending $slug failed"
   jq -e '(.pending | type) == "array" and (.stuck | type) == "array"' <<<"$pending" >/dev/null ||

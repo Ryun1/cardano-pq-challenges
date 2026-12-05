@@ -608,8 +608,8 @@ want "(b) the record log says the differential could not run and the id stays pe
 if [ "$DRAIN_RC" = 0 ] && grep -q "needs.record.result == 'success'" "$ROOT/.github/workflows/accept.yml"; then
   next "$T/next-r04b.log"
 fi
-want "(b) next is gated on a successful record, and nothing was dispatched" \
-  test "$(grep -c "if: \${{ !cancelled() && needs.record.result == 'success' }}" "$ROOT/.github/workflows/accept.yml")/$(dispatches)" = "1/$dispatches_before"
+want "(b) next is gated on a successful record (or a skipped plan: the fan-out), and nothing was dispatched" \
+  test "$(grep -c "if: \${{ !cancelled() && (needs.record.result == 'success' || needs.plan.result == 'skipped') }}" "$ROOT/.github/workflows/accept.yml")/$(dispatches)" = "1/$dispatches_before"
 runner pending-r04b
 want "(b) cb pending still lists ryun1-src-note" \
   test "$(cd "$JOB" && cb pending "$SLUG" | jq -c 'any(.pending[]; . == "ryun1-src-note")')" = true
