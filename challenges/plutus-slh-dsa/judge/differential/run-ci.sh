@@ -243,10 +243,11 @@ if [ "$direct_ok" = 1 ]; then
 fi
 
 # ---- 2. a raw sample --------------------------------------------------------
-# [KIT-TOY] The two lines below name the toy's BASE program, its cases a and e
-# and the judge's own results for them; sample/base-case-{a,e}.uplc are the
-# same toy programs. A challenge replaces them with its own.
-echo "== 2. raw sample: BASE (programs/base.flat.hex) on toy cases a (I 2, I 3) and e (B #00, I 1) =="
+# The two lines below name the kit's toy BASE program, its cases a and e and
+# the judge's own results for them: sample/base-case-{a,e}.uplc stay the toy's
+# (kit/tests/run_ci_dry_run.rs pins them). A raw check of the executable;
+# section 4 compares this challenge's programs.
+echo "== 2. raw sample: the kit's toy BASE (not in programs/) on toy cases a (I 2, I 3) and e (B #00, I 1) =="
 echo "  ours: case a returns (con integer 5) at cpu 548004, mem 2068; case e fails at cpu 20844, mem 132"
 if [ "$direct_ok" = 1 ]; then
   for c in a e; do
@@ -341,7 +342,7 @@ divergence row $row $label: report.pl failed on the judge's output"
 done 3< "$tmp/divergence-probes"
 
 # ---- 4. agreement -----------------------------------------------------------
-echo "== 4. agreement: the toy programs on toy-cases.json, then the probes =="
+echo "== 4. agreement: the baseline and the broken programs on toy-cases.json, then the probes =="
 runs=0
 agreed=0
 worst=0
