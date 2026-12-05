@@ -1,10 +1,12 @@
 # aiken-lms
 
-This challenge was made from the UPLC kit of `cb` (`KIT_VERSION`). A
-submission is a Plutus V3 program, flat-encoded, as hex text in
-`program.flat.hex`. The judge checks that it is a program a Cardano node at
-protocol version 11 would accept, runs it on Data arguments, checks every
-result and prices each run as mainnet would.
+Make verifying an LMS signature (RFC 8554, hash-based and post-quantum) in
+a Plutus V3 script cost less in mainnet fees. A submission is a Plutus V3
+program, flat-encoded, as hex text in `program.flat.hex`. The judge checks
+that it is a program a Cardano node at protocol version 11 would accept,
+runs it on Data arguments, checks every result and prices each run as
+mainnet would. The judge was made from the UPLC kit of `cb`; the file
+`KIT_VERSION` names the kit version.
 
 This README is for anyone who wants to know exactly what is judged and how:
 participants, their coding agents and reviewers. To take part, follow

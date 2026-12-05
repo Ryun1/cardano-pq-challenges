@@ -84,7 +84,7 @@ later runs reuse the build. The sections below explain each step.
 
 ## 1. Get a copy to edit
 
-Fork the repository, clone your fork, then:
+Fork the repository and clone your fork. In the clone:
 
 ```sh
 cb work aiken-lms
