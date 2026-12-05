@@ -1768,11 +1768,12 @@ test_check_challenges_skips_preflight_for_the_named_slug_only() {
     PATH=$PWD/bin:$PATH CB_BIN=$PWD/bin/cb "$ROOT/scripts/ci/check-challenges.sh" $args >out 2>&1
     expect "${args:-no flag}: the judge is built and tested" has calls '^cargo test --locked --release$'
     if [ "$args" = '--skip-preflight aiken-lms' ]; then
-      expect "$args: no cb preflight" hasnt calls '^cb preflight'
+      expect "$args: no cb preflight aiken-lms" hasnt calls '^cb preflight aiken-lms'
       expect "$args: says why" has out "aiken-lms: cb preflight skipped (the rehearsal's R01 runs it)"
     else
       expect "${args:-no flag}: cb preflight aiken-lms" has calls '^cb preflight aiken-lms --out preflight-out$'
     fi
+    expect "${args:-no flag}: cb preflight plutus-slh-dsa" has calls '^cb preflight plutus-slh-dsa --out preflight-out$'
   done
 }
 
