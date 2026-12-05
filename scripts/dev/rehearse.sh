@@ -185,19 +185,65 @@ runner() {
 run_job() {
   local log=$1 t0=$SECONDS
   shift
+  JOB_RC=0
+  job_exec "$JOB" "$T/job-tmp/" "$log" "$@" || JOB_RC=$?
+  job_report "$JOB" "$log" "$JOB_RC" $((SECONDS - t0))
+}
+# job_exec <dir> <tmpdir> <log> <command...>: the command's status. TMPDIR inside $T: what a
+# job leaves in its temp directory goes when the scratch directory does. (This only helps
+# here: on a runner the scripts use RUNNER_TEMP, which the runner discards with the job.)
+job_exec() {
+  local dir=$1 tmp=$2 log=$3 rc
+  shift 3
+  mkdir -p "$tmp"
   set +e
-  # TMPDIR inside $T: what a job leaves in its temp directory goes when the scratch directory
-  # does. (This only helps here: on a runner the scripts use RUNNER_TEMP, which the runner
-  # discards with the job.)
-  mkdir -p "$T/job-tmp"
-  (cd "$JOB" && unset CB_BIN && PATH=$T/cb-path:$PATH && TMPDIR=$T/job-tmp/ && export TMPDIR && "$@") >"$log" 2>&1
-  JOB_RC=$?
+  (cd "$dir" && unset CB_BIN && PATH=$T/cb-path:$PATH && TMPDIR=$tmp && export TMPDIR && "$@") >"$log" 2>&1
+  rc=$?
   set -e
-  # Each line behind "    | ": this output is itself a job log in CI, whose runner trims
-  # leading white space, so a job's ::error:: (or a forged ::stop-commands::) must not start
-  # a line here.
-  sed 's/^/    | /' "$log" | tail -n 25
-  echo "    [job $(basename "$JOB"): exit $JOB_RC, $((SECONDS - t0)) s wall]"
+  return "$rc"
+}
+# job_report <dir> <log> <status> <seconds>. Each line behind "    | ": this output is itself a
+# job log in CI, whose runner trims leading white space, so a job's ::error:: (or a forged
+# ::stop-commands::) must not start a line here.
+job_report() {
+  sed 's/^/    | /' "$2" | tail -n 25
+  echo "    [job $(basename "$1"): exit $3, $4 s wall]"
+}
+# Jobs that Accept runs as parallel jobs (a drain's score jobs and differential) run
+# concurrently here too, each in its own clone and its own TMPDIR (score.sh's retry deletes
+# its sandbox's leftovers in TMPDIR).
+# start_job <name> <rev> <log> <command...>: JOB = its clone (made here, so NJOB and the
+# names stay in order); the command runs in the background.
+BG_JOBS=()
+BG_LOGS=()
+BG_PIDS=()
+start_job() {
+  local name=$1 rev=$2 log=$3
+  shift 3
+  runner "$name" "$rev"
+  BG_JOBS+=("$JOB")
+  BG_LOGS+=("$log")
+  (
+    t0=$SECONDS rc=0
+    job_exec "$JOB" "$T/job-tmp/$NJOB/" "$log" "$@" || rc=$?
+    echo "$rc $((SECONDS - t0))" >"$JOB.rc"
+  ) &
+  BG_PIDS+=($!)
+}
+# wait_jobs: waits for every started job, then prints their reports in start order.
+wait_jobs() {
+  local i rc secs
+  for ((i = 0; i < ${#BG_PIDS[@]}; i++)); do
+    wait "${BG_PIDS[$i]}" || true
+  done
+  for ((i = 0; i < ${#BG_JOBS[@]}; i++)); do
+    read -r rc secs <"${BG_JOBS[$i]}.rc" || { rc='?' secs='?'; }
+    job_report "${BG_JOBS[$i]}" "${BG_LOGS[$i]}" "$rc" "$secs"
+    rm -f "${BG_JOBS[$i]}.rc"
+  done
+  BG_JOBS=()
+  BG_LOGS=()
+  BG_PIDS=()
 }
 # done_job: the clone is not needed any more (kept with --keep).
 done_job() {
@@ -368,7 +414,7 @@ PLAN_ID=''
 PLAN_STAGE=''
 DRAIN_RC=0
 drain() {
-  local variant=$1 baseline=${2:-} slug landing by by_id pr sha m
+  local variant=$1 baseline=${2:-} slug landing by by_id pr sha m score_dirs diff_dir
   NDRAIN=$((NDRAIN + 1))
   DRAIN=$T/drains/$NDRAIN
   mkdir -p "$DRAIN/runs" "$DRAIN/differential"
@@ -388,14 +434,15 @@ drain() {
     DRAIN_RC=$JOB_RC
     return 0
   fi
+  # Accept's score jobs and differential job run in parallel: so do they here.
+  score_dirs=()
+  diff_dir=''
   for m in 1 2; do
     if [ "$variant" = only-run-1 ] && [ "$m" = 2 ]; then
       continue
     fi
-    runner "accept-score-$NDRAIN-$m" "$sha"
-    run_job "$DRAIN/score-$m.log" "$CI/score.sh" "$PLAN_STAGE" "$slug" "$PLAN_ID"
-    [ ! -f "$JOB/score.json" ] || artifact "$DRAIN/runs/score-$m" "$JOB/score.json"
-    done_job
+    start_job "accept-score-$NDRAIN-$m" "$sha" "$DRAIN/score-$m.log" "$CI/score.sh" "$PLAN_STAGE" "$slug" "$PLAN_ID"
+    score_dirs[m]=$JOB
   done
   if [ "$PLAN_STAGE" = promotion ]; then
     if [ "$variant" = disagree ]; then
@@ -403,11 +450,21 @@ drain() {
     elif [ "$variant" = not-run ]; then
       :
     else
-      runner "differential-$NDRAIN" "$sha"
-      run_job "$DRAIN/differential.log" env SLUG="$slug" ID="$PLAN_ID" "$CI/accept-differential.sh"
-      [ ! -f "$JOB/differential.json" ] || artifact "$DRAIN/differential" "$JOB/differential.json"
-      done_job
+      start_job "differential-$NDRAIN" "$sha" "$DRAIN/differential.log" env SLUG="$slug" ID="$PLAN_ID" "$CI/accept-differential.sh"
+      diff_dir=$JOB
     fi
+  fi
+  wait_jobs
+  for m in 1 2; do
+    JOB=${score_dirs[m]-}
+    [ -n "$JOB" ] || continue
+    [ ! -f "$JOB/score.json" ] || artifact "$DRAIN/runs/score-$m" "$JOB/score.json"
+    done_job
+  done
+  if [ -n "$diff_dir" ]; then
+    JOB=$diff_dir
+    [ ! -f "$JOB/differential.json" ] || artifact "$DRAIN/differential" "$JOB/differential.json"
+    done_job
   fi
   runner "record-$NDRAIN"
   run_job "$DRAIN/record.log" env SLUG="$slug" ID="$PLAN_ID" STAGE="$PLAN_STAGE" LANDING="$landing" \
