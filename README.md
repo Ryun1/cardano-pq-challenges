@@ -25,6 +25,14 @@ them); the GitHub CLI (`gh`, logged in); and Rust installed with rustup:
 `cb score` builds the challenge's judge once with Rust, and later runs
 reuse the build.
 
+You must beat the current record, not the baseline. The record and who
+holds it are on the site and in `challenges/aiken-lms/results.jsonl`, and
+every landed patch, with its notes and source, is in
+`challenges/aiken-lms/submissions/`: you can start from one instead of the
+baseline. SUBMITTING.md ("What you must beat, and what you can build on")
+says how to read the record, how to start from a landed patch, and how to
+compare your score with the record locally.
+
 Your submission id is your GitHub login in lower case, a hyphen and a short
 name of your own, for example `alice-prefix-once`. Put it on the first line
 of each block below, in place of `yourlogin-short-name`. Run the first block
@@ -131,8 +139,11 @@ submission.
    as its author, and closes the pull request (it is not merged). Every
    valid patch lands, whether or not it beats the record. If two pull
    requests carry the same patched files, only the first lands. If the
-   claim is not valid, the pull request stays open: push to it again to
-   retry.
+   claim is not valid, the pull request stays open: push a fix to it to
+   retry. If the claim was `infra_failed` (the runner failed, not your
+   program) and there is nothing to change, close the pull request and
+   reopen it: that starts a new Submission run, which counts toward the
+   daily limit.
 5. **Accept.** Each landing starts the Accept workflow, which takes the
    landed patches one at a time, oldest first. It scores the patch twice
    more against the current record, each time with a fresh seed, and runs
@@ -140,11 +151,13 @@ submission.
    1.65.0.0) on the program.
 6. **Verdict.** `cb record` logs one of four verdicts, checked in this
    order. `infra_failed` takes precedence: a run failed for infrastructure
-   reasons, or the differential did not run or disagreed with the judge
-   (which turns each valid run into an infrastructure failure), or the two
-   runs disagree on clearing the bar. The patch stays on `main`, Accept
-   tries again, and after three such verdicts it is left for the
-   maintainer. `rejected`: a run rejects the patch (for example, it fails
+   reasons, or the differential ran and disagreed with the judge (which
+   turns each valid run into an infrastructure failure), or the two runs
+   disagree on clearing the bar. The patch stays on `main`, Accept tries
+   again, and after three such verdicts it is left for the maintainer. A
+   differential that could not run at all (its Haskell executable could
+   not be fetched) logs nothing: the patch stays pending until the daily
+   scheduled Accept run or the next landing tries again. `rejected`: a run rejects the patch (for example, it fails
    verify on a new seed) and nothing failed for infrastructure reasons; its
    patch file is deleted from `main` in the same commit, and its id cannot
    be used again. `promoted`: both runs beat the record by at least 1%, and
@@ -160,6 +173,8 @@ The site is rebuilt after each Comment and Accept run.
   for other changes.
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately,
   and the trust model.
+- [`MAINTAINING.md`](MAINTAINING.md): the maintainer's runbook (launching
+  a challenge, a stuck patch, re-runs, judge changes, bumping `cb`).
 - The status site: <https://ryun1.github.io/cardano-pq-challenges>.
 - The builder, where `cb`, the judge kits and the pipeline's design come
   from: <https://github.com/Ryun1/auto-research-challenge-builder>. Its

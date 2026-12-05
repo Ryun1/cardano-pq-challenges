@@ -82,6 +82,31 @@ exists (macOS on Intel, Linux on arm64, or a glibc older than 2.39) it exits
 source. `cb score` builds the judge once with Rust (install it with rustup);
 later runs reuse the build. The sections below explain each step.
 
+## What you must beat, and what you can build on
+
+The bar is the current record, not the baseline. The record and who holds
+it are on the challenge's page of the site and in
+`challenges/aiken-lms/results.jsonl`: the last line whose `status` is
+`promoted` (or the `baseline` line if there is none), with its
+`submission` id, `by` and `value` (`fee_ratio` against the baseline).
+`jq -c 'select(.status == "promoted" or .status == "baseline") | {submission, by, value}' challenges/aiken-lms/results.jsonl | tail -n 1`
+prints it. A submission becomes the record only if Accept measures it at
+least 1.01 times the record on the same samples. The `cb score` in the
+second block reports `fee_ratio` against the baseline; to compare with the
+record, run it with `--against-record` added, as
+`cb score aiken-lms --patch "challenges/aiken-lms/submissions/$ID.patch" --against-record`:
+`score.json` then also has `paired.ratio`, your program against the
+record's on the same samples, which must be at least 1.01 (this needs the
+clone's history, which an ordinary clone has). A valid patch below the bar
+still lands, as `valid_not_promoted`.
+
+Every landed patch is in `challenges/aiken-lms/submissions/`, with its
+notes and its source under `src/`: read them before you start. To start
+from one instead of the baseline, run `cb work aiken-lms --from` followed
+by its id (`--force` replaces a `work/aiken-lms/` you already have). The
+patch you then write still applies to the baseline, and carries that
+submission's changes as well as yours.
+
 ## 1. Get a copy to edit
 
 Fork the repository and clone your fork. In the clone:
@@ -123,8 +148,20 @@ verify cases of seed 1 as such a cases file (`--set workload` the scored
 ones).
 
 Put your source under `work/aiken-lms/src/` if you want reviewers to see it. It
-is kept but never built or read by the judge. A patch carries text only (no
-NUL bytes, UTF-8), and it cannot add or delete an empty file.
+is kept but never built or read by the judge.
+
+`cb patch` takes every file under `work/aiken-lms/` that differs from the
+baseline. If you build with Aiken inside `work/aiken-lms/src/` (directly, or
+with `scripts/dev/build-program.sh work/aiken-lms/src work/aiken-lms/program.flat.hex`,
+which runs `aiken export` there and writes the hex), delete what the build
+leaves before `cb patch`:
+`rm -rf work/aiken-lms/src/build work/aiken-lms/src/aiken.lock work/aiken-lms/src/plutus.json`,
+and any `.DS_Store`: `find work/aiken-lms -name .DS_Store -delete`. Left in,
+`build/` makes `cb patch` refuse (it holds an empty file), `aiken.lock` and
+`plutus.json` are carried in your patch, and a `.DS_Store` is refused
+outside `src/` and carried inside it. Check the list `cb patch` prints
+under "The patch carries". A patch carries text only (no NUL bytes,
+UTF-8), and it cannot add or delete an empty file.
 
 ## 3. Check it locally
 
@@ -158,10 +195,13 @@ request is closed, not merged; otherwise the pull request stays open, and
 pushing again runs it again. After the patch lands, the Accept workflow
 scores it twice more, each time with a fresh seed, and runs the Haskell
 differential on it; those decide the record. If either run fails for
-infrastructure reasons, or the differential does not run or disagrees
-with the judge, the verdict is `infra_failed`, whatever else happened: the
-patch stays on `main`, Accept tries again, and after three such verdicts it
-is left for the maintainer. Otherwise, if either run rejects it (for
+infrastructure reasons, or the differential runs and disagrees with the
+judge, the verdict is `infra_failed`, whatever else happened: the patch
+stays on `main`, Accept tries again, and after three such verdicts it is
+left for the maintainer. If the differential cannot run at all (its
+Haskell executable cannot be fetched), nothing is logged: the patch stays
+pending until the daily scheduled Accept run or the next landing tries
+again. Otherwise, if either run rejects it (for
 example, it fails verify on a new seed), the verdict is `rejected`: the
 patch file is deleted from `main`, and its id cannot be used again.
 
@@ -226,6 +266,8 @@ the game. To beat the record, a submission must improve on it by at least 1%
 
 For aiken-lms the reference is the baseline, 1,852 bytes of flat. On the
 workload of seed 1000 it costs 615,293.05 lovelace to run per signature (the
-mean) plus 27,825 for its 1,855 charged bytes, 643,118.05 in all. Building
-the `I ‖ u32str(q)` prefix of the hashes once, and `I ‖ q ‖ u16str(i)` once
-per chain, already gives `fee_ratio` ≈ 1.121 (`exec_fee_ratio` ≈ 1.127).
+mean) plus 27,825 for its 1,855 charged bytes, 643,118.05 in all. As an
+illustration of how the score moves, not a target: building the
+`I ‖ u32str(q)` prefix of the hashes once, and `I ‖ q ‖ u16str(i)` once per
+chain, gives `fee_ratio` ≈ 1.121 (`exec_fee_ratio` ≈ 1.127) against the
+baseline. The record is far above that ("What you must beat" above).

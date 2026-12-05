@@ -60,3 +60,6 @@ submissions are judged is visible and reviewable. The workflows' own
 writes to `main` come from two jobs only: Comment's, which records
 attempts and lands patch files, and Accept's, which records verdicts and
 deletes rejected patches.
+
+[`MAINTAINING.md`](MAINTAINING.md) is the maintainer's runbook: launching a
+challenge, a stuck patch, re-runs, changing a judge, bumping `cb`.

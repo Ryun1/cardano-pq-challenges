@@ -49,9 +49,43 @@ the challenge directory `challenges/aiken-lms/`, not the judge, not the
 reference, and no other file in the repository. A patch that touches any
 other path is refused.
 
+`cb patch` takes every file under `work/aiken-lms/` that differs from the
+baseline. If you build with Aiken inside `work/aiken-lms/src/` (directly, or
+with `scripts/dev/build-program.sh work/aiken-lms/src work/aiken-lms/program.flat.hex`,
+which runs `aiken export` there and writes the hex), delete what the build
+leaves before `cb patch`:
+`rm -rf work/aiken-lms/src/build work/aiken-lms/src/aiken.lock work/aiken-lms/src/plutus.json`,
+and any `.DS_Store`: `find work/aiken-lms -name .DS_Store -delete`. Left in,
+`build/` makes `cb patch` refuse (it holds an empty file), `aiken.lock` and
+`plutus.json` are carried in your patch, and a `.DS_Store` is refused
+outside `src/` and carried inside it. Check the list `cb patch` prints
+under "The patch carries".
+
 Use the network only as the commands below need it (`cb` and `setup.sh`
 fetch nothing else; the first `./setup.sh` may download the pinned Rust
 toolchain through rustup, and downloads the judge's crates). Do not download or run other executables.
+
+## What you must beat, and what you can build on
+
+The bar is the current record, not the baseline. Find it in
+`challenges/aiken-lms/results.jsonl`: the last line whose `status` is
+`promoted` (or the `baseline` line if there is none), with its
+`submission` id and `value` (`fee_ratio` against the baseline);
+`jq -c 'select(.status == "promoted" or .status == "baseline") | {submission, by, value}' challenges/aiken-lms/results.jsonl | tail -n 1`
+prints it. A submission becomes the record only if Accept measures it at
+least 1.01 times the record on the same samples; below that, a valid patch
+lands as `valid_not_promoted` and changes nothing. `cb score` reports
+`fee_ratio` against the baseline; add `--against-record`, as
+`cb score aiken-lms --patch "challenges/aiken-lms/submissions/$ID.patch" --against-record`,
+and `score.json` also has `paired.ratio`, the program against the record's
+on the same samples, which must be at least 1.01.
+
+Every landed patch is in `challenges/aiken-lms/submissions/`, with its
+notes and its source under `src/`: read them before you start, and tell
+your user what the record does. To start from one instead of the
+baseline, run `cb work aiken-lms --from` followed by its id (`--force`
+replaces an existing `work/aiken-lms/`, so ask first). The patch then
+still applies to the baseline and carries that submission's changes too.
 
 ## Commands
 
@@ -150,8 +184,10 @@ The baseline is 1,852 bytes of flat. Per signature it costs about
 27,825 for its bytes (seed 1000). The hashing itself, about 515 SHA-256
 calls per signature, is estimated at about 250,000,000 cpu
 (Ryun1/auto-research-challenge-builder#122): most of the baseline's cost is
-the work around the hashes. Building the `I ‖ u32str(q)` prefix of the hashes once, and
-`I ‖ q ‖ u16str(i)` once per chain, already gives `fee_ratio` ≈ 1.121.
+the work around the hashes. As an illustration of how the score moves, not
+a target: building the `I ‖ u32str(q)` prefix of the hashes once, and
+`I ‖ q ‖ u16str(i)` once per chain, gives `fee_ratio` ≈ 1.121 against the
+baseline. The record is far above that ("What you must beat" above).
 
 ## What the judge refuses (do not waste runs on these)
 
@@ -202,9 +238,10 @@ if it does not run, or disagrees with the judge on any case, the patch is
 not promoted. It does not run before the patch lands, so the score on the
 pull request has not been through it. Keep inside those bounds yourself.
 If either Accept run fails for infrastructure reasons, or the differential
-does not run or disagrees, the verdict is `infra_failed`, whatever else
-happened: the patch stays on `main`, Accept tries again, and after three
-such verdicts it is left for the maintainer. Otherwise a landed patch that
+runs and disagrees, the verdict is `infra_failed`, whatever else happened:
+the patch stays on `main`, Accept tries again, and after three such
+verdicts it is left for the maintainer. If the differential cannot run at
+all, nothing is logged and the patch waits for the next Accept run. Otherwise a landed patch that
 either Accept run rejects is `rejected`: its file is deleted from `main`
 and its id cannot be used again.
 

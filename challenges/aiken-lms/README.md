@@ -228,9 +228,13 @@ of its steps (10,000,000,000) and 42.4% of its memory (16,500,000, the
 pinned `maxTxExecutionUnits`). The hashing itself, about 515 SHA-256 calls
 per signature, is estimated at about 0.25e9 cpu
 (Ryun1/auto-research-challenge-builder#122), so most of the baseline's
-cost is the work around the hashes. Building the `I ‖ u32str(q)` prefix
-once, and `I ‖ q ‖ u16str(i)` once per chain, already gives `fee_ratio`
-≈ 1.121 (`exec_fee_ratio` ≈ 1.127).
+cost is the work around the hashes. As an illustration of how the score
+moves, not a target: building the `I ‖ u32str(q)` prefix once, and
+`I ‖ q ‖ u16str(i)` once per chain, gives `fee_ratio` ≈ 1.121
+(`exec_fee_ratio` ≈ 1.127) against the baseline. The bar is the current
+record, which is far above that: it is the last `promoted` line of
+`results.jsonl` and is shown on the site (`SUBMITTING.md`, "What you must
+beat, and what you can build on").
 
 ### `sliceByteString` and the judge's guard
 
@@ -493,7 +497,8 @@ only) is reported beside it and does not rank.
 
 For aiken-lms, on the workload of seed 1000, the baseline (1,852 bytes)
 pays 615,293.05 lovelace per run to execute plus 1,855 × 15 = 27,825 for
-its bytes, 643,118.05 in all. The prefix-once variant described in
+its bytes, 643,118.05 in all. As an illustration of the mechanics (not a
+target; the record is far higher), the prefix-once variant described in
 "aiken-lms" above (1,850 bytes) gets `fee_ratio` ≈ 1.121 and
 `exec_fee_ratio` ≈ 1.127: its 2 bytes fewer count for less than its cheaper
 execution.

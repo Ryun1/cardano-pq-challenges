@@ -31,6 +31,9 @@
 #             (submission.yml, daily-cap.sh); CONTRIBUTING.md gives the id regex scripts/ci/lib.sh
 #             checks; every name in "the X workflow" or "the X, Y and Z workflows" is a `name:`
 #             in .github/workflows/, with its case, or one of a few descriptive words.
+#             SUBMITTING.md and PROMPT.md say where the record is (results.jsonl), how to
+#             compare with it (--against-record), and how to build on a landed patch
+#             (challenges/aiken-lms/submissions/, cb work aiken-lms --from).
 #   links     every relative Markdown link in the repository docs resolves to a path in the tree.
 #   private   no local path (/Users/, /home/, /private/tmp), e-mail address, "Task <n>",
 #             "Ruling <n>", "addendum" or "rehearsal transcript" in any checked doc.
@@ -48,7 +51,7 @@ if [ -n "$TRANSCRIPT" ] && [ ! -f "$TRANSCRIPT" ]; then
   exit 2
 fi
 
-REPO_DOCS="README.md CONTRIBUTING.md SECURITY.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/judge-bug.md .github/ISSUE_TEMPLATE/question.md .github/ISSUE_TEMPLATE/config.yml"
+REPO_DOCS="README.md CONTRIBUTING.md SECURITY.md MAINTAINING.md .github/pull_request_template.md .github/ISSUE_TEMPLATE/judge-bug.md .github/ISSUE_TEMPLATE/question.md .github/ISSUE_TEMPLATE/config.yml"
 CHALLENGE_DOCS="challenges/aiken-lms/SUBMITTING.md challenges/aiken-lms/PROMPT.md"
 BLOCK_DOCS="README.md CONTRIBUTING.md challenges/aiken-lms/SUBMITTING.md challenges/aiken-lms/PROMPT.md"
 
@@ -509,8 +512,9 @@ names=$(sed -n 's/^name: *//p' .github/workflows/*.yml | tr -d '"' | sort -u)
 # Words that may stand before "workflow(s)" without being a name.
 DESCRIPTIVE=' the this that these those each every any a an its their no which same other own two judging scoring '
 # "the X workflow", "the X and Y workflows", "the X, Y and Z workflows" (any case), one per line.
+# Inline code is left out (`gh workflow run accept.yml` is a command, not a name).
 # shellcheck disable=SC2086 # word splitting of the file list is intended
-cat $md_present /dev/null | tr '\n' ' ' | tr -s ' ' |
+cat $md_present /dev/null | sed 's/`[^`]*`/ /g' | tr '\n' ' ' | tr -s ' ' |
   grep -oE "([A-Za-z]+, )*([A-Za-z]+ and )?[A-Za-z]+ [Ww]orkflows?([^A-Za-z]|$)" |
   sed -E 's/ [Ww]orkflows?.*$//; s/, / /g; s/ and / /g' >"$T/wf-phrases"
 # A phrase whose last word is descriptive ("its cases and the workflows") names no workflow.
@@ -537,6 +541,18 @@ while IFS= read -r w; do
   fi
 done <"$T/wf-words"
 [ "$nw" -gt 0 ] || fail "facts: the docs name no workflow"
+
+# What a newcomer must beat and may build on: the landed patches and `cb work --from`.
+for f in $CHALLENGE_DOCS; do
+  [ -f "$f" ] || continue
+  for want in 'cb work aiken-lms --from' 'challenges/aiken-lms/submissions/' 'results.jsonl' '--against-record'; do
+    if tr '\n' ' ' <"$f" | tr -s ' ' | grep -Fq -- "$want"; then
+      ok "facts: $f mentions $want"
+    else
+      fail "facts: $f does not mention '$want' (where the record is, and how to build on a landed patch)"
+    fi
+  done
+done
 
 # --- links -------------------------------------------------------------------------------------
 nlinks=0

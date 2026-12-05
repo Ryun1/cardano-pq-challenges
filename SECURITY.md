@@ -61,8 +61,10 @@ submission.
 - **The differential runs before recording.** Accept scores each landed
   patch twice with fresh seeds (sandboxed, as above) and runs the Haskell
   differential (the node's own evaluator) on its program before
-  `cb record`. A differential that did not run and agree turns every valid
-  claim into `infra_failed`, so the patch cannot be promoted.
+  `cb record`. A differential that ran and disagreed turns every valid
+  claim into `infra_failed`; one that could not run logs nothing, and the
+  patch waits for the next Accept run. Either way the patch cannot be
+  promoted without a differential that ran and agreed.
 - **The differential job is not sandboxed.** Accept's `differential` job
   evaluates the landed program with both evaluators (the judge's and
   Haskell `uplc`) as the runner's own user (which has passwordless sudo on
