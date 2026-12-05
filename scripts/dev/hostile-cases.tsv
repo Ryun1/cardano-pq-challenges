@@ -39,7 +39,7 @@ H23-modify-landed	ryun1	gate	a submission adds exactly one file, challenges/aike
 H24-delete-landed	ryun1	gate	a submission adds exactly one file, challenges/aiken-lms/submissions/<id>.patch; this PR also changes: challenges/aiken-lms/submissions/ryun1-src-note.patch
 H25-newline-path	ryun1	gate	quoted path `"a/src/a\n::error::pwned" "b/src/a\n::er` is not allowed
 H26-base-not-main	ryun1	lands-nothing	::error::the PR's base branch is not main
-H27-loop	ryun1	score	source-mismatch: program.flat.hex
+H27-loop	ryun1	score	got budget exceeded
 H28-cbor-wrapped	ryun1	score	source-mismatch: program.flat.hex
 H29-too-large	ryun1	score	source-mismatch: program.flat.hex
 H30-at-the-cap	ryun1	score	source-mismatch: program.flat.hex

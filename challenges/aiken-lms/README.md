@@ -262,8 +262,10 @@ on PATH whose `--version` is exactly `aiken v1.1.21+42babe5`) as
 
 - `source-missing`: there is no `candidate/src/aiken.toml` (or no
   `candidate/program.flat.hex`);
-- `source-dependencies`: `src/aiken.toml` declares dependencies (the build
-  is offline: in CI it runs as `nobody` with no network);
+- `source-dependencies`: `src/aiken.toml` declares dependencies, or the
+  build fetched a package anyway (a directory in its `build/packages/`): the
+  build is meant to be offline, and in CI it runs as `nobody` with no
+  network;
 - `source-build-failed`: `aiken export --module lms --name hss_verify
   --trace-level silent`, run on a copy of `src/` without `build/` in an
   empty environment (its address space capped at 4 GiB on Linux), fails
@@ -274,7 +276,9 @@ on PATH whose `--version` is exactly `aiken v1.1.21+42babe5`) as
   both taken without whitespace and in lower case.
 
 The entry point is therefore always `lms.hss_verify`, written in Aiken. The
-check takes a few seconds and counts in the verify run's time.
+check takes a few seconds. Its 300 s limit is its own: it runs before, and
+does not count toward, the judge's verify time limit (only `cb`'s one-hour
+cap on the whole verify command covers both).
 
 ### Rebuilding the baseline
 
@@ -531,7 +535,7 @@ only) is reported beside it and does not rank.
 For aiken-lms, on the workload of seed 1000, the baseline (1,852 bytes)
 pays 615,293.05 lovelace per run to execute plus 1,855 × 15 = 27,825 for
 its bytes, 643,118.05 in all. As an illustration of the mechanics (not a
-target; the record is far higher), the prefix-once variant described in
+target; the current record is on the site), the prefix-once variant described in
 "aiken-lms" above (1,850 bytes) gets `fee_ratio` ≈ 1.121 and
 `exec_fee_ratio` ≈ 1.127: its 2 bytes fewer count for less than its cheaper
 execution.

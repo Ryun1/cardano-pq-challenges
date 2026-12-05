@@ -67,8 +67,13 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/project" || die "cannot create $tmp/project"
 cp -R "$project/." "$tmp/project/" || die "cannot copy $project"
 rm -rf "$tmp/project/build"
+chmod -R u+w "$tmp/project" || die "cannot make $tmp/project writable"
 (cd "$tmp/project" && "$aiken" export --module "$module" --name "$fn" --trace-level silent) \
     >"$tmp/export.json" || die "aiken export failed (its diagnostics are above when run in a terminal; or run $aiken check in $project)"
+if [ -f "$challenge/aiken.pin" ] && [ -d "$tmp/project/build/packages" ] &&
+    [ -n "$(find "$tmp/project/build/packages" -mindepth 1 -maxdepth 1 -type d | head -n 1)" ]; then
+    die "the build of $project fetched packages; the source check builds offline, so put library code under lib/"
+fi
 "$judge" import "$tmp/export.json" --out "$tmp/program.hex" >"$tmp/import.json" ||
     die "uplc-judge import refused the program: $(cat "$tmp/import.json")"
 tr -d ' \n\r\t' <"$tmp/program.hex" | tr 'A-F' 'a-f' | fold -w 80 >"$tmp/folded.hex"

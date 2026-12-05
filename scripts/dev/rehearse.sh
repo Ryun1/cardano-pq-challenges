@@ -2,9 +2,12 @@
 # The whole pipeline, locally: Submission, Comment and Accept as the workflows run them, with
 # the real cb and judge, a bare clone of this repository as origin, and the stub gh.
 #
-#   CB_BIN=<cb> scripts/dev/rehearse.sh [--good HEXFILE] [--keep]
+#   CB_BIN=<cb> scripts/dev/rehearse.sh [--good DIR] [--keep]
 #
-#   --good HEXFILE  a program that beats the baseline by 12% or more: adds R05 (a promotion)
+#   --good DIR      a program that beats the baseline by 12% or more: adds R05 (a promotion). DIR
+#                   is laid out as work/aiken-lms/ is: the Aiken source in DIR/src/ and the hex it
+#                   builds to in DIR/program.flat.hex (scripts/dev/build-program.sh), since the
+#                   source check refuses any other program
 #   --keep          keep the scratch directory (printed at the end)
 #   --setup-only    build origin and make aiken-lms pristine on it, print the origin line, stop (no cb,
 #                   no judge; scripts/test/ci-scripts.test.sh runs it from a detached checkout)
@@ -48,7 +51,7 @@ SLUG=aiken-lms
 CH=challenges/$SLUG
 
 usage() {
-  echo "usage: scripts/dev/rehearse.sh [--good HEXFILE] [--keep]" >&2
+  echo "usage: scripts/dev/rehearse.sh [--good DIR] [--keep]" >&2
   exit 2
 }
 good=''
@@ -73,11 +76,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -n "$good" ]; then
-  [ -f "$good" ] || {
-    echo "rehearse.sh: no such file: $good" >&2
+  [ -f "$good/program.flat.hex" ] && [ -f "$good/src/aiken.toml" ] || {
+    echo "rehearse.sh: --good $good needs $good/program.flat.hex and $good/src/aiken.toml" >&2
     exit 2
   }
-  good=$(CDPATH='' cd -- "$(dirname -- "$good")" && pwd)/$(basename -- "$good")
+  good=$(CDPATH='' cd -- "$good" && pwd)
 fi
 
 REV=$(git -C "$ROOT" rev-parse --verify "HEAD^{commit}")
@@ -334,7 +337,12 @@ opened() {
 # BUILD_FNs: <work dir> <participant clone>.
 build_src_note() { printf '\nRehearsal: a note that changes no program.\n' >>"$1/src/README.md"; }
 build_dup() { printf '\nRehearsal: the same line in two PRs.\n' >>"$1/src/README.md"; }
-build_good() { cp "$good" "$1/program.flat.hex"; }
+build_good() {
+  rm -rf "$1/src"
+  cp -R "$good/src" "$1/src"
+  rm -rf "$1/src/build" "$1/src/aiken.lock" "$1/src/plutus.json"
+  cp "$good/program.flat.hex" "$1/program.flat.hex"
+}
 build_constant() {
   sed -n '/^diff --git /,$p' "$2/$CH/preflight/broken/constant.patch" | patch -s -p1 -d "$1"
 }

@@ -6,7 +6,8 @@
 #
 #   1. candidate/src/aiken.toml exists and declares no dependencies: the
 #      build is offline (in CI it runs sandboxed, with no network), so any
-#      library code goes under src/lib/.
+#      library code goes under src/lib/. A build that fetched a package
+#      anyway (a directory in build/packages/) is refused the same way.
 #   2. A copy of candidate/src/, without build/, is built with
 #      `aiken export --module lms --name hss_verify --trace-level silent`
 #      in an empty environment, killed after 300 seconds, with its address
@@ -64,24 +65,40 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/home" "$tmp/project" || infra "cannot create the build directory"
 cp -R candidate/src/. "$tmp/project/" || infra "cannot copy candidate/src"
 rm -rf -- "$tmp/project/build"
+# The copy keeps the source's modes; a read-only candidate/ (cb's sandbox
+# copy) must still leave a project Aiken can write build/ into.
+chmod -R u+w "$tmp/project" || infra "cannot make the build directory writable"
 
 # Aiken evaluates module constants while compiling (pure code, no I/O): the
 # time limit and, where the shell can set one (Linux), a 4 GiB address-space
 # cap bound what that can cost.
+# The compile runs in the background, exec'd down to aiken itself, so that a
+# kill sent to this script (verifier/run passes cb's on) reaches it at once.
+pid=""
+trap 'if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi; exit 143' TERM INT HUP
 (
     ulimit -v 4194304 2>/dev/null || true
-    cd "$tmp/project" &&
-        env -i PATH=/usr/bin:/bin HOME="$tmp/home" TMPDIR="$tmp" NO_COLOR=1 \
-            perl -e 'alarm shift; exec @ARGV or exit 126' "$LIMIT" \
-            "$aiken" export --module lms --name hss_verify --trace-level silent
-) >"$tmp/export.json" 2>"$tmp/stderr"
+    cd "$tmp/project" || exit 1
+    exec env -i PATH=/usr/bin:/bin HOME="$tmp/home" TMPDIR="$tmp" NO_COLOR=1 \
+        perl -e 'alarm shift; exec @ARGV or exit 126' "$LIMIT" \
+        "$aiken" export --module lms --name hss_verify --trace-level silent
+) >"$tmp/export.json" 2>"$tmp/stderr" &
+pid=$!
+wait "$pid"
 status=$?
+pid=""
 # Aiken prints its diagnostics only to a terminal: the verdict names the
 # failure and how to see them.
 if [ "$status" -eq 142 ]; then
     reject "source-build-failed: aiken $version export --module lms --name hss_verify was killed after $LIMIT seconds"
 elif [ "$status" -ne 0 ]; then
     reject "source-build-failed: aiken $version export --module lms --name hss_verify failed on src/ (exit $status); run aiken check in src/ with Aiken $version to see why"
+fi
+# Whatever spelling of a dependency the grep above missed, a build that
+# fetched one leaves it as a directory in build/packages/ (offline, as in CI, it fails).
+if [ -d "$tmp/project/build/packages" ] &&
+    [ -n "$(find "$tmp/project/build/packages" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -n 1)" ]; then
+    reject "source-dependencies: the build of src/ fetched packages; the build is offline, so put library code under src/lib/"
 fi
 "$judge" import "$tmp/export.json" --out "$tmp/built.hex" >"$tmp/import.json" 2>&1 ||
     reject "source-build-failed: the export of src/ is not a program the judge reads: $(cat "$tmp/import.json")"

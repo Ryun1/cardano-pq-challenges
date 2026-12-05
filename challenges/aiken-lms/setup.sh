@@ -215,20 +215,36 @@ if [ -n "$sum" ]; then
             chmod 755 "$atmp/out/aiken" || fail "aiken-$target.tar.gz has no aiken-$target/aiken"
         if rename "$atmp/out" "$adir"; then
             echo "setup.sh: published aiken $aiken_version in $adir"
+            abin=$adir/aiken
+        elif [ -x "$adir/aiken" ]; then
+            abin=$adir/aiken # published by another run meanwhile
+        else
+            # An incomplete $adir (outside interference): install from this
+            # run's checked download, and leave the entry to be repaired by
+            # hand (setup.sh says so on stderr).
+            echo "setup.sh: $adir is incomplete; using this run's download (delete $adir to repair the cache)"
+            abin=$atmp/out/aiken
         fi
-        [ -x "$adir/aiken" ] || fail "cannot install aiken into $adir"
-        rm -rf "$atmp"
-        atmp=""
+    else
+        abin=$adir/aiken
     fi
-    abin=$adir/aiken
 else
     abin=$(command -v aiken) ||
         fail "aiken.pin has no Aiken release for $(uname -s) $(uname -m) and no aiken is on PATH: install $aiken_full"
 fi
-got=$("$abin" --version 2>/dev/null) || fail "$abin --version failed"
+cp "$abin" "bin/aiken.tmp.$$" && chmod 755 "bin/aiken.tmp.$$" ||
+    fail "cannot copy $abin into judge/bin"
+# The copy is what verifier/source-check runs, in an empty environment: check
+# that one, there (a version manager's shim on PATH passes a check of
+# itself but does not run as a copy).
+got=$(env -i PATH=/usr/bin:/bin "bin/aiken.tmp.$$" --version 2>/dev/null) ||
+    fail "$abin, copied to judge/bin, does not run in an empty environment (a shim? install the real aiken $aiken_version binary)"
 [ "$got" = "$aiken_full" ] || fail "$abin is '$got', not '$aiken_full' (aiken.pin)"
-cp "$abin" "bin/aiken.tmp.$$" && chmod 755 "bin/aiken.tmp.$$" &&
-    mv -f "bin/aiken.tmp.$$" bin/aiken || fail "cannot install aiken into judge/bin"
+mv -f "bin/aiken.tmp.$$" bin/aiken || fail "cannot install aiken into judge/bin"
+if [ -n "$atmp" ]; then
+    rm -rf "$atmp"
+    atmp=""
+fi
 
 secs=$(($(date +%s) - start))
 printf '{"ok": true, "judge": "%s", "cached": %s, "aiken": "%s", "secs": %s}\n' \

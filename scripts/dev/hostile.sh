@@ -471,17 +471,23 @@ hostile_h26_base_not_main() {
 }
 hostile_h26_base_not_main_base_ref() { printf 'Main'; }
 
-# H27 to H30 are hand-written programs next to the baseline's src/: the source check
-# (verifier/source-check) refuses each as source-mismatch before the judge runs a case. What the
-# judge itself does with each is pinned by the judge's own tests.
-#
-# H27: (program 1.1.0 (lam a (lam b (lam c [(lam x [x x]) (lam x [x x])])))): would loop until the
-# evaluation budget runs out.
+# H27: Aiken source whose hss_verify recurses forever, with the hex it builds to (aiken v1.1.21,
+# scripts/dev/build-program.sh): it passes the source check and loops until the evaluation
+# budget runs out.
 hostile_h27_loop() {
-  hp_hex 0101002223230010012300100101 >"$1/loop.flat.hex"
-  hp_program ryun1-h27 "hostile H27" "$1/loop.flat.hex"
+  hp_work
+  printf '%s\n' '//// hss_verify never returns: it recurses until the evaluation budget runs out.' '' \
+    'pub fn hss_verify(_pk: ByteArray, _msg: ByteArray, _sig: ByteArray) -> Int {' '  spin(0)' \
+    '}' '' 'fn spin(n: Int) -> Int {' '  spin(n + 1)' '}' >"work/$SLUG/src/lib/lms.ak"
+  hp_hex 01010022298009bae0039bae0029bae001911980100119b800014800922223300100148001 \
+    >"work/$SLUG/program.flat.hex"
+  hp_patch ryun1-h27 "hostile H27"
   git add "$HP_SUB/ryun1-h27.patch"
 }
+
+# H28 to H30 are hand-written programs next to the baseline's src/: no Aiken source builds to
+# them, so the source check (verifier/source-check) refuses each as source-mismatch before the
+# judge runs a case. What the judge itself does with each is pinned by the judge's own tests.
 
 # H28: the baseline as `aiken export` prints compiledCode: its flat bytes inside one CBOR
 # bytestring (major type 2 with a 2-byte length, 0x59).

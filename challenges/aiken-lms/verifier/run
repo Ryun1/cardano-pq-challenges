@@ -22,31 +22,35 @@ infra() {
 CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null || infra "cannot enter the challenge directory"
 [ -f judge/bin/verify ] && [ -x judge/bin/verify ] ||
     infra "judge/bin/verify is missing or not executable: run ./setup.sh first"
+out=$(mktemp "${TMPDIR:-/tmp}/uplc-verify.XXXXXX" 2>/dev/null) ||
+    infra "cannot create a temporary file"
+trap 'rm -f -- "$out"' EXIT
+# A kill sent to this script (cb's timeout) is passed on to the source check
+# or the judge, whichever runs, and neither may run on: each runs in the
+# background so that the trap runs at once, and the script waits for it
+# before it exits. The trap exits, so a `wait` it interrupted never reaches
+# the paths below.
+pid=""
+trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' TERM INT HUP
 # First, the program must be what candidate/src/ builds to with the pinned
 # Aiken (verifier/source-check, bounded by its own time limit): its failure,
 # when it reports one, is the verifier's.
 set +e
-source_out=$(./verifier/source-check)
+./verifier/source-check >"$out" &
+pid=$!
+wait "$pid"
 source_status=$?
 set -e
 case $source_status in
 0) ;;
 1 | 2)
-    [ -n "$source_out" ] || infra "verifier/source-check exited $source_status and printed nothing"
-    printf '%s\n' "$source_out"
+    [ -s "$out" ] || infra "verifier/source-check exited $source_status and printed nothing"
+    cat -- "$out" || infra "cannot read the source check's output"
     exit "$source_status"
     ;;
 *) infra "verifier/source-check exited $source_status" ;;
 esac
-out=$(mktemp "${TMPDIR:-/tmp}/uplc-verify.XXXXXX" 2>/dev/null) ||
-    infra "cannot create a temporary file"
-trap 'rm -f -- "$out"' EXIT
-# A kill sent to this script (cb's timeout) is passed on to the judge, which
-# must not run on: the judge runs in the background so that the trap runs at
-# once, and the script waits for the judge before it exits. The trap exits,
-# so a `wait` it interrupted never reaches the judge-died path below.
-pid=""
-trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' TERM INT HUP
+: >"$out" || infra "cannot reuse the temporary file"
 set +e
 ./judge/bin/verify >"$out" &
 pid=$!
