@@ -8,3 +8,16 @@ edition = "2021"
 # Panics unwind so the judge can catch and report them; never "abort".
 [profile.release]
 panic = "unwind"
+
+# Tests only (`cargo test` without `--release`): the SLH-DSA generator
+# hashes hundreds of thousands of times per signature. debug-assertions and
+# overflow-checks stay on. The release profile the judge binaries are built
+# with (setup.sh: --release) is unchanged.
+[profile.dev.package.slh-dsa]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.harness]
+opt-level = 3
