@@ -27,7 +27,7 @@ say() { printf '%s\n' "$1"; }
 warn() { printf 'join.sh: warning: %s\n' "$1" >&2; }
 
 usage='usage: scripts/join.sh <slug> [short-name]'
-[ $# -ge 1 ] && [ $# -le 2 ] || die "$usage" 5
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then die "$usage" 5; fi
 slug=$1
 short_given=false
 if [ $# -ge 2 ]; then short_given=true; fi
@@ -39,7 +39,7 @@ cd "$ROOT"
 re_slug='^[a-z0-9][a-z0-9-]{0,62}$'
 re_short='^[a-z0-9][a-z0-9-]*$'
 re_id='^[a-z0-9][a-z0-9-]{2,62}$' # cb's id rule
-[[ $slug =~ $re_slug ]] && [ -d "challenges/$slug" ] || die "no challenge '$slug' in challenges/" 5
+if ! [[ $slug =~ $re_slug ]] || ! [ -d "challenges/$slug" ]; then die "no challenge '$slug' in challenges/" 5; fi
 [[ $short =~ $re_short ]] || die "short name '$short': use a-z, 0-9 and -, not starting with -" 5
 
 # 1. The tools.
@@ -74,7 +74,7 @@ fi
 
 # 2. cb.
 if [ -n "${CB_BIN:-}" ]; then
-  [ -f "$CB_BIN" ] && [ -x "$CB_BIN" ] || die "CB_BIN=$CB_BIN is not an executable file"
+  if ! [ -f "$CB_BIN" ] || ! [ -x "$CB_BIN" ]; then die "CB_BIN=$CB_BIN is not an executable file"; fi
   cb=$(CDPATH='' cd -- "$(dirname -- "$CB_BIN")" && pwd)/$(basename -- "$CB_BIN")
 else
   cb=$(bash scripts/get-cb.sh) || die "could not get cb (see above)"
