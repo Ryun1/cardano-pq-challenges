@@ -7,8 +7,11 @@
 # 2. Fetches the pinned cb with scripts/get-cb.sh (sha256-checked), or uses $CB_BIN if set.
 # 3. Writes .cb/env: `source .cb/env` puts that cb on PATH in a new shell.
 # 4. Names the branch <login>-<short-name>: the login is `gh api user`'s, lower-cased
-#    (CB_LOGIN overrides it); the short name defaults to try-<YYYYMMDD>.
-# 5. Switches to that branch, creating it from the current commit if it is new.
+#    (CB_LOGIN overrides it); the short name defaults to try-<YYYYMMDD>. With no short name,
+#    if the current branch already starts with <login>-, join.sh stays on it.
+# 5. Switches to that branch. A new branch starts from upstream main, the base cb submit
+#    compares against: the remote `upstream` if there is one (gh repo fork --clone adds it),
+#    else `origin`.
 # 6. Runs `cb work <slug>` only if work/<slug>/ does not exist yet. An existing work/<slug>/ is
 #    kept, never wiped.
 # 7. Prints the next steps. Later attempts go through `cb submit --id`, not through join.sh.
@@ -21,10 +24,13 @@ die() { # message [code]
   exit "${2:-1}"
 }
 say() { printf '%s\n' "$1"; }
+warn() { printf 'join.sh: warning: %s\n' "$1" >&2; }
 
 usage='usage: scripts/join.sh <slug> [short-name]'
 [ $# -ge 1 ] && [ $# -le 2 ] || die "$usage" 5
 slug=$1
+short_given=false
+if [ $# -ge 2 ]; then short_given=true; fi
 short=${2:-try-$(date +%Y%m%d)}
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -40,12 +46,12 @@ re_id='^[a-z0-9][a-z0-9-]{2,62}$' # cb's id rule
 command -v git >/dev/null 2>&1 || die "git is missing: install git first"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$ROOT is not a git clone: run gh repo fork <repo> --clone first"
 command -v gh >/dev/null 2>&1 || die "gh is missing: install the GitHub CLI (https://cli.github.com), then run gh auth login"
-gh auth status >/dev/null 2>&1 || die "gh is not signed in: run gh auth login"
+gh auth status --hostname github.com >/dev/null 2>&1 || die "gh is not signed in to github.com: run gh auth login"
 if ! git config user.name >/dev/null 2>&1 || ! git config user.email >/dev/null 2>&1; then
   die "set your git identity: git config --global user.name 'Your Name' and git config --global user.email you@example.com"
 fi
 if ! command -v rustup >/dev/null 2>&1; then
-  printf 'join.sh: warning: rustup is missing; cb score needs Rust to build the judge: https://rustup.rs\n' >&2
+  warn "rustup is missing; cb score needs Rust to build the judge: https://rustup.rs"
 fi
 
 # 4 (early, so a bad name stops before anything is fetched or switched).
@@ -56,7 +62,14 @@ else
 fi
 login=$(printf '%s' "$login" | tr '[:upper:]' '[:lower:]')
 [[ $login =~ $re_short ]] || die "unexpected GitHub login '$login'"
-id="$login-$short"
+current=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+stay=false
+if ! $short_given && [ -n "$current" ] && [ "${current#"$login"-}" != "$current" ]; then
+  stay=true
+  id=$current
+else
+  id="$login-$short"
+fi
 [[ $id =~ $re_id ]] || die "branch name '$id' is too long or too short (3 to 63 characters): pick another short name" 5
 
 # 2. cb.
@@ -78,20 +91,28 @@ mkdir -p .cb
 } >.cb/env
 
 # 5. The branch.
-current=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
-if [ "$current" = "$id" ]; then
+if $stay; then
+  say "branch: staying on your branch $id (give a short name to start a new one)"
+elif [ "$current" = "$id" ]; then
   say "branch: $id (already on it)"
 elif git show-ref --verify --quiet "refs/heads/$id"; then
   git switch -q "$id" || die "could not switch to $id (commit or stash your changes to tracked files first)"
   say "branch: $id"
 else
-  git switch -q -c "$id" || die "could not create branch $id"
-  say "branch: $id (new)"
+  remote=origin
+  if git remote get-url upstream >/dev/null 2>&1; then remote=upstream; fi
+  git fetch -q "$remote" "+refs/heads/main:refs/remotes/$remote/main" || die "could not fetch main from $remote"
+  git switch -q --no-track -c "$id" "refs/remotes/$remote/main" ||
+    die "could not create branch $id from $remote/main (commit or stash your changes to tracked files first)"
+  say "branch: $id (new, from $remote/main)"
 fi
 
 # 6. work/<slug>/, only if there is none.
 if [ -e "work/$slug" ]; then
   say "keeping your work/$slug/"
+  if [ ! -f "work/$slug.from" ]; then
+    warn "work/$slug.from is missing, and cb score and cb submit need it: write \`baseline\` (or the id your work started from) into work/$slug.from"
+  fi
 else
   "$cb" work "$slug" || die "cb work $slug failed (see above)"
 fi
