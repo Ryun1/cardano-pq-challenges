@@ -358,6 +358,9 @@ comment() {
 #   full          both score jobs and the differential job
 #   only-run-1    score job 2 leaves nothing (as if it timed out)
 #   disagree      the differential job's file says the Haskell evaluator disagreed
+#   not-run       the differential job leaves no file (the uplc executable could not be fetched:
+#                 on Linux its file says "ran": false; on macOS that is the rehearsal exception,
+#                 so no file stands in for it everywhere)
 # PLAN_ID and PLAN_STAGE say what the plan chose; DRAIN is the run's directory.
 NDRAIN=0
 DRAIN=''
@@ -397,6 +400,8 @@ drain() {
   if [ "$PLAN_STAGE" = promotion ]; then
     if [ "$variant" = disagree ]; then
       echo '{"ran":true,"ok":false,"detail":"cpu 1 vs 2"}' >"$DRAIN/differential/differential.json"
+    elif [ "$variant" = not-run ]; then
+      :
     else
       runner "differential-$NDRAIN" "$sha"
       run_job "$DRAIN/differential.log" env SLUG="$slug" ID="$PLAN_ID" "$CI/accept-differential.sh"
@@ -521,7 +526,7 @@ R09_FIRST=$(dispatches)
 
 # ------------------------------------------------------------------ R04
 
-begin R04 "drain ryun1-src-note three times: (a) one run, (b) the differential disagrees, (c) both runs and the differential"
+begin R04 "drain ryun1-src-note four times: (a) one run, (b) the differential could not run, (c) it disagrees, (d) both runs and the differential"
 drain only-run-1
 want "(a) plan chose ryun1-src-note" test "$PLAN_ID/$PLAN_STAGE" = ryun1-src-note/promotion
 # cb record keeps no claim's reason (its entry's reason for infra_failed is fixed text, and
@@ -529,25 +534,46 @@ want "(a) plan chose ryun1-src-note" test "$PLAN_ID/$PLAN_STAGE" = ryun1-src-not
 want "(a) entry infra_failed, run 1 valid, run 2 infra_failed with no value (got $(om_entry promotion ryun1-src-note | jq -c '{status, runs: [.runs[] | {status, value}]}'))" \
   entry_is promotion ryun1-src-note '.status == "infra_failed" and ([.runs[] | [.status, .value]] == [["valid", .runs[0].value], ["infra_failed", null]])'
 want "(a) the record log says score job 2 failed" grep -q '^::warning::score job 2 failed or timed out' "$DRAIN/record.log"
-drain disagree
+# (b) An outage, not a verdict: nothing is recorded, the record job fails, Accept's next job
+# (if: needs.record.result == 'success') does not run, and the id stays pending for a retry.
+entries_before=$(om show "main:$CH/results.jsonl" | wc -l | tr -d ' ')
+main_before=$(om rev-parse main)
+dispatches_before=$(dispatches)
+drain not-run
 want "(b) plan chose ryun1-src-note" test "$PLAN_ID/$PLAN_STAGE" = ryun1-src-note/promotion
-want "(b) entry infra_failed, both runs infra_failed with no value (got $(om_entry promotion ryun1-src-note | jq -c '{status, runs: [.runs[] | {status, value}]}'))" \
-  entry_is promotion ryun1-src-note '.status == "infra_failed" and ([.runs[] | [.status, .value]] == [["infra_failed", null], ["infra_failed", null]])'
-want "(b) the record log says the differential did not run and agree" grep -q '^::warning::the differential did not run and agree' "$DRAIN/record.log"
-drain full
+want "(b) the record job failed (got exit $DRAIN_RC)" test "$DRAIN_RC" != 0
+want "(b) no entry: results.jsonl and main unchanged" \
+  test "$(om show "main:$CH/results.jsonl" | wc -l | tr -d ' ')/$(om rev-parse main)" = "$entries_before/$main_before"
+want "(b) the record log says the differential could not run and the id stays pending" \
+  grep -q '^::error::the Haskell differential could not run, so nothing is recorded and aiken-lms/ryun1-src-note stays pending' "$DRAIN/record.log"
+if [ "$DRAIN_RC" = 0 ] && grep -q "needs.record.result == 'success'" "$ROOT/.github/workflows/accept.yml"; then
+  next "$T/next-r04b.log"
+fi
+want "(b) next is gated on a successful record, and nothing was dispatched" \
+  test "$(grep -c "if: \${{ !cancelled() && needs.record.result == 'success' }}" "$ROOT/.github/workflows/accept.yml")/$(dispatches)" = "1/$dispatches_before"
+runner pending-r04b
+want "(b) cb pending still lists ryun1-src-note" \
+  test "$(cd "$JOB" && cb pending "$SLUG" | jq -c 'any(.pending[]; . == "ryun1-src-note")')" = true
+done_job
+drain disagree
 want "(c) plan chose ryun1-src-note" test "$PLAN_ID/$PLAN_STAGE" = ryun1-src-note/promotion
-want "(c) entry valid_not_promoted (got $(om_entry promotion ryun1-src-note | jq -c '{status, reason}'))" \
+want "(c) entry infra_failed, both runs infra_failed with no value (got $(om_entry promotion ryun1-src-note | jq -c '{status, runs: [.runs[] | {status, value}]}'))" \
+  entry_is promotion ryun1-src-note '.status == "infra_failed" and ([.runs[] | [.status, .value]] == [["infra_failed", null], ["infra_failed", null]])'
+want "(c) the record log says the differential ran and did not agree" grep -q '^::warning::the differential ran and did not agree' "$DRAIN/record.log"
+drain full
+want "(d) plan chose ryun1-src-note" test "$PLAN_ID/$PLAN_STAGE" = ryun1-src-note/promotion
+want "(d) entry valid_not_promoted (got $(om_entry promotion ryun1-src-note | jq -c '{status, reason}'))" \
   entry_is promotion ryun1-src-note '.status == "valid_not_promoted"'
 if [ "$(uname -s)" = Darwin ]; then
-  want "(c) the differential did not run on macOS" test "$(jq -r '.ran' "$DRAIN/differential/differential.json")" = false
+  want "(d) the differential did not run on macOS" test "$(jq -r '.ran' "$DRAIN/differential/differential.json")" = false
 else
-  want "(c) the differential ran and agreed" test "$(jq -r '.ran == true and .ok == true' "$DRAIN/differential/differential.json")" = true
+  want "(d) the differential ran and agreed" test "$(jq -r '.ran == true and .ok == true' "$DRAIN/differential/differential.json")" = true
 fi
-want "(c) subject ends ' [skip actions]' (got '$(om_subject)')" ends_with "$(om_subject)" " [skip actions]"
+want "(d) subject ends ' [skip actions]' (got '$(om_subject)')" ends_with "$(om_subject)" " [skip actions]"
 runner pending
 want "cb pending: nothing left" test "$(cd "$JOB" && cb pending "$SLUG" | jq -c '.pending')" = '[]'
 done_job
-finish "infra_failed (score job 2), infra_failed (differential), then valid_not_promoted; nothing pending"
+finish "infra_failed (score job 2), nothing recorded (differential could not run), infra_failed (differential disagrees), then valid_not_promoted; nothing pending"
 
 # ------------------------------------------------------------------ R05
 

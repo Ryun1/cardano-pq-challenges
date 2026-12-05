@@ -1127,13 +1127,31 @@ test_record_turns_valid_into_infra_failed_when_the_differential_disagrees() {
   expect "a rejection stays" test "$(jq -r .status fake/run-2.json)" = rejected
 }
 
-test_record_a_missing_differential_fails_valid_claims() {
+# A differential that could not run (no differential.json, or "ran" not true) records nothing:
+# the job fails with an error, nothing is pushed, and the id stays pending.
+record_could_not_run() { # record_could_not_run <what>
+  local before rc
+  before=$(origin_log %H)
+  set +e
+  run_record promotion
+  rc=$?
+  set -e
+  expect "$1: exit 1 (got $rc)" test "$rc" = 1
+  expect "$1: cb record never ran" hasnt fake/cb.log '^record'
+  expect "$1: nothing pushed" test "$(origin_log %H)" = "$before"
+  expect "$1: the error says it stays pending" has log '^::error::the Haskell differential could not run, so nothing is recorded and toy/alice-x stays pending'
+}
+test_record_a_differential_that_could_not_run_records_nothing() {
   record_repo
-  rm diff/differential.json
-  echo '{"entry":{"status":"infra_failed"},"remove":null}' >fake/decision.json
-  expect "exit 0" run_record promotion
-  expect "infra_failed" test "$(jq -r .status fake/run-1.json)" = infra_failed
-  expect "reason" has fake/run-1.json '"differential: '
+  unlink diff/differential.json
+  record_could_not_run "no differential.json"
+  echo '{"ran":false,"ok":false,"detail":"no pinned executable: fetch failed"}' >diff/differential.json
+  record_could_not_run "ran false"
+  expect "the detail is in the error" has log 'fetch failed$'
+  echo '{"ran":false,"ok":null,"detail":"wrapper: not run"}' >diff/differential.json
+  record_could_not_run "ran false, ok null"
+  echo '"not an object"' >diff/differential.json
+  record_could_not_run "not an object"
 }
 
 test_record_cuts_the_differential_detail() {
@@ -1157,11 +1175,11 @@ test_record_rehearsal_exception() {
     expect "passes on macOS" test "$(jq -r .status fake/run-1.json)" = valid
     expect "with a warning" has log '^::warning::differential not run (macOS rehearsal)$'
   else
-    expect "fails elsewhere" test "$(jq -r .status fake/run-1.json)" = infra_failed
+    expect "elsewhere it records nothing" hasnt fake/cb.log '^record'
   fi
+  : >fake/cb.log
   echo '{"ran":false,"ok":null,"detail":"not run"}' >diff/differential.json
-  expect "without CB_REHEARSAL it fails" run_record promotion
-  expect "infra_failed" test "$(jq -r .status fake/run-1.json)" = infra_failed
+  record_could_not_run "without CB_REHEARSAL"
 }
 
 test_record_removes_a_rejected_patch() {

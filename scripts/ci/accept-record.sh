@@ -7,11 +7,19 @@
 # SCORE_RESULT DIFFERENTIAL_RESULT (the jobs' results; logged only).
 # Working directory: a full checkout of main whose origin can push (the deploy key).
 #
-# A missing claim is recorded as infra_failed. A promotion whose differential did not run
-# and agree has every valid claim turned into infra_failed with no value, so a landed program
-# is never promoted (or its value recorded) unless the Haskell evaluator agreed with ours. The
-# one exception is the macOS rehearsal (CB_REHEARSAL=1 on Darwin, "ran": false), where the
-# Haskell executable cannot run.
+# A missing claim is recorded as infra_failed. For a promotion, the Haskell differential
+# decides first:
+# - ran and agreed: the claims are recorded as they are;
+# - ran and did not agree ("ran": true, "ok" not true): every valid claim becomes infra_failed
+#   with no value, so a landed program is never promoted (or its value recorded) unless the
+#   Haskell evaluator agreed with ours; such entries count towards cb pending's strikes, since
+#   a disagreement needs a person;
+# - could not run (no differential.json, or "ran" not true: the executable could not be
+#   fetched, say): NOTHING is recorded and the job fails, so the patch stays pending; Accept's
+#   next job does not dispatch after a failed record, and the daily run or the next landing
+#   tries again. An outage must not give an honest patch strikes.
+# The one exception is the macOS rehearsal (CB_REHEARSAL=1 on Darwin, "ran": false), where the
+# Haskell executable cannot run: it passes.
 # A rejected promotion's patch is deleted in the same commit as its verdict.
 set -euo pipefail
 here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -60,10 +68,12 @@ done
 if [ "$STAGE" = promotion ]; then
   f=${DIFFERENTIAL:-}
   pass=false
+  ran=false
   passed_as='ran and agreed'
   detail='the differential job left no differential.json'
   if [ -n "$f" ] && regular "$f" && jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
     detail=$(jq -r '.detail // "no detail" | tostring' "$f")
+    [ "$(jq -r '.ran == true' "$f")" = true ] && ran=true
     if [ "$(jq -r '.ran == true and .ok == true' "$f")" = true ]; then
       pass=true
     elif [ "${CB_REHEARSAL:-}" = 1 ] && [ "$(uname -s)" = Darwin ] &&
@@ -75,8 +85,12 @@ if [ "$STAGE" = promotion ]; then
   fi
   if $pass; then
     note "differential: $passed_as"
+  elif ! $ran; then
+    # The detail is the differential's own text: cut, one line, after fixed words.
+    printf '::error::%s\n' "the Haskell differential could not run, so nothing is recorded and $SLUG/$ID stays pending (the daily Accept run or the next landing retries it): $(printf '%s' "$detail" | tr -c '[:print:]' ' ' | cut -c1-200)"
+    exit 1
   else
-    warn "the differential did not run and agree: every valid claim is recorded as infra_failed"
+    warn "the differential ran and did not agree: every valid claim is recorded as infra_failed"
     for n in 1 2; do
       jq --arg d "$detail" 'if .status == "valid" then
           .status = "infra_failed"
