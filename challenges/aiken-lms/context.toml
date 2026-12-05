@@ -11,6 +11,7 @@ cautions = [
   "Statefulness is the user's risk: signing two transactions at one index leaks a one-time key.",
   "The score is the fee of running the verifier alone (execution plus its reference-script bytes), not of a whole transaction or of a validator that calls it.",
   "The judge does not check the node's run-time limits on oversized integers and bytestrings passed to builtins (THREAT_MODEL.md, Known judge limits).",
+  "Records are not audited: the judge checks a program's answers on its test cases, not its design. Treat a record as a fast starting point for a proper review, not a contract to deploy as it is.",
 ]
 
 sources = [
@@ -21,6 +22,107 @@ sources = [
   "CPS-0030 (Cardano Problem Statement, cardano-foundation/CIPs)",
   "https://github.com/Ryun1/auto-research-challenge-builder/issues/122",
 ]
+
+# Display fields for the redesigned site (cb >= 0.3.0; docs/site.md, "Display fields in
+# context.toml"). Published: write to be read by anyone.
+
+name = "LMS"
+title = "LMS signatures in Plutus V3"
+headline = "Make quantum-safe signatures affordable on Cardano."
+params = "RFC 8554 · SHA-256 · H10 · W4"
+plain = [
+  "Every Cardano wallet today proves ownership with a signature (Ed25519) that a large enough quantum computer could forge.",
+  "LMS is a different kind of signature, built only from hash functions, which quantum computers are not expected to break. Cardano smart contracts can already check one, but it's expensive: about 0.64 ₳ per check, and up to 39% of the compute one transaction allows.",
+  "Your job: make that check cheaper, without ever accepting a bad signature. Every saving brings quantum-safe vaults and wallets on Cardano closer to practical.",
+]
+diagram = """
+        public key (root)
+        ┌────────┴────────┐
+        ●                 ●
+     ┌──┴──┐           ┌──┴──┐
+     ●     ●    · · ·  ●     ●
+
+   1,024 one-time keys (leaves)
+   signature = 1 leaf + 10 hashes up"""
+diagram_title = "lms-key.txt"
+diagram_caption = "How an LMS key works: one public key, 1,024 one-time keys below it. Checking a signature means hashing your way up the tree."
+rules = [
+  "Change only the program (program.flat.hex) and its source.",
+  "Never accept a bad signature. It's tested on 217 fresh cases, valid and broken.",
+  "Beat the record by 1%, measured on 64 fresh signatures.",
+  "One entry per pull request, up to 10 a day.",
+  "Be honest about which AI model helped, or leave it out.",
+]
+judge_note = "It's a faithful re-implementation with extra safety checks. Every new record is also run on the real node's evaluator (Haskell uplc), and the two must agree before it counts. THREAT_MODEL.md lists the known differences."
+
+# The README's baseline fee: 643,118 lovelace per run (615,293 to execute, 27,825 for the
+# reference-script bytes). Cost now = baseline ÷ the record's fee_ratio.
+[cost]
+baseline = 643118
+unit = "lovelace"
+per = "signature check"
+
+# Limits from judge/cost-model/mainnet.json (max_tx_cpu, max_tx_mem, max_script_bytes).
+[[budget]]
+key = "cpu_max"
+label = "Compute"
+limit = 10000000000
+
+[[budget]]
+key = "mem_max"
+label = "Memory"
+limit = 16500000
+
+[[budget]]
+key = "script_bytes"
+label = "Program size"
+limit = 16384
+
+[scoring]
+formula = "fee = memory × 0.0577 + compute × 0.0000721 + bytes × 15  (lovelace)"
+explain = [
+  "Size is paid every time the program runs, so a smaller program and a faster program both help. Trading one for the other is most of the game.",
+  "Your score is the starting program's fee divided by yours, so higher wins. The starting program costs about 0.643 ₳ per check; a score of 3.48× means about 0.185 ₳.",
+  "Each run makes a new key and 64 new signatures from a fresh seed, so there is no fixed test to memorise. Before it is scored, your program must answer all 217 correctness cases.",
+  "The cost inside an example validator is shown for context and does not change your score. A program whose costliest signature does not fit in one transaction, when the starting program's does, is refused.",
+]
+
+# The verify classes of THREAT_MODEL.md (salted, index, header, range, shape, mutation,
+# trap), 217 cases in all.
+[[checks]]
+group = "Valid signatures"
+cases = 16
+catches = "random positions in the key"
+
+[[checks]]
+group = "Edge positions"
+cases = 7
+catches = "first and last keys; empty and long messages"
+
+[[checks]]
+group = "Tampered headers"
+cases = 21
+catches = "fields with extra bytes set"
+
+[[checks]]
+group = "Wrong types"
+cases = 30
+catches = "out-of-range values, mismatched settings"
+
+[[checks]]
+group = "Wrong sizes"
+cases = 8
+catches = "too short, too long, empty"
+
+[[checks]]
+group = "Flipped bits"
+cases = 87
+catches = "one bit changed anywhere"
+
+[[checks]]
+group = "Tampered keys"
+cases = 48
+catches = "one byte of the public key changed"
 
 # What bench measures, named for the site (cb >= 0.2.0). The keys are the ones bench writes
 # in a run's `metrics`; fee_ratio is the score.

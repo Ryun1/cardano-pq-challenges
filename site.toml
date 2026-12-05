@@ -5,6 +5,12 @@ repo = "Ryun1/cardano-pq-challenges"
 accent = "#5b3fd1"
 accent_dark = "#b4a6ff"
 setup = ["scripts/get-cb.sh", 'export PATH="$PWD/.cb/bin:$PATH"']
+headline = "Post-quantum signatures on Cardano, priced in ada."
+join = "scripts/join.sh"
+wordmark = """
+┌─┐┌─┐┬─┐┌┬┐┌─┐┌┐┌┌─┐  ┌─┐┌─┐
+│  ├─┤├┬┘ ││├─┤││││ │──├─┘│─┼┐
+└─┘┴ ┴┴└──┴┘┴ ┴┘└┘└─┘  ┴  └─┘└"""
 
 [[upcoming]]
 slug = "plutus-slh-dsa"
