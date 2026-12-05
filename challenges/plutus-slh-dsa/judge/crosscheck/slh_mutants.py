@@ -92,8 +92,8 @@ def fors_leaf_word(i, idx, f):
 
 def fors_indices(md, f):
     """The 14 12-bit FORS indices from the first 21 digest bytes, big-endian
-    (FIPS 205 base_2b); mutated: each 12-bit field read least significant
-    bit first."""
+    (FIPS 205 base_2b); mutated: the 21 bytes read as one little-endian
+    integer, and the 12-bit fields taken from its low end."""
     bits = int.from_bytes(md[:21], "big")
     if "fors_digits_lsb_first" in f:
         bits = int.from_bytes(md[:21], "little")

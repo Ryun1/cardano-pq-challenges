@@ -117,7 +117,7 @@ full comparison returns `False`; a comparison of the first eight bytes
 returns `True` on `trap[8]` to `trap[15]`.
 
 The workload `bench` scores is 64 valid signatures under another fresh key,
-drawn as the challenge's spike drew them: the message is 32 bytes for even
+drawn as the maker's unpublished prototype (the spike) drew them: the message is 32 bytes for even
 cases and 0 to 1,024 bytes (uniform) for odd ones, signed in hedged mode
 with the 16-byte randomiser taken from the seed. Every one expects `True`.
 (The verify classes sign deterministically; between them the judge covers
@@ -217,9 +217,11 @@ judge applies to the candidate as `f`. The locked output's inline datum is
 `B pk`; the redeemer is `B sig`. SLH-DSA keeps no state, so nothing is
 carried on. It:
 
-1. reads `ctx = Constr 0 [txInfo, redeemer, scriptInfo]` with `scriptInfo =
-   Constr 1 [ownRef, Constr 0 [datum]]`; it refuses any purpose other than
-   spending (a `scriptInfo` tag other than 1) and a spend without a datum;
+1. reads `ctx`'s fields `[txInfo, redeemer, scriptInfo]` (it does not check
+   `ctx`'s own constructor tag) and checks `scriptInfo = Constr 1 [ownRef,
+   Constr 0 [datum]]`: it refuses any purpose other than spending (a
+   `scriptInfo` tag other than 1) and a spend without a datum (an optional
+   datum with a tag other than 0);
 2. takes `outputs`, field 2 of `txInfo`;
 3. computes `msg = blake2b_256(serialiseData(listData [ownRef, listData
    outputs]))`, the rule aiken-lms's wrapper uses;

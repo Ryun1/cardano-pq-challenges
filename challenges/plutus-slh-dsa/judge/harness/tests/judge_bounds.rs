@@ -2,9 +2,9 @@
 //! binaries and the kit's `verifier/run` and `bench/run`: the memory cap
 //! (`memory-limit`), a judge killed by a signal (`judge-died`), and a
 //! candidate that does not fit in a transaction (`exceeds-tx-limits`).
-//! Generic: nothing here depends on the toy beyond its workload calling the
-//! program with two Data arguments, and `baseline/program.flat.hex` being a
-//! correct reference.
+//! Generic: nothing here depends on SLH-DSA beyond its workload calling the
+//! program with three Data bytestring arguments (key, message, signature),
+//! and `baseline/program.flat.hex` (the baseline) being a correct reference.
 
 use harness::{bench, bench_watched, Case, Expect, Failure};
 use num_bigint::BigInt;

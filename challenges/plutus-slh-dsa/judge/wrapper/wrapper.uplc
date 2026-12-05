@@ -9,8 +9,9 @@
 -- datum. To spend it, the redeemer is `B sig`, a signature under pk over
 -- blake2b_256(serialiseData(List [ownRef, List outputs])). SLH-DSA is
 -- stateless, so nothing is carried on. Steps, innermost last:
---   1. ctx = Constr 0 [txInfo, redeemer, scriptInfo], scriptInfo =
---      Constr 1 [ownRef, Constr 0 [datum]] (any other tag fails);
+--   1. ctx's fields are [txInfo, redeemer, scriptInfo] (ctx's own tag is
+--      not checked); scriptInfo must have tag 1, Constr 1 [ownRef, md], and
+--      md tag 0, Constr 0 [datum] (any other tag of these two fails);
 --   2. outputs = field 2 of txInfo (a Data list);
 --   3. msg = blake2b_256(serialiseData(listData [ownRef, outputs]));
 --   4. b = f datum (bData msg) redeemer;

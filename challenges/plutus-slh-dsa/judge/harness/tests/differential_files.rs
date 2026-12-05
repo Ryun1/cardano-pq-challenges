@@ -6,8 +6,8 @@
 //!   program.flat.hex.
 //! - `differential/toy-cases.json`: five cases of `cases --seed 1 --set
 //!   verify`, byte for byte: salted.0 (a valid signature), length.0 (an empty
-//!   message), shape.1 (a signature one byte long; no-length-check says
-//!   true), foreign.0 (signed with a context) and trap.8 (partial says true).
+//!   message), shape.1 (a signature one byte longer, 7,857 B;
+//!   no-length-check says true), foreign.0 (signed with a context) and trap.8 (partial says true).
 //! - `differential/sample/base-case-{a,e}.uplc` stay the kit's toy BASE on its
 //!   toy cases a and e: the kit's own test (kit/tests/run_ci_dry_run.rs) pins
 //!   them, and run-ci.sh section 2 runs them only as a raw check of the

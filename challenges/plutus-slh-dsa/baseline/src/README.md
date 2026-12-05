@@ -2,7 +2,7 @@
 
 `lib/slh.ak` is the baseline program: a plain FIPS 205 SLH-DSA-SHA2-128s
 verifier (pure mode, empty context), written for clarity, from the
-challenge spike. `slh_verify(pk, msg, sig)` returns `True` when the
+maker's unpublished prototype (the spike). `slh_verify(pk, msg, sig)` returns `True` when the
 signature is valid for the message under the 32-byte key, and `False`
 otherwise. `lib/slh_tests.ak` holds its six Aiken tests: two generated
 signatures, each valid, with an altered message and with an altered
