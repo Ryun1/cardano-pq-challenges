@@ -41,33 +41,45 @@ command that builds the same version; build it, set `CB_BIN` to it and run
 
 ## 2. Edit the program
 
-Edit `work/aiken-lms/program.flat.hex`: the flat encoding of a Plutus V3
-program, as hex text. Any line width and either case are fine, and
-whitespace anywhere is ignored; a UTF-8 byte-order mark or any other byte is
-refused. It holds bare flat, not a CBOR bytestring. Put your source under
-`work/aiken-lms/src/` if you want reviewers to see it: it is kept, never
-built. Nothing else under `work/aiken-lms/` may change.
-
-To produce the hex from something else, use the judge's `uplc-judge` (the
-first `cb score` builds it):
+Write your program in Aiken v1.1.21, in `work/aiken-lms/src/` (the
+baseline's source is there: `lib/lms.ak`), and rebuild
+`work/aiken-lms/program.flat.hex` (the flat encoding of a Plutus V3
+program, as hex text) from it after every change:
 
 ```sh
-challenges/aiken-lms/judge/bin/uplc-judge import program.uplc --out work/aiken-lms/program.flat.hex
+scripts/dev/build-program.sh work/aiken-lms/src work/aiken-lms/program.flat.hex
 ```
 
-The input is a textual program (`.uplc`), a JSON object with a top-level
-`compiledCode` field, or hex of the flat program wrapped in up to two CBOR
-bytestrings (a validator's `compiledCode` from Aiken's `plutus.json`, or the
-`cborHex` of a `cardano-cli` script file). `uplc-judge check` with a program
+It uses the Aiken that `challenges/aiken-lms/aiken.pin` pins, which the
+first `cb score` (or `(cd challenges/aiken-lms && ./setup.sh)`) installs as
+`challenges/aiken-lms/judge/bin/aiken`: the release from
+github.com/aiken-lang/aiken, checked against its sha256 (on a platform with
+no release, an `aiken` on your PATH that reports exactly
+`aiken v1.1.21+42babe5`). It builds in a temporary copy, so it leaves
+nothing in `src/`. Nothing else under `work/aiken-lms/` may change.
+
+The judge rebuilds `src/` the same way before it runs any case
+(`verifier/source-check`): a copy of `src/` without `build/`, compiled with
+`aiken export --module lms --name hss_verify --trace-level silent`, offline.
+The submission fails verify with `source-missing`, `source-dependencies`,
+`source-build-failed` or `source-mismatch` unless `program.flat.hex` is
+exactly that build (whitespace and the case of the hex digits aside). So
+the program is always written in Aiken, its entry point is
+`lms.hss_verify`, `src/aiken.toml` declares no dependencies (put library
+code under `src/lib/`), and hand-written or hand-edited UPLC is refused.
+Aiken prints its diagnostics only to a terminal: when the source check
+reports `source-build-failed`, run `aiken check` in `work/aiken-lms/src/`.
+
+The judge's `uplc-judge` (the first `cb score` builds it) helps you
+measure. `uplc-judge check` with a program
 file says whether the judge accepts it without running it;
 `challenges/aiken-lms/judge/bin/cases --seed 1 --set verify` prints the
 verify cases of seed 1 (`--set workload` the scored ones), and
 `uplc-judge eval --program` with a program file and `--cases` with a saved
 cases file runs it on them and prints each result, its budget and its fee.
 
-If you build with Aiken inside `work/aiken-lms/src/` (directly, or with
-`scripts/dev/build-program.sh work/aiken-lms/src work/aiken-lms/program.flat.hex`),
-delete what the build leaves before you score:
+If you also run `aiken` inside `work/aiken-lms/src/` yourself (for example
+`aiken check`), delete what it leaves before you score:
 `rm -rf work/aiken-lms/src/build work/aiken-lms/src/aiken.lock work/aiken-lms/src/plutus.json`,
 and any `.DS_Store` (`find work/aiken-lms -name .DS_Store -delete`). Left
 in, `build/` is refused (it holds an empty file), `aiken.lock` and

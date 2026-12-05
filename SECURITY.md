@@ -40,9 +40,14 @@ submission.
   token (`contents: read`, and `actions: read` in the gate job for the
   daily cap), no secrets and no environment. It fetches the pull request's
   head as git objects and never checks it out; nothing from the pull
-  request is executed. The gate writes the patched files out as data, and
-  the judge, built from `main` by the challenge's `setup.sh`, evaluates the
-  program; on Linux the scoring runs as `nobody` with no network.
+  request is executed. The gate writes the patched files out as data; the
+  Aiken compiler pinned on `main` (`challenges/aiken-lms/aiken.pin`,
+  installed by `setup.sh` after a sha256 check) compiles the submission's
+  `src/` to check that it builds to the submitted program (Aiken has no
+  build scripts or macros; it evaluates module constants, pure code with
+  no I/O, under a time and memory limit; dependencies are refused), and the judge,
+  built from `main` by the challenge's `setup.sh`, evaluates the program;
+  on Linux both run as `nobody` with no network.
 - **Only two jobs push to `main`:** the Comment workflow's `comment` job,
   which logs each scored attempt and lands a valid patch, and the Accept
   workflow's `record` job, which logs verdicts and deletes rejected

@@ -9,12 +9,12 @@ runner    = "ubuntu-24.04"   # pinned image
 [submissions]
 mode            = "patch"
 base            = "baseline"
-editable        = ["program.flat.hex", "src/"]   # the scored program; src/ is kept for review, never built
+editable        = ["program.flat.hex", "src/"]   # the scored program and the Aiken source it must build to (verifier/source-check)
 max_patch_bytes = 262144
 max_tree_bytes  = 1048576
 
 [commands]
-setup  = "./setup.sh"        # builds judge/ (trusted); there is no build step: a submission is data
+setup  = "./setup.sh"        # builds judge/ and installs the pinned Aiken (trusted); no build step: src/ is only compiled, sandboxed, by the verifier to check the hex
 verify = "./verifier/run"    # exit 0 + JSON {ok, detail}
 score  = "./bench/run"       # JSON {metrics: {...}}
 

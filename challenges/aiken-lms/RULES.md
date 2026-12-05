@@ -11,6 +11,12 @@
   own (`alice-prefix-once`): `[a-z0-9][a-z0-9-]{2,62}`. It is your branch's
   name. An id that has landed on `main` can never be used again, even after
   its patch is rejected and removed.
+- The program is written in Aiken. `program.flat.hex` must be exactly what
+  `src/` builds to with the pinned Aiken v1.1.21 (`aiken.pin`):
+  `aiken export --module lms --name hss_verify --trace-level silent`,
+  offline, with no dependencies in `src/aiken.toml`. The verifier checks this
+  before any case runs, so hand-written or hand-edited UPLC fails verify
+  (`source-mismatch`).
 - The patch changes only `program.flat.hex` and files under `src/`. It must
   apply exactly to the baseline, differ from the baseline and from every
   landed submission, and stay within 262,144 bytes (the patch) and

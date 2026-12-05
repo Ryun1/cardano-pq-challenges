@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Verifies candidate/program.flat.hex: `cb` runs this from the challenge
-# directory with CB_SEED set. The judge binary prints the one JSON object
+# directory with CB_SEED set. It first runs verifier/source-check, which fails
+# the candidate unless the program is what candidate/src/ builds to with the
+# pinned Aiken compiler (aiken.pin). The judge binary prints the one JSON object
 # ({"ok": ..., "detail": ...}) and sets the exit code: 0 passed, 1 the
 # candidate failed, 2 the judge or its environment failed ("infra": true).
 # This script runs the judge and waits for it, its stdout held in a
@@ -20,6 +22,22 @@ infra() {
 CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null || infra "cannot enter the challenge directory"
 [ -f judge/bin/verify ] && [ -x judge/bin/verify ] ||
     infra "judge/bin/verify is missing or not executable: run ./setup.sh first"
+# First, the program must be what candidate/src/ builds to with the pinned
+# Aiken (verifier/source-check, bounded by its own time limit): its failure,
+# when it reports one, is the verifier's.
+set +e
+source_out=$(./verifier/source-check)
+source_status=$?
+set -e
+case $source_status in
+0) ;;
+1 | 2)
+    [ -n "$source_out" ] || infra "verifier/source-check exited $source_status and printed nothing"
+    printf '%s\n' "$source_out"
+    exit "$source_status"
+    ;;
+*) infra "verifier/source-check exited $source_status" ;;
+esac
 out=$(mktemp "${TMPDIR:-/tmp}/uplc-verify.XXXXXX" 2>/dev/null) ||
     infra "cannot create a temporary file"
 trap 'rm -f -- "$out"' EXIT

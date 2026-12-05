@@ -33,7 +33,11 @@ exactly where the contract does).
 
 The gate reads your pull request only as stored files and runs nothing from
 it. Your patched files are data for the judge on `main`, built from `main`.
-Verify and score run as an unprivileged user with no network, in a copy
+Your Aiken source is compiled, never run, by the Aiken that `main` pins
+(`aiken.pin`, checked against its sha256), offline, with dependencies
+refused and under a time and memory limit; Aiken has no build scripts or
+macros, and the module constants it evaluates while compiling are pure code
+with no I/O. Verify (the compile included) and score run as an unprivileged user with no network, in a copy
 they cannot write, with the tokens removed, in jobs that hold no secret.
 Only two jobs can push to `main`, and neither runs your program: the one
 that lands a valid patch, which gates it again against `main` first, and

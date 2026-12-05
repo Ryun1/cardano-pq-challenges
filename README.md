@@ -53,8 +53,12 @@ source .cb/env
 `join.sh` gets the pinned `cb`, makes your branch (`<login>-try-<date>`, or
 `<login>-my-idea` with `scripts/join.sh aiken-lms my-idea`) and copies the
 starting program to `work/aiken-lms/`. `source .cb/env` puts `cb` on your
-PATH; run it again in each new shell. Edit
-`work/aiken-lms/program.flat.hex`, then:
+PATH; run it again in each new shell. Write your program in Aiken, in
+`work/aiken-lms/src/`, and rebuild `work/aiken-lms/program.flat.hex` from it
+with
+`scripts/dev/build-program.sh work/aiken-lms/src work/aiken-lms/program.flat.hex`
+(it uses the pinned Aiken v1.1.21; the judge refuses a program that is not
+exactly what `src/` builds to, so hand-written UPLC is refused), then:
 
 ```sh
 cb score aiken-lms
@@ -77,7 +81,8 @@ states its contract.
 2. **Improve.** Edit the program; `cb score` runs the real judge locally.
 3. **Submit.** `cb submit` opens a pull request that adds one patch file.
    Nothing from it is executed: your patched files are data for `main`'s
-   judge.
+   judge, and your Aiken source is only compiled, by `main`'s pinned
+   compiler, to check that it builds to your program.
 4. **Checked.** The Submission workflow runs 217 fresh correctness cases and
    scores 64 fresh signatures; the Comment workflow posts the result. That
    score is a claim. Only an account's first 10 Submission runs in any 24

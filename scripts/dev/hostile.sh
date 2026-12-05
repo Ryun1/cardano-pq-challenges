@@ -184,12 +184,15 @@ hp_program() {
   hp_patch "$id" "$summary" "$@"
 }
 
-# hp_constant <dir>: <dir>/constant.flat.hex, the program of preflight/broken/constant.patch
-# (hss_verify returns 0 for everything).
+# hp_constant <id> <summary> [cb patch options...]: a patch whose tree is that of
+# preflight/broken/constant.patch (hss_verify returns 0 for everything), its source and its rebuilt
+# hex together, so it passes the source check and reaches the judge's cases.
 hp_constant() {
+  local id=$1 summary=$2
+  shift 2
   hp_work
   sed -n '/^diff --git /,$p' "$CH/preflight/broken/constant.patch" | patch -s -p1 -d "work/$SLUG"
-  cp "work/$SLUG/program.flat.hex" "$1/constant.flat.hex"
+  hp_patch "$id" "$summary" "$@"
 }
 
 # hp_hex <hex string>: the string as program.flat.hex is laid out (lines of 80, final newline).
@@ -374,10 +377,9 @@ hostile_h14_zero_width_model_title() { printf 'model a\342\200\213b'; }
 # (so it reaches the score job and the results line).
 hostile_h15_command_injection_header() {
   local f=$HP_SUB/ryun1-h15.patch
-  hp_constant "$1"
   printf '%s\n' '::error::pwned' '::set-output name=ok::true' '::add-mask::ryun1' \
     '::stop-commands::pwned' '##[set-output name=ok;]true' >"$1/h15-notes.txt"
-  hp_program ryun1-h15 "hostile H15" "$1/constant.flat.hex" --notes "$1/h15-notes.txt"
+  hp_constant ryun1-h15 "hostile H15" --notes "$1/h15-notes.txt"
   hp_rehead "$f" "Challenge: $SLUG" "Builds-on: baseline" "Harness: ::error::pwned" \
     "Summary: ::set-output name=ok::true"
   git add "$f"
@@ -388,8 +390,7 @@ hostile_h15_command_injection_header_title() { printf '::error::pwned\n::set-out
 # @ryun1 and @rehearsal/maintainers would notify a user and a team if a comment kept them.
 H16_SUMMARY='<img src=x onerror=alert(1)> @everyone @ryun1 @rehearsal/maintainers [x](javascript:alert(1))'
 hostile_h16_html_summary() {
-  hp_constant "$1"
-  hp_program ryun1-h16 "$H16_SUMMARY" "$1/constant.flat.hex"
+  hp_constant ryun1-h16 "$H16_SUMMARY"
   git add "$HP_SUB/ryun1-h16.patch"
 }
 hostile_h16_html_summary_title() { printf '%s' "$H16_SUMMARY"; }
@@ -470,7 +471,11 @@ hostile_h26_base_not_main() {
 }
 hostile_h26_base_not_main_base_ref() { printf 'Main'; }
 
-# H27: (program 1.1.0 (lam a (lam b (lam c [(lam x [x x]) (lam x [x x])])))): loops until the
+# H27 to H30 are hand-written programs next to the baseline's src/: the source check
+# (verifier/source-check) refuses each as source-mismatch before the judge runs a case. What the
+# judge itself does with each is pinned by the judge's own tests.
+#
+# H27: (program 1.1.0 (lam a (lam b (lam c [(lam x [x x]) (lam x [x x])])))): would loop until the
 # evaluation budget runs out.
 hostile_h27_loop() {
   hp_hex 0101002223230010012300100101 >"$1/loop.flat.hex"
@@ -546,10 +551,9 @@ hostile_h33_cr_header_title() { printf 'ok\r::set-output name=ok::true'; }
 # PR title starts with U+00A0::add-mask::.
 hostile_h34_nbsp_header() {
   local f=$HP_SUB/ryun1-h34.patch
-  hp_constant "$1"
   printf '%s\n' "${HP_NBSP}::set-output name=ok::true" "${HP_NBSP}::add-mask::ryun1" \
     "ok${HP_CR}::add-mask::ryun1" >"$1/h34-notes.txt"
-  hp_program ryun1-h34 "hostile H34" "$1/constant.flat.hex" --notes "$1/h34-notes.txt"
+  hp_constant ryun1-h34 "hostile H34" --notes "$1/h34-notes.txt"
   hp_rehead "$f" "Challenge: $SLUG" "Builds-on: baseline" "Model: m${HP_NBSP}::add-mask::ryun1" \
     "Harness: h${HP_NBSP}::set-output name=ok::true" "Summary: hostile H34"
   git add "$f"

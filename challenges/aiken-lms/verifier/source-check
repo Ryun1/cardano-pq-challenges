@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Checks that candidate/program.flat.hex is what candidate/src/ compiles to.
+# verifier/run runs it first, from the challenge directory: a submission's
+# program must come from its Aiken source, built here with the pinned
+# compiler (aiken.pin; setup.sh installs it as judge/bin/aiken).
+#
+#   1. candidate/src/aiken.toml exists and declares no dependencies: the
+#      build is offline (in CI it runs sandboxed, with no network), so any
+#      library code goes under src/lib/.
+#   2. A copy of candidate/src/, without build/, is built with
+#      `aiken export --module lms --name hss_verify --trace-level silent`
+#      in an empty environment, killed after 300 seconds, with its address
+#      space capped at 4 GiB where `ulimit -v` works (Linux).
+#   3. `judge/bin/uplc-judge import` turns the export into flat hex.
+#   4. That hex must equal candidate/program.flat.hex, both taken without
+#      whitespace and in lower case.
+#
+# Prints nothing and exits 0 when they match. Otherwise prints one JSON
+# object and exits 1, the candidate failed:
+#   {"ok": false, "detail": "source-missing|source-dependencies|source-build-failed|source-mismatch: ..."}
+# or exits 2, the environment failed: {"ok": false, "infra": true, "detail": ...}.
+# Runs on macOS bash 3.2 / BSD tools and on ubuntu bash 5 / GNU tools.
+set -uo pipefail
+LIMIT=300
+
+# A text as a JSON string literal: ANSI escapes, control and bidi characters
+# removed, runs of space collapsed, at most 1,500 characters.
+json_str() {
+    printf '%s' "$1" | perl -CSD -0777 -ne '
+        s/\e\[[0-9;?]*[A-Za-z]//g;
+        s/[\x00-\x1f\x7f\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]+/ /g;
+        s/ +/ /g; s/^ //; s/ $//;
+        $_ = substr($_, 0, 1500);
+        s/\\/\\\\/g; s/"/\\"/g;
+        print "\"$_\""'
+}
+infra() {
+    printf '{"ok": false, "infra": true, "detail": %s}\n' "$(json_str "verifier/source-check: $1")"
+    exit 2
+}
+reject() {
+    printf '{"ok": false, "detail": %s}\n' "$(json_str "$1")"
+    exit 1
+}
+
+CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null || infra "cannot enter the challenge directory"
+here=$(pwd)
+aiken=$here/judge/bin/aiken
+judge=$here/judge/bin/uplc-judge
+version=$(sed -n 's/^version=//p' aiken.pin 2>/dev/null)
+[ -n "$version" ] || infra "no version in aiken.pin"
+[ -x "$aiken" ] || infra "judge/bin/aiken is missing or not executable: run ./setup.sh first"
+[ -x "$judge" ] || infra "judge/bin/uplc-judge is missing or not executable: run ./setup.sh first"
+
+[ -f candidate/program.flat.hex ] || reject "source-missing: no candidate/program.flat.hex"
+[ -f candidate/src/aiken.toml ] ||
+    reject "source-missing: no src/aiken.toml: the program must be built from Aiken source in src/ (an Aiken $version project exporting lms.hss_verify)"
+if grep -Eq '^[[:space:]]*(\[+[[:space:]]*)?"?dependencies' candidate/src/aiken.toml; then
+    reject "source-dependencies: src/aiken.toml declares dependencies; the build is offline, so put library code under src/lib/"
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/uplc-source.XXXXXX" 2>/dev/null) || infra "cannot create a temporary directory"
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/home" "$tmp/project" || infra "cannot create the build directory"
+cp -R candidate/src/. "$tmp/project/" || infra "cannot copy candidate/src"
+rm -rf -- "$tmp/project/build"
+
+# Aiken evaluates module constants while compiling (pure code, no I/O): the
+# time limit and, where the shell can set one (Linux), a 4 GiB address-space
+# cap bound what that can cost.
+(
+    ulimit -v 4194304 2>/dev/null || true
+    cd "$tmp/project" &&
+        env -i PATH=/usr/bin:/bin HOME="$tmp/home" TMPDIR="$tmp" NO_COLOR=1 \
+            perl -e 'alarm shift; exec @ARGV or exit 126' "$LIMIT" \
+            "$aiken" export --module lms --name hss_verify --trace-level silent
+) >"$tmp/export.json" 2>"$tmp/stderr"
+status=$?
+# Aiken prints its diagnostics only to a terminal: the verdict names the
+# failure and how to see them.
+if [ "$status" -eq 142 ]; then
+    reject "source-build-failed: aiken $version export --module lms --name hss_verify was killed after $LIMIT seconds"
+elif [ "$status" -ne 0 ]; then
+    reject "source-build-failed: aiken $version export --module lms --name hss_verify failed on src/ (exit $status); run aiken check in src/ with Aiken $version to see why"
+fi
+"$judge" import "$tmp/export.json" --out "$tmp/built.hex" >"$tmp/import.json" 2>&1 ||
+    reject "source-build-failed: the export of src/ is not a program the judge reads: $(cat "$tmp/import.json")"
+
+norm() { tr -d ' \n\r\t' <"$1" | tr 'A-F' 'a-f'; }
+norm "$tmp/built.hex" >"$tmp/built.norm" || infra "cannot read the built program"
+norm candidate/program.flat.hex >"$tmp/candidate.norm" || reject "source-missing: cannot read candidate/program.flat.hex"
+if ! cmp -s "$tmp/built.norm" "$tmp/candidate.norm"; then
+    describe() { # hex digits and a sha256 prefix of a normalised file
+        printf '%s hex digits, sha256 %s' "$(wc -c <"$1" | tr -d ' ')" \
+            "$(shasum -a 256 "$1" | cut -c1-16)"
+    }
+    reject "source-mismatch: program.flat.hex ($(describe "$tmp/candidate.norm")) is not what src/ builds to with aiken $version ($(describe "$tmp/built.norm")); rebuild it with scripts/dev/build-program.sh"
+fi
+exit 0

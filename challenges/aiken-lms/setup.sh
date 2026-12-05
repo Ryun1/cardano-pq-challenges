@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds the frozen judge (judge/) once per source hash into a shared cache
-# and copies its binaries to judge/bin/. Nothing is built inside the challenge.
+# and copies its binaries to judge/bin/, then installs the Aiken compiler
+# aiken.pin names as judge/bin/aiken (for verifier/source-check). Nothing is
+# built inside the challenge.
 #
 # stdout: exactly one JSON object,
-#   {"ok": true, "judge": "<key>", "cached": true|false, "secs": <n>}
+#   {"ok": true, "judge": "<key>", "cached": true|false, "aiken": "<version>", "secs": <n>}
 # or {"ok": false, "detail": "..."} with a non-zero exit. Everything else
 # (rustup, cargo) goes to stderr.
 #
@@ -23,8 +25,10 @@ fail() {
     exit 1
 }
 lock=""
+atmp=""
 cleanup() {
     if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
+    if [ -n "$atmp" ]; then rm -rf "$atmp"; fi
     if [ -n "$lock" ]; then rmdir "$lock" 2>/dev/null; fi
 }
 trap cleanup EXIT
@@ -175,5 +179,57 @@ for b in $BINS; do
         mv -f "bin/$b.tmp.$$" "bin/$b" || fail "cannot install $b into judge/bin"
 done
 
+# The Aiken compiler (../aiken.pin). Where aiken.pin has a release asset for
+# this OS and machine: downloaded once from github.com/aiken-lang/aiken,
+# checked against its sha256 and cached in $cache/aiken-<sha256 prefix>/
+# (published by an atomic rename, like the judge). Elsewhere: the `aiken` on
+# PATH. Either way, `aiken --version` must print exactly aiken.pin's `full`.
+pin() { sed -n "s/^$1=//p" ../aiken.pin; }
+aiken_version=$(pin version)
+aiken_full=$(pin full)
+[ -n "$aiken_version" ] && [ -n "$aiken_full" ] || fail "no version or full in aiken.pin"
+case "$(uname -s) $(uname -m)" in
+"Linux x86_64") target=x86_64-unknown-linux-musl ;;
+"Darwin arm64") target=aarch64-apple-darwin ;;
+"Darwin x86_64") target=x86_64-apple-darwin ;;
+*) target="" ;;
+esac
+sum=""
+if [ -n "$target" ]; then sum=$(pin "$target"); fi
+if [ -n "$sum" ]; then
+    case "$sum" in
+    *[!0-9a-f]*) fail "bad sha256 for $target in aiken.pin" ;;
+    esac
+    [ "${#sum}" -eq 64 ] || fail "bad sha256 for $target in aiken.pin"
+    adir=$cache/aiken-$(printf '%s' "$sum" | cut -c1-16)
+    if ! [ -x "$adir/aiken" ]; then
+        atmp=$cache/aiken.tmp.$$.$RANDOM
+        mkdir "$atmp" || fail "cannot create $atmp"
+        url=https://github.com/aiken-lang/aiken/releases/download/$aiken_version/aiken-$target.tar.gz
+        curl -fsSL --retry 3 -o "$atmp/aiken.tar.gz" "$url" || fail "cannot download $url"
+        got=$(shasum -a 256 "$atmp/aiken.tar.gz" | cut -d' ' -f1)
+        [ "$got" = "$sum" ] ||
+            fail "aiken-$target.tar.gz has sha256 $got, not $sum (aiken.pin)"
+        tar -xzf "$atmp/aiken.tar.gz" -C "$atmp" || fail "cannot unpack aiken-$target.tar.gz"
+        mkdir "$atmp/out" && mv "$atmp/aiken-$target/aiken" "$atmp/out/aiken" &&
+            chmod 755 "$atmp/out/aiken" || fail "aiken-$target.tar.gz has no aiken-$target/aiken"
+        if rename "$atmp/out" "$adir"; then
+            echo "setup.sh: published aiken $aiken_version in $adir"
+        fi
+        [ -x "$adir/aiken" ] || fail "cannot install aiken into $adir"
+        rm -rf "$atmp"
+        atmp=""
+    fi
+    abin=$adir/aiken
+else
+    abin=$(command -v aiken) ||
+        fail "aiken.pin has no Aiken release for $(uname -s) $(uname -m) and no aiken is on PATH: install $aiken_full"
+fi
+got=$("$abin" --version 2>/dev/null) || fail "$abin --version failed"
+[ "$got" = "$aiken_full" ] || fail "$abin is '$got', not '$aiken_full' (aiken.pin)"
+cp "$abin" "bin/aiken.tmp.$$" && chmod 755 "bin/aiken.tmp.$$" &&
+    mv -f "bin/aiken.tmp.$$" bin/aiken || fail "cannot install aiken into judge/bin"
+
 secs=$(($(date +%s) - start))
-printf '{"ok": true, "judge": "%s", "cached": %s, "secs": %s}\n' "$key" "$cached" "$secs" >&3
+printf '{"ok": true, "judge": "%s", "cached": %s, "aiken": "%s", "secs": %s}\n' \
+    "$key" "$cached" "$aiken_version" "$secs" >&3

@@ -16,7 +16,11 @@ description of the judge, written for a challenge maker and the same in
 every challenge made from the kit.
 
 This copy is the aiken-lms challenge: the program verifies one LMS (RFC
-8554) signature, and the score is how cheaply it does so. The section
+8554) signature, and the score is how cheaply it does so. Unlike the kit,
+aiken-lms judges source as well as the program: `program.flat.hex` must be
+exactly what the submission's Aiken source in `src/` builds to with the
+pinned Aiken v1.1.21 (`aiken.pin`, `verifier/source-check`; "Source
+check" below), so hand-written UPLC is refused. The section
 "aiken-lms" below describes the interface, the cases, the baseline and its
 costs; the paragraphs of the kit's that described its toy now describe
 aiken-lms.
@@ -247,10 +251,35 @@ never passes a case. For a participant this changes nothing unless the
 program passes such out-of-range slice arguments. A program that contains
 the builtin is evaluated twice, inside the same time limits.
 
+### Source check
+
+A submission is Aiken source plus the program it builds to. `setup.sh`
+installs the Aiken compiler `aiken.pin` names (v1.1.21: the release asset
+for the OS and machine, checked against its sha256, or elsewhere an `aiken`
+on PATH whose `--version` is exactly `aiken v1.1.21+42babe5`) as
+`judge/bin/aiken`. Before any case runs, `verifier/run` runs
+`verifier/source-check`, which fails the candidate (exit 1) when:
+
+- `source-missing`: there is no `candidate/src/aiken.toml` (or no
+  `candidate/program.flat.hex`);
+- `source-dependencies`: `src/aiken.toml` declares dependencies (the build
+  is offline: in CI it runs as `nobody` with no network);
+- `source-build-failed`: `aiken export --module lms --name hss_verify
+  --trace-level silent`, run on a copy of `src/` without `build/` in an
+  empty environment (its address space capped at 4 GiB on Linux), fails
+  or runs past 300 s, or `uplc-judge import`
+  refuses its output (Aiken prints its diagnostics only to a terminal:
+  run `aiken check` in `src/` to see them);
+- `source-mismatch`: the built program's hex is not `program.flat.hex`'s,
+  both taken without whitespace and in lower case.
+
+The entry point is therefore always `lms.hss_verify`, written in Aiken. The
+check takes a few seconds and counts in the verify run's time.
+
 ### Rebuilding the baseline
 
-With Aiken v1.1.21 and the judge built (`./setup.sh` here), from the
-repository root:
+With the judge set up (`./setup.sh` here, which also installs the pinned
+Aiken), from the repository root:
 
 ```sh
 scripts/dev/build-program.sh challenges/aiken-lms/baseline/src out.hex
@@ -258,8 +287,8 @@ scripts/dev/build-program.sh challenges/aiken-lms/baseline/src out.hex
 
 `out.hex` is byte-identical to `baseline/program.flat.hex` (sha256 of the
 flat bytes `631cbb95d7c36e95dbb86f6f70781db1e6f511043cd7286dfdd99124f5e02192`);
-`baseline/src/README.md` has the details. CI never builds Aiken: it scores
-the committed hex.
+`baseline/src/README.md` has the details. A participant rebuilds their own
+`program.flat.hex` the same way, from `work/aiken-lms/src`.
 
 ### What never changes
 
@@ -289,11 +318,13 @@ which `cb preflight` (from `cb` 0.2.0) reports as a placeholder.
 | `THREAT_MODEL.md` | Answers `cb`'s threat-model questions; preflight checks every one is answered | the maker: rewrite the marked paragraphs |
 | `context.toml` | Why the challenge matters, for the public site | the maker: rewrite all of it |
 | `.gitignore` | `judge/bin/`, `judge/target/`, `__pycache__/` | nobody |
-| `setup.sh` | Builds `judge/` once per source hash into a cache and copies `uplc-judge`, `verify`, `bench`, `wrapper-cases` and `cases` into `judge/bin/` | nobody |
-| `verifier/run` | `cb`'s verify command: runs `judge/bin/verify` | nobody |
+| `setup.sh` | Builds `judge/` once per source hash into a cache and copies `uplc-judge`, `verify`, `bench`, `wrapper-cases` and `cases` into `judge/bin/`; aiken-lms: also installs the pinned Aiken as `judge/bin/aiken` | nobody |
+| `aiken.pin` | aiken-lms only: the Aiken version every `src/` is built with, and the sha256 of each release asset | the maker: to re-pin Aiken, then rebuild the baseline and the broken patches |
+| `verifier/run` | `cb`'s verify command: runs `verifier/source-check` (aiken-lms only), then `judge/bin/verify` | nobody |
+| `verifier/source-check` | aiken-lms only: fails the candidate unless `program.flat.hex` is what `src/` builds to (see "Source check") | the maker |
 | `bench/run` | `cb`'s score command: runs `judge/bin/bench` | nobody |
 | `baseline/program.flat.hex` | The tree every patch applies to: the program participants start from | the maker |
-| `baseline/src/` | Its source, kept for review and never built: an Aiken v1.1.21 project (`lib/lms.ak`, `lib/lms_tests.ak`, `README.md`) | the maker |
+| `baseline/src/` | Its source, which builds to it (see "Source check"): an Aiken v1.1.21 project (`lib/lms.ak`, `lib/lms_tests.ak`, `README.md`) | the maker |
 | `reference/program.flat.hex` | The program whose fee is the ratio's numerator; never edited by a submission | the maker |
 | `preflight/broken/{off-by-one,partial,constant,ignore-lms-typecode,ignore-pk-ots-type,low-byte-typecode}.patch` | Six patches that must each fail verify, each a lazy verifier (source change and rebuilt hex) | the maker |
 | `vectors/` | The RFC 8554 Appendix F test vectors, `extract.py` and `SOURCE.md` | the maker |
@@ -544,8 +575,8 @@ read.
 
 | Entry point | Output |
 |---|---|
-| `setup.sh` | `{"ok": true, "judge": "<16-hex key>", "cached": bool, "secs": n}`, or `{"ok": false, "detail": …}` with exit 1 |
-| `verifier/run` | Exit 0: `{"ok": true, "detail": "N cases passed: <class> n, …", "cases": N}` (aiken-lms: `"217 cases passed: salted 16, index 7, header 21, range 30, shape 8, mutation 87, trap 48"`, 217). Exit 1, the candidate failed: `{"ok": false, "detail": "<class>[i]: expected …, got …", "cases": N}`, `{"ok": false, "detail": "program refused (<code>): …"}`, `{"ok": false, "detail": "cannot read candidate/program.flat.hex"}`, `{"ok": false, "detail": "time limit exceeded at <class>[i]"}`, `{"ok": false, "detail": "memory-limit: …"}` or `{"ok": false, "detail": "judge-died: …"}`. Exit 2, the judge or its environment: `{"ok": false, "infra": true, "detail": …}` (a missing or bad `CB_SEED`, the cost model, a case argument past a node limit, a time limit before the first case, a judge fault) |
+| `setup.sh` | `{"ok": true, "judge": "<16-hex key>", "cached": bool, "aiken": "v1.1.21", "secs": n}` (`aiken` in aiken-lms only), or `{"ok": false, "detail": …}` with exit 1 |
+| `verifier/run` | Exit 0: `{"ok": true, "detail": "N cases passed: <class> n, …", "cases": N}` (aiken-lms: `"217 cases passed: salted 16, index 7, header 21, range 30, shape 8, mutation 87, trap 48"`, 217). Exit 1, the candidate failed: `{"ok": false, "detail": "<class>[i]: expected …, got …", "cases": N}`, `{"ok": false, "detail": "program refused (<code>): …"}`, `{"ok": false, "detail": "cannot read candidate/program.flat.hex"}`, `{"ok": false, "detail": "time limit exceeded at <class>[i]"}`, `{"ok": false, "detail": "memory-limit: …"}`, `{"ok": false, "detail": "judge-died: …"}` or, in aiken-lms, `{"ok": false, "detail": "source-missing\|source-dependencies\|source-build-failed\|source-mismatch: …"}` (no `cases`). Exit 2, the judge or its environment: `{"ok": false, "infra": true, "detail": …}` (a missing or bad `CB_SEED`, the cost model, a case argument past a node limit, a time limit before the first case, a judge fault) |
 | `bench/run` | Exit 0: `{"metrics": {"fee_ratio", "exec_fee_ratio", "ref_script_fee_lovelace", "cpu_mean", "mem_mean", "cpu_max", "mem_max", "script_bytes", "fits_tx", "fidelity_wrapper_fee", "fidelity_wrapper_exec_fee"[, "fidelity_wrapper_error"]}, "n", "reference": {"cpu_mean", "mem_mean", "cpu_max", "mem_max", "script_bytes", "ref_script_fee_lovelace"}}`. Exit 1: `{"error": "workload[i]: …" \| "program refused (<code>): …" \| "time limit exceeded at workload[i]" \| "exceeds-tx-limits: …" \| "memory-limit: …" \| "judge-died: …" \| …}`. Exit 2: `{"error": …, "infra": true}` (a missing or bad `CB_SEED`, the cost model, or a reference that is missing, refused, wrong or over its time limit). A missing candidate is exit 1, `cannot read candidate/program.flat.hex` |
 | `judge/bin/uplc-judge version` | `{"kit": "uplc", "uplc_crate": "1.1.24", "protocol_major": 11, "plutus_v3_params": 350, "plutus_v3_sha256": …}` |
 | `judge/bin/uplc-judge check F` | `{"ok": true, "script_bytes", "version"}`, or `{"ok": false, "refusal": <code>, "detail"}` with exit 1 |

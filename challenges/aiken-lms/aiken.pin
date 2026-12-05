@@ -1,0 +1,10 @@
+# The Aiken compiler every submission's src/ is built with: setup.sh downloads
+# this release from github.com/aiken-lang/aiken, checks its sha256 and installs
+# it as judge/bin/aiken; verifier/source-check builds candidate/src with it.
+# Elsewhere (no asset below), setup.sh uses an `aiken` on PATH whose
+# `aiken --version` is exactly `full`.
+version=v1.1.21
+full=aiken v1.1.21+42babe5
+x86_64-unknown-linux-musl=9fe0bb94efbb79f4d351664def3da0d58c7e30716fcb65590ff9b6c6b0ffb715
+aarch64-apple-darwin=ec72510ba290799854798eb39eff222f8e03a0292d119e2bc4a493179654b31f
+x86_64-apple-darwin=4bd0817e7760913eb8770e0641dbeef1fb1ab787267df74ca7da2bd343492f4e

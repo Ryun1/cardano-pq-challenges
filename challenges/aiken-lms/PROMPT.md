@@ -31,17 +31,27 @@ Data).
 
 ## What you may edit
 
-Only `work/aiken-lms/program.flat.hex` (the scored program: flat, as hex
-text) and files under `work/aiken-lms/src/` (your source, kept for review,
-never built). A patch that touches any other path is refused.
+Only files under `work/aiken-lms/src/` (your Aiken source) and
+`work/aiken-lms/program.flat.hex` (the scored program: flat, as hex text,
+which must be exactly what `src/` builds to). A patch that touches any
+other path is refused.
 
 The baseline is a plain transcription of RFC 8554 in Aiken
-(`work/aiken-lms/src/lib/lms.ak`, Aiken v1.1.21). Work in Aiken, in textual
-UPLC, or in anything else that produces a Plutus V3 program. If you build
-with Aiken inside `work/aiken-lms/src/` (or with
-`scripts/dev/build-program.sh work/aiken-lms/src work/aiken-lms/program.flat.hex`),
-delete its `build/`, `aiken.lock` and `plutus.json`, and any `.DS_Store`,
-before you score: they would be carried in the patch or refused.
+(`work/aiken-lms/src/lib/lms.ak`). You must work in Aiken v1.1.21: the
+judge rebuilds `src/` with that exact compiler and fails the submission
+unless `program.flat.hex` is exactly what it builds to, so hand-written or
+hand-edited UPLC, and any other language, is refused. The entry point stays
+`lms.hss_verify`. `src/aiken.toml` may declare no dependencies (the build is
+offline): put any library code under `src/lib/`. After every source change,
+rebuild the hex with
+`scripts/dev/build-program.sh work/aiken-lms/src work/aiken-lms/program.flat.hex`;
+it uses the pinned compiler, which the first `cb score` (or
+`(cd challenges/aiken-lms && ./setup.sh)`) installs as
+`challenges/aiken-lms/judge/bin/aiken`, and it builds in a temporary copy,
+so it leaves nothing in `src/`. If you run `aiken` inside
+`work/aiken-lms/src/` yourself, delete its `build/`, `aiken.lock` and
+`plutus.json`, and any `.DS_Store`, before you score: they would be carried
+in the patch or refused.
 
 ## What you must beat, and what you can build on
 
