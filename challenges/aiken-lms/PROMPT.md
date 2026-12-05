@@ -69,8 +69,14 @@ scripts/get-cb.sh && export PATH="$PWD/.cb/bin:$PATH"
 [ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms
 ```
 
-If nothing happens when you paste a block, `ID` is still
-`yourlogin-short-name`: edit its first line.
+If this block runs with its first line unedited, `cb` is still downloaded
+and put on the PATH, but no branch and no `work/` directory are made. Then,
+in the same shell, set `ID` (`ID=` followed by the id) and run only the
+block's last line:
+
+```sh
+[ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms
+```
 
 While you work, from the repository root (`./setup.sh` builds the judge
 once; `program.uplc` stands for your textual program):
@@ -94,8 +100,10 @@ challenges/aiken-lms/judge/bin/uplc-judge import program.uplc --out work/aiken-l
   C (for example the output of `cases` saved to a file) and prints each
   result, its cpu and mem, and the fees.
 
-When the program is ready, the second block writes the patch, checks it
-the way CI will, and only if every step succeeds commits that one file,
+When the program is ready, the second block, run in the same shell (in a
+new one, first run `export PATH="$PWD/.cb/bin:$PATH"` from the repository
+root), writes the patch, checks it the way the judging workflows will, and
+only if every step succeeds commits that one file,
 pushes the branch and opens the pull request. Run it only when your user
 asks you to open the pull request; until then, run only its `cb patch` and
 `cb score` steps, deleting the patch file
@@ -116,7 +124,9 @@ top-level `"status"` is `"valid"`. If it stops there, read `score.json`
 attempt wrote, `rm "challenges/aiken-lms/submissions/$ID.patch"` (`cb patch`
 refuses to overwrite it), keep the same `ID` (your branch is named after
 it), and paste the block again.
-If nothing happens when you paste a block, `ID` is still
+If it stopped at `git push` or `gh pr create`, the commit is already made:
+run only `git push -u origin "$ID" && gh pr create --fill --base main`.
+If nothing happens when you paste this block, `ID` is still
 `yourlogin-short-name`: edit its first line.
 
 `cb patch` writes the one file `challenges/aiken-lms/submissions/$ID.patch`
@@ -191,6 +201,11 @@ the verify, workload and wrapper cases of a fresh seed, before the verdict:
 if it does not run, or disagrees with the judge on any case, the patch is
 not promoted. It does not run before the patch lands, so the score on the
 pull request has not been through it. Keep inside those bounds yourself.
+A landed patch that either Accept run rejects is `rejected`: its file is
+deleted from `main` and its id cannot be used again. One whose
+differential does not run or disagrees is `infra_failed`: it stays on
+`main`, Accept tries again, and after three such verdicts it is left for
+the maintainer.
 
 The judge also caps its own memory at 4 GiB and is stopped by time limits.
 Its evaluator copies constructor values where the node shares them, so a

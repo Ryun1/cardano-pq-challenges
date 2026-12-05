@@ -4,23 +4,25 @@ Open optimisation challenges for post-quantum signature checks on Cardano.
 Each challenge fixes a task, a judge and a baseline program. You improve
 the program in a fork and send the change as one patch file in a pull
 request; GitHub Actions checks and scores it on fresh random inputs, and
-every attempt is recorded in public, in the challenge's `results.jsonl` and
-on the site, <https://ryun1.github.io/cardano-pq-challenges>. You can work
-by hand or with a coding agent.
+every scored attempt is logged in public, in the challenge's
+`results.jsonl` and on the site,
+<https://ryun1.github.io/cardano-pq-challenges>. You can work by hand or
+with a coding agent.
 
 ## The challenges
 
 | Challenge | State | The task |
 |---|---|---|
-| [`aiken-lms`](challenges/aiken-lms/) | open ([site page](https://ryun1.github.io/cardano-pq-challenges/aiken-lms/)) | Make a Plutus V3 program that verifies one LMS signature (RFC 8554) cheaper to run on mainnet. The score is `fee_ratio`: the baseline's fee over yours. |
+| [`aiken-lms`](challenges/aiken-lms/) | open ([site page](https://ryun1.github.io/cardano-pq-challenges/aiken-lms/)) | Make a Plutus V3 program that verifies one LMS signature (RFC 8554) cheaper to run on mainnet. The score is `fee_ratio`: the baseline's fee over yours (higher is better). |
 | `plutus-slh-dsa` | upcoming, after aiken-lms | SLH-DSA-SHA2-128s verification in Plutus V3 ([builder issue #121](https://github.com/Ryun1/auto-research-challenge-builder/issues/121)). |
 | `zkposp-guest-cycles` | upcoming, later | Cheaper key-ownership proofs in OpenVM, CIP-0197 ([builder issue #123](https://github.com/Ryun1/auto-research-challenge-builder/issues/123)). |
 
 ## Enter aiken-lms
 
-You need git, the GitHub CLI (`gh`, logged in) and Rust installed with
-rustup: `cb score` builds the challenge's judge once with Rust, and later
-runs reuse the build.
+You need git, with your name and e-mail address set (`git commit` needs
+them); the GitHub CLI (`gh`, logged in); and Rust installed with rustup:
+`cb score` builds the challenge's judge once with Rust, and later runs
+reuse the build.
 
 Your submission id is your GitHub login in lower case, a hyphen and a short
 name of your own, for example `alice-prefix-once`. Put it on the first line
@@ -37,22 +39,36 @@ scripts/get-cb.sh && export PATH="$PWD/.cb/bin:$PATH"
 [ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms
 ```
 
+If you paste this block with its first line unedited, the fork, the clone
+and the `cb` download still happen, but no branch and no `work/` directory
+are made. Do not paste the whole block again: you are now inside the
+clone, and it would clone again inside it. Instead, in the same terminal,
+set your id (`ID=` followed by it) and paste only the block's last line:
+
+```sh
+[ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms
+```
+
 Edit `work/aiken-lms/program.flat.hex` (the program, flat-encoded, as hex
 text) and, if you like, `work/aiken-lms/src/` (your source, kept for
-review). Then run the second block from the clone's root. It writes your
-patch, scores it locally the way CI will, and only if the result is valid
-commits that one file, pushes your branch and opens the pull request.
-Change the summary to one line saying what you changed:
+review). Then run the second block from the clone's root, in the same
+terminal (in a new terminal, first run `export PATH="$PWD/.cb/bin:$PATH"`
+there). It writes your patch, scores it locally the way the judging
+workflows will, and only if the result is valid commits that one file,
+pushes your branch and opens the pull request. Change the summary to one
+line saying what you changed:
 
 ```sh
 ID=yourlogin-short-name
 [ "$ID" != yourlogin-short-name ] && cb patch aiken-lms --id "$ID" --summary "what changed, in one line" && cb score aiken-lms --patch "challenges/aiken-lms/submissions/$ID.patch" && grep -q '^  "status": "valid"' score.json && git add "challenges/aiken-lms/submissions/$ID.patch" && git commit -m "aiken-lms: $ID" && git push -u origin "$ID" && gh pr create --fill --base main
 ```
 
-If it stops, read `score.json` (its `reason`), delete the patch file it
-wrote (`rm "challenges/aiken-lms/submissions/$ID.patch"`; `cb patch` will
-not overwrite it), keep the same id and paste the block again. If nothing
-happens when you paste a block, its first line still says
+If it stops before the commit, read `score.json` (its `reason`), delete
+the patch file it wrote (`rm "challenges/aiken-lms/submissions/$ID.patch"`;
+`cb patch` will not overwrite it), keep the same id and paste the block
+again. If it stopped at `git push` or `gh pr create`, the commit is already
+made: run only `git push -u origin "$ID" && gh pr create --fill --base main`.
+If nothing happens when you paste this block, its first line still says
 `yourlogin-short-name`.
 
 [`challenges/aiken-lms/SUBMITTING.md`](challenges/aiken-lms/SUBMITTING.md)
@@ -67,21 +83,32 @@ states the full contract and how the judge works.
 on Apple silicon and for Linux on x86_64 with glibc 2.39 or later, and
 checks its sha256 before it runs it. On macOS on Intel, Linux on arm64 or
 an older glibc it exits 3 and prints the command that builds the same
-version from source:
+version from source with Rust 1.97.1:
 
     cargo install --locked --git https://github.com/Ryun1/auto-research-challenge-builder --tag cb-v0.2.0 cb
 
-With `~/.cargo/bin` on your PATH (rustup puts it there), the rest of the
-first block works unchanged. On Windows, use WSL (Ubuntu 24.04 or later),
-which gets the Linux binary.
+It also suggests setting `CB_BIN`; for the blocks above, have
+`~/.cargo/bin` on your PATH instead (rustup puts it there), and the rest of
+the first block works unchanged. On Windows, use WSL (Ubuntu 24.04 or
+later), which gets the Linux binary.
 
 ## How judging works
 
-Everything below runs in this repository's GitHub Actions workflows
-(`.github/workflows/`, with their scripts in `scripts/ci/`). They always
-run `main`'s copy of the workflows and of `cb`. Nothing from your pull
-request is executed, and your patch file is the only file from it ever
-written into a checkout. Your program is data that the judge evaluates.
+A few words first. A patch **lands** when it is committed to `main`. The
+**record** is the best accepted result so far, which a submission must
+beat by at least 1%; a landed patch is **promoted** when it becomes the
+record. Every attempt that is scored, and every verdict, is logged as an
+**entry** in the challenge's `results.jsonl`.
+
+The judging workflows are Submission, Comment and Accept (with their
+scripts in `scripts/ci/`); Site publishes the results. They run `main`'s
+copy of the workflows and of `cb`, and nothing from your pull request is
+executed. The Submission jobs, which hold no secret, write out your patched
+files as data for the judge; only the job that lands a patch writes your
+patch file into a checkout that can push. The CI workflow, which tests
+changes to the repository itself, runs a pull request's own copy with a
+read-only token and no secrets, and skips pull requests that only add a
+submission.
 
 1. **Gate.** Each push to your pull request starts the Submission
    workflow. On a checkout of `main`'s current tip, `cb gate` checks that
@@ -91,14 +118,14 @@ written into a checkout. Your program is data that the judge evaluates.
    patch changes only the editable files, applies exactly to the baseline
    and stays within the size limits; and that the patched files differ from
    the baseline and from every landed submission's. Anything else is
-   refused. Each GitHub account may start at most 10 Submission runs in
-   24 hours, counting every run, cancelled and refused ones included; the
-   next ones are refused. The repository owner is exempt.
+   refused. Only an account's first 10 Submission runs in any 24 hours are
+   judged; later ones are refused and still count, as do cancelled ones.
+   The repository owner is exempt.
 2. **Score.** The same workflow builds the judge from `main` and runs
    verify and score on the patched program with a fresh seed, as an
    unprivileged user with no network. The result, `score.json`, is a claim.
 3. **Comment.** The Comment workflow posts the gate's refusal or the score
-   on your pull request. A scored attempt is recorded in `results.jsonl`.
+   on your pull request, and logs a scored attempt as an entry.
 4. **Land.** If the claim is valid, Comment gates the patch again against
    `main` as it is at that moment, commits the patch file to `main` with you
    as its author, and closes the pull request (it is not merged). Every
@@ -110,14 +137,18 @@ written into a checkout. Your program is data that the judge evaluates.
    landed patches one at a time, oldest first. It scores the patch twice
    more against the current record, each time with a fresh seed, and runs
    the Haskell differential (the node's own evaluator, Haskell `uplc`
-   1.65.0.0) on the program. If the differential does not run and agree
-   with the judge, the patch cannot be promoted.
-6. **Record.** `cb record` writes the verdict to `results.jsonl`:
-   `promoted` when both runs beat the record by at least 1% (the patch is
-   the new record); `valid_not_promoted`; `rejected`, in which case the patch file
-   is deleted from `main` in the same commit; or `infra_failed`, which is
-   tried again (after three, the maintainer decides). Large jumps are
-   promoted automatically, with no human review first.
+   1.65.0.0) on the program.
+6. **Verdict.** `cb record` logs one of four verdicts. `promoted`: both
+   runs beat the record by at least 1%, and the patch is the new record.
+   `valid_not_promoted`: valid, but not past the record. `rejected`: either
+   run rejects it (for example, it fails verify on a new seed); its patch
+   file is deleted from `main` in the same commit, and its id cannot be used
+   again. `infra_failed`: the runs could not decide (an infrastructure failure, two
+   runs that disagree on clearing the bar, or a differential that did not
+   run or disagreed with the judge); the patch
+   stays on `main` and Accept tries again, and after three such verdicts it
+   is left for the maintainer. Large jumps are promoted automatically, with
+   no human review first.
 
 The site is rebuilt after each Comment and Accept run.
 
@@ -129,8 +160,10 @@ The site is rebuilt after each Comment and Accept run.
   and the trust model.
 - The status site: <https://ryun1.github.io/cardano-pq-challenges>.
 - The builder, where `cb`, the judge kits and the pipeline's design come
-  from: <https://github.com/Ryun1/auto-research-challenge-builder>, and its
-  [`docs/pipeline.md`](https://github.com/Ryun1/auto-research-challenge-builder/blob/main/docs/pipeline.md).
+  from: <https://github.com/Ryun1/auto-research-challenge-builder>. Its
+  [`docs/pipeline.md`, "Patch submissions"](https://github.com/Ryun1/auto-research-challenge-builder/blob/main/docs/pipeline.md#patch-submissions)
+  describes this pipeline's design; only that section applies here, and
+  the rest of the file is about the builder's own repository.
 
 Licensed under Apache-2.0 ([`LICENSE`](LICENSE)); a submission is
 contributed under the same licence.

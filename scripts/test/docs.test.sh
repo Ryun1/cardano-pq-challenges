@@ -15,18 +15,25 @@
 #             each cb subcommand and flag exists (cb --help, cb <sub> --help) or was exercised
 #             (TRANSCRIPT); each scripts/ path is an executable file whose text names each flag
 #             (or, ending in /, a directory).
-#   blocks    README.md's ```sh blocks are SUBMITTING.md's, byte for byte; no ```sh block in
-#             README.md, CONTRIBUTING.md, SUBMITTING.md or PROMPT.md contains '#', '<' or '>'
-#             (pasted into interactive zsh, '#' is no comment and '<'/'>' redirect); each block
-#             parses with `bash -n` and `zsh -n`.
+#   blocks    every fenced block (``` or ~~~, any info string) in README.md, CONTRIBUTING.md,
+#             SUBMITTING.md and PROMPT.md is fenced as ```sh, contains no '#', '<' or '>'
+#             (pasted into interactive zsh, '#' is no comment and '<'/'>' redirect) and parses
+#             with `bash -n` and `zsh -n`. README.md's blocks are SUBMITTING.md's, byte for byte.
+#             SUBMITTING.md's set-up block ends in the guarded line, which is also a block of its
+#             own; its after-editing block keeps the guard and the score.json check. PROMPT.md
+#             has SUBMITTING.md's after-editing block and guarded line byte for byte, and its
+#             set-up block is SUBMITTING.md's without the fork and cd lines.
 #   facts     README.md names the build-from-source command get-cb.sh prints for the pinned
 #             version, the site URL site.yml deploys to, every challenge and every [[upcoming]]
-#             slug in site.toml; README.md and CONTRIBUTING.md state the daily cap submission.yml
-#             sets; CONTRIBUTING.md gives the id regex scripts/ci/lib.sh checks.
+#             slug in site.toml; README.md and CONTRIBUTING.md state the daily cap and window
+#             (submission.yml, daily-cap.sh); CONTRIBUTING.md gives the id regex scripts/ci/lib.sh
+#             checks; every "<Name> workflow" in the docs is a `name:` in .github/workflows/.
 #   links     every relative Markdown link in the repository docs resolves to a path in the tree.
-#   private   no local path (/Users/, /home/, /private/tmp) in any checked doc.
+#   private   no local path (/Users/, /home/, /private/tmp), e-mail address, "Task <n>",
+#             "Ruling <n>", "addendum" or "rehearsal transcript" in any checked doc.
 #
 # Prints `ok <what>`, `FAIL <what>` or `SKIP <what> (<why>)`, one per line; exits 1 if any failed.
+# The last line says `all passed` or `passed with N SKIP` (the SKIP lines repeated before it).
 set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -51,9 +58,12 @@ fail() {
   printf 'FAIL %s\n' "$1"
   FAILED="$FAILED|$1"
 }
+SKIPPED=''
 skip() {
   printf 'SKIP %s (%s)\n' "$1" "$2"
   N_SKIP=$((N_SKIP + 1))
+  SKIPPED="$SKIPPED$(printf 'SKIP %s (%s)' "$1" "$2")
+"
 }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/docs-test.XXXXXX")
@@ -71,11 +81,34 @@ done
 [ -n "$present" ] || { echo "docs.test.sh: no docs at all" >&2; exit 1; }
 ok "files: checked$present"
 
+# FENCE: awk code that tracks fenced blocks. A fence is ``` or ~~~ (3 or more, any indent, any
+# info string); it closes on the same character, at least as long, with nothing after it.
+# Sets `fence` (1 inside a block, on its lines only), `opening` (this line opens a block, with
+# its info string in `info`) and `closing` (this line closes one).
+FENCE='
+  function fence_line(   l, c, n) {
+    opening = 0; closing = 0
+    l = $0
+    sub(/^[ \t]+/, "", l)
+    c = substr(l, 1, 1)
+    if (c != "`" && c != "~") return
+    n = 0
+    while (substr(l, n + 1, 1) == c) n++
+    if (n < 3) return
+    if (!fence) {
+      fence = 1; fchar = c; flen = n; opening = 1
+      info = substr(l, n + 1)
+      return
+    }
+    if (c == fchar && n >= flen && substr(l, n + 1) ~ /^[ \t]*$/) { fence = 0; closing = 1 }
+  }
+'
+
 # --- commands ----------------------------------------------------------------------------------
 # One line per command: <file>:<line><TAB><command>. Code lines (fenced, or indented by 4) are
 # split on && || ; | ( ); prose lines give their inline code spans, split the same way.
 extract_commands() {
-  awk '
+  awk "$FENCE"'
     function emit(s,   n, parts, k, seg) {
       gsub(/&&|\|\||;|\||\(|\)/, "\n", s)
       n = split(s, parts, "\n")
@@ -87,8 +120,9 @@ extract_commands() {
       }
     }
     FNR == 1 { fence = 0 }
-    /^```/ { fence = !fence; next }
     {
+      fence_line()
+      if (opening || closing) next
       if (fence || $0 ~ /^    /) { emit($0); next }
       rest = $0
       while ((i = index(rest, "`")) > 0) {
@@ -190,7 +224,7 @@ while IFS="$(printf '\t')" read -r where cmd; do
       case $w in
         --*)
           w=${w%%=*}
-          if grep -Fq -- "$w" "$path"; then
+          if grep -Eq -- "(^|[^A-Za-z0-9_-])$w([^A-Za-z0-9_-]|$)" "$path"; then
             cmd_checks=$((cmd_checks + 1))
           else
             fail "commands: $where: $path does not know $w"
@@ -244,13 +278,17 @@ else
 fi
 
 # --- blocks ------------------------------------------------------------------------------------
-# extract_sh <file> <prefix>: writes each ```sh block of the file to <prefix>.1, .2, ...; prints
-# how many.
-extract_sh() {
-  awk -v p="$2" '
-    /^```sh$/ && !inb { inb = 1; n++; f = p "." n; printf "" > f; next }
-    /^```$/ && inb { inb = 0; close(f); next }
-    inb { print > f }
+# extract_blocks <file> <prefix>: writes each fenced block of the file to <prefix>.1, .2, ... and
+# its info string to <prefix>.N.info; prints how many.
+extract_blocks() {
+  awk -v p="$2" "$FENCE"'
+    FNR == 1 { fence = 0 }
+    {
+      fence_line()
+      if (opening) { n++; f = p "." n; printf "" > f; printf "%s\n", info > (f ".info"); close(f ".info"); next }
+      if (closing) { close(f); next }
+      if (fence) print > f
+    }
     END { print n + 0 }
   ' "$1"
 }
@@ -259,53 +297,124 @@ if command -v zsh >/dev/null 2>&1; then have_zsh=true; fi
 for f in $BLOCK_DOCS; do
   [ -f "$f" ] || continue
   key=$(printf '%s' "$f" | tr '/.' '__')
-  n=$(extract_sh "$f" "$T/sh-$key")
+  n=$(extract_blocks "$f" "$T/b-$key")
   printf '%s\n' "$n" >"$T/count-$key"
   i=1
   while [ "$i" -le "$n" ]; do
-    b=$T/sh-$key.$i
-    if grep -q '[#<>]' "$b"; then
-      fail "blocks: $f, sh block $i contains '#', '<' or '>': $(grep '[#<>]' "$b" | head -n 1)"
+    b=$T/b-$key.$i
+    if [ "$(cat "$b.info")" = sh ]; then
+      ok "blocks: $f, block $i is fenced as sh"
     else
-      ok "blocks: $f, sh block $i has no '#', '<' or '>'"
+      fail "blocks: $f, block $i is fenced with info '$(cat "$b.info")', not exactly sh"
+    fi
+    if grep -q '[#<>]' "$b"; then
+      fail "blocks: $f, block $i contains '#', '<' or '>': $(grep '[#<>]' "$b" | head -n 1)"
+    else
+      ok "blocks: $f, block $i has no '#', '<' or '>'"
     fi
     if bash -n "$b" 2>"$T/err"; then
-      ok "blocks: $f, sh block $i parses with bash -n"
+      ok "blocks: $f, block $i parses with bash -n"
     else
-      fail "blocks: $f, sh block $i: bash -n: $(head -n 1 "$T/err")"
+      fail "blocks: $f, block $i: bash -n: $(head -n 1 "$T/err")"
     fi
     if $have_zsh; then
       if zsh -n "$b" 2>"$T/err"; then
-        ok "blocks: $f, sh block $i parses with zsh -n"
+        ok "blocks: $f, block $i parses with zsh -n"
       else
-        fail "blocks: $f, sh block $i: zsh -n: $(head -n 1 "$T/err")"
+        fail "blocks: $f, block $i: zsh -n: $(head -n 1 "$T/err")"
       fi
     elif [ "${CB_REQUIRE_ZSH:-}" = 1 ]; then
-      fail "blocks: $f, sh block $i: zsh is not installed and CB_REQUIRE_ZSH=1"
+      fail "blocks: $f, block $i: zsh is not installed and CB_REQUIRE_ZSH=1"
     else
-      skip "blocks: $f, sh block $i: zsh -n" "zsh is not installed"
+      skip "blocks: $f, block $i: zsh -n" "zsh is not installed"
     fi
     i=$((i + 1))
   done
 done
-rk=README_md sk=challenges_aiken-lms_SUBMITTING_md
-if [ -f "$T/count-$rk" ] && [ -f "$T/count-$sk" ]; then
-  rn=$(cat "$T/count-$rk")
-  sn=$(cat "$T/count-$sk")
+
+rk=README_md sk=challenges_aiken-lms_SUBMITTING_md pk=challenges_aiken-lms_PROMPT_md
+count() { if [ -f "$T/count-$1" ]; then cat "$T/count-$1"; else echo 0; fi; }
+# find_block <key> <file>: the number of the first block of <key> equal to <file>, or nothing.
+find_block() {
+  local i=1 n
+  n=$(count "$1")
+  while [ "$i" -le "$n" ]; do
+    if cmp -s "$T/b-$1.$i" "$2"; then
+      echo "$i"
+      return
+    fi
+    i=$((i + 1))
+  done
+}
+rn=$(count "$rk") sn=$(count "$sk")
+if [ -f README.md ] && [ -f challenges/aiken-lms/SUBMITTING.md ]; then
   same=true
   if [ "$rn" != "$sn" ] || [ "$sn" = 0 ]; then
     same=false
   else
     i=1
     while [ "$i" -le "$sn" ]; do
-      cmp -s "$T/sh-$rk.$i" "$T/sh-$sk.$i" || same=false
+      cmp -s "$T/b-$rk.$i" "$T/b-$sk.$i" || same=false
       i=$((i + 1))
     done
   fi
   if $same; then
-    ok "blocks: README.md's $rn sh blocks are SUBMITTING.md's, byte for byte"
+    ok "blocks: README.md's $rn blocks are SUBMITTING.md's, byte for byte"
   else
-    fail "blocks: README.md has $rn sh blocks, SUBMITTING.md $sn; they must be the same blocks, byte for byte"
+    fail "blocks: README.md has $rn blocks, SUBMITTING.md $sn; they must be the same blocks, byte for byte"
+  fi
+fi
+
+# SUBMITTING.md's blocks: set-up (forks), the guarded line alone, after-editing (cb patch).
+guard_line='[ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms'
+printf '%s\n' "$guard_line" >"$T/guard.sh"
+setup='' after=''
+i=1
+while [ "$i" -le "$sn" ]; do
+  if [ -z "$setup" ] && grep -q '^gh repo fork ' "$T/b-$sk.$i"; then setup=$i; fi
+  if [ -z "$after" ] && grep -q 'cb patch ' "$T/b-$sk.$i"; then after=$i; fi
+  i=$((i + 1))
+done
+if [ -f challenges/aiken-lms/SUBMITTING.md ]; then
+  if [ -n "$setup" ] && [ "$(tail -n 1 "$T/b-$sk.$setup")" = "$guard_line" ]; then
+    ok "blocks: SUBMITTING.md's set-up block ends in the guarded line"
+  else
+    fail "blocks: SUBMITTING.md has no set-up block ending in: $guard_line"
+  fi
+  if [ -n "$(find_block "$sk" "$T/guard.sh")" ]; then
+    ok "blocks: SUBMITTING.md gives the guarded line as a block of its own"
+  else
+    fail "blocks: SUBMITTING.md does not give the guarded line as a block of its own"
+  fi
+  if [ -n "$after" ] &&
+    [ "$(sed -n 1p "$T/b-$sk.$after")" = 'ID=yourlogin-short-name' ] &&
+    sed -n 2p "$T/b-$sk.$after" | grep -Fq '[ "$ID" != yourlogin-short-name ] && cb patch aiken-lms ' &&
+    grep -Fq -- "&& grep -q '^  \"status\": \"valid\"' score.json && git add " "$T/b-$sk.$after"; then
+    ok "blocks: SUBMITTING.md's after-editing block keeps the guard and the score.json check"
+  else
+    fail "blocks: SUBMITTING.md's after-editing block lost the ID line, the guard or the score.json check"
+  fi
+fi
+if [ -f challenges/aiken-lms/PROMPT.md ]; then
+  if [ -n "$after" ] && [ -n "$(find_block "$pk" "$T/b-$sk.$after")" ]; then
+    ok "blocks: PROMPT.md has SUBMITTING.md's after-editing block, byte for byte"
+  else
+    fail "blocks: PROMPT.md lacks SUBMITTING.md's after-editing block, byte for byte"
+  fi
+  if [ -n "$(find_block "$pk" "$T/guard.sh")" ]; then
+    ok "blocks: PROMPT.md gives the guarded line as a block of its own"
+  else
+    fail "blocks: PROMPT.md does not give the guarded line as a block of its own"
+  fi
+  if [ -n "$setup" ]; then
+    grep -v -e '^gh repo fork ' -e '^cd ' "$T/b-$sk.$setup" >"$T/setup-prompt.sh"
+  else
+    : >"$T/setup-prompt.sh"
+  fi
+  if [ -s "$T/setup-prompt.sh" ] && [ -n "$(find_block "$pk" "$T/setup-prompt.sh")" ]; then
+    ok "blocks: PROMPT.md's set-up block is SUBMITTING.md's without the fork and cd lines"
+  else
+    fail "blocks: PROMPT.md has no set-up block equal to SUBMITTING.md's without the fork and cd lines"
   fi
 fi
 
@@ -320,14 +429,16 @@ if [ -f README.md ]; then
   fi
 
   cap=$(sed -n 's/^ *CAP: "\([0-9]*\)"$/\1/p' .github/workflows/submission.yml)
+  hours=$(sed -n "s/.*date -u -d '\([0-9]*\) hours ago'.*/\1/p" scripts/ci/daily-cap.sh)
   for f in README.md CONTRIBUTING.md; do
     [ -f "$f" ] || continue
-    if [ -z "$cap" ]; then
-      fail "facts: no CAP in .github/workflows/submission.yml"
-    elif grep -Fq -- "$cap Submission runs" "$f"; then
-      ok "facts: $f states the daily cap of $cap Submission runs"
+    want="first $cap Submission runs in any $hours hours"
+    if [ -z "$cap" ] || [ -z "$hours" ]; then
+      fail "facts: no CAP in .github/workflows/submission.yml or no window in scripts/ci/daily-cap.sh"
+    elif tr '\n' ' ' <"$f" | tr -s ' ' | grep -Fq -- "$want"; then
+      ok "facts: $f states the daily cap: $want"
     else
-      fail "facts: $f does not say '$cap Submission runs' (the cap in submission.yml)"
+      fail "facts: $f does not say '$want' (submission.yml, daily-cap.sh)"
     fi
   done
 
@@ -363,6 +474,22 @@ if [ -f CONTRIBUTING.md ]; then
   fi
 fi
 
+names=$(sed -n 's/^name: *//p' .github/workflows/*.yml | tr -d '"' | sort -u)
+# shellcheck disable=SC2086 # word splitting of the file list is intended
+used=$(cat $md_present /dev/null | tr '\n' ' ' | grep -oE '[A-Z][A-Za-z]+ workflows?([^A-Za-z]|$)' |
+  sed -E 's/ workflows?.*$//' | sort -u)
+nw=0
+for w in $used; do
+  case $w in The | This | That | Each | Every | Any | A | An | Its | Their | No | Which) continue ;; esac
+  nw=$((nw + 1))
+  if printf '%s\n' "$names" | grep -Fxq -- "$w"; then
+    ok "facts: the $w workflow exists"
+  else
+    fail "facts: the docs name a '$w' workflow; .github/workflows/ has: $(printf '%s' "$names" | tr '\n' ' ')"
+  fi
+done
+[ "$nw" -gt 0 ] || fail "facts: the docs name no workflow"
+
 # --- links -------------------------------------------------------------------------------------
 nlinks=0
 for f in $present; do
@@ -381,14 +508,25 @@ ok "links: $nlinks relative links checked"
 
 # --- private -----------------------------------------------------------------------------------
 # shellcheck disable=SC2086 # word splitting of the file list is intended
-if hits=$(grep -nE '/Users/|/home/|/private/tmp' $present /dev/null); then
-  fail "private: a local path in the docs: $(printf '%s' "$hits" | head -n 1)"
+if hits=$(grep -nE '/Users/|/home/|/private/tmp|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' $present /dev/null); then
+  fail "private: a local path or an e-mail address in the docs: $(printf '%s' "$hits" | head -n 1)"
 else
-  ok "private: no local paths"
+  ok "private: no local paths or e-mail addresses"
+fi
+# shellcheck disable=SC2086 # word splitting of the file list is intended
+if hits=$(grep -niE '(^|[^A-Za-z])(Task [0-9]|Ruling [A-Z]?[0-9])|addendum|rehearsal transcript' $present /dev/null); then
+  fail "private: plan vocabulary in the docs: $(printf '%s' "$hits" | head -n 1)"
+else
+  ok "private: no plan vocabulary (Task n, Ruling n, addendum, rehearsal transcript)"
 fi
 
 if [ -n "$FAILED" ]; then
-  echo "docs.test.sh: FAILED ($N_OK ok, $N_SKIP skipped)" >&2
+  echo "docs.test.sh: FAILED ($N_OK ok, $N_SKIP SKIP)" >&2
   exit 1
 fi
-echo "docs.test.sh: all passed ($N_OK ok, $N_SKIP skipped)"
+if [ "$N_SKIP" -gt 0 ]; then
+  printf '%s' "$SKIPPED"
+  echo "docs.test.sh: passed with $N_SKIP SKIP ($N_OK ok)"
+else
+  echo "docs.test.sh: all passed ($N_OK ok)"
+fi

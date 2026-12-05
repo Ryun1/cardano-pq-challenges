@@ -38,12 +38,21 @@ scripts/get-cb.sh && export PATH="$PWD/.cb/bin:$PATH"
 [ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms
 ```
 
-If nothing happens when you paste a block, `ID` is still
-`yourlogin-short-name`: edit its first line.
+If you paste this block with its first line unedited, the fork, the clone
+and the `cb` download still happen, but no branch and no `work/` directory
+are made. Do not paste the whole block again: you are now inside the
+clone, and it would clone again inside it. Instead, in the same terminal,
+set your id (`ID=` followed by it) and paste only the block's last line:
+
+```sh
+[ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work aiken-lms
+```
 
 Then edit `work/aiken-lms/program.flat.hex` (and, if you like,
-`work/aiken-lms/src/`). The second block, run from the same directory,
-writes your patch, checks it locally the way CI will, and only if every
+`work/aiken-lms/src/`). The second block, run from the clone's root in the
+same terminal (in a new terminal, first run
+`export PATH="$PWD/.cb/bin:$PATH"` there), writes your patch, checks it
+locally the way the judging workflows will, and only if every
 step succeeds commits that one file, pushes your branch and opens the pull
 request. Change the summary to one line (up to 120 characters) saying what
 you changed. `cb patch` also takes `--model` and `--harness`, which are
@@ -61,7 +70,9 @@ top-level `"status"` is `"valid"`. If it stops there, read `score.json`
 attempt wrote, `rm "challenges/aiken-lms/submissions/$ID.patch"` (`cb patch`
 refuses to overwrite it), keep the same `ID` (your branch is named after
 it), and paste the block again.
-If nothing happens when you paste a block, `ID` is still
+If it stopped at `git push` or `gh pr create`, the commit is already made:
+run only `git push -u origin "$ID" && gh pr create --fill --base main`.
+If nothing happens when you paste this block, `ID` is still
 `yourlogin-short-name`: edit its first line.
 
 `scripts/get-cb.sh` downloads the `cb` release pinned in `cb.pin`, checks
@@ -132,22 +143,29 @@ refused if it is over 262,144 bytes, if it touches anything but
 
 ## 4. Open a pull request
 
-Commit only `challenges/aiken-lms/submissions/$ID.patch` and open a PR that
-adds exactly that one file. CI verifies and scores it and comments
-the result on the PR: that score is a claim. If its status is `valid`, the
-patch lands on `main` (committed with you as its author, whether or not it
-beats the record) and the PR is closed, not merged; otherwise the PR stays
-open, and pushing again runs it again. After the patch lands, the Accept
-workflow scores it twice more, each time with a fresh seed, and runs the
-Haskell differential on it; those decide the record.
+Commit only `challenges/aiken-lms/submissions/$ID.patch` and open a pull
+request that adds exactly that one file. The judging workflows verify and
+score it and comment the result on the pull request: that score is a
+claim. If its status is `valid`, the patch lands on `main` (committed with
+you as its author, whether or not it beats the record) and the pull
+request is closed, not merged; otherwise the pull request stays open, and
+pushing again runs it again. After the patch lands, the Accept workflow
+scores it twice more, each time with a fresh seed, and runs the Haskell
+differential on it; those decide the record. If either of the two runs
+rejects it (for example, it fails verify on a new seed), the verdict is
+`rejected`: the patch file is deleted from `main`, and its id cannot be
+used again. If the differential does not run, or disagrees with the judge,
+the verdict is `infra_failed`: the patch stays on `main`, Accept tries
+again, and after three such verdicts it is left for the maintainer.
 
 Every patch applies to the frozen baseline: a patch built on another
 submission (`--from`) carries that submission's changes too, and
 `Builds-on` only records where you started. Applying is exact (no fuzz).
 
 The workflows always use the `cb` pinned on `main` at the time they run:
-if the repository bumps its `cb` pin while your PR is open, the next run
-judges your PR with the new one. Pushing again re-gates the PR on the
+if the repository bumps its `cb` pin while your pull request is open, the
+next run judges it with the new one. Pushing again re-gates the pull
+request on the
 current `main`.
 
 ## What the judge refuses

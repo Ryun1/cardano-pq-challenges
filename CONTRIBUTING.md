@@ -22,17 +22,22 @@ for aiken-lms); this file gives the rules that apply to all of them.
   used once: an id that has landed on `main`, or has a promotion entry in
   `results.jsonl`, cannot be submitted again, even after its patch was
   removed.
-- **Check it first** with `cb score <slug> --patch <file>`: it runs the same
-  verify and score as CI, and writes `score.json`.
+- **Check it first** with
+  `cb score aiken-lms --patch "challenges/aiken-lms/submissions/$ID.patch"`
+  (with `ID` set to your id): it runs the same verify and score as the
+  judging workflows, and writes `score.json`.
 - **The pinned cb.** A pull request is gated and scored with the `cb` that
   `cb.pin` names on `main` when its Submission run starts. It is not
   re-run when `main` changes: pushing again gates and scores it again on
   the current `main`. Landing gates it once more on `main` as it is then.
 - **After it lands** the pull request is closed, not merged: the patch is on
   `main`, and it cannot be changed. To improve on it, start from it with
-  `cb work <slug> --from <id>` and submit under a new id.
-- **Limits.** Each GitHub account may start at most 10 Submission runs in
-  24 hours; see "How judging works" in [`README.md`](README.md).
+  `cb work aiken-lms --from` followed by its id, and submit under a new id.
+  If Accept later rejects it, its file is deleted from `main` and the id
+  still cannot be used again.
+- **Limits.** Only an account's first 10 Submission runs in any 24 hours
+  are judged; later ones are refused and still count. See "How judging
+  works" in [`README.md`](README.md).
 
 ## Other changes
 
@@ -44,8 +49,10 @@ or pull request.
 A pull request that is not a submission (a fix to the docs, the judge or
 the workflows) is welcome after an issue. The Submission gate runs on every
 pull request into `main` and will comment that it is not a submission;
-that comment can be ignored. Such a pull request is merged only after
-review by the code owner ([`.github/CODEOWNERS`](.github/CODEOWNERS)).
+that comment can be ignored (the run still counts toward your daily
+limit). The CI workflow tests such a pull request with its own copy of the
+workflows and scripts, a read-only token and no secrets. It is merged only
+after review by the code owner ([`.github/CODEOWNERS`](.github/CODEOWNERS)).
 
 Maintainer changes, including changes to a challenge's judge, its cases
 and the workflows, go through pull requests too, so every change to how
