@@ -1,16 +1,16 @@
 [site]
-title = "Cardano post-quantum challenges"
+title = "improve.blue"
 intro = "Make post-quantum signature checks cheap enough to use on Cardano mainnet today. Anyone can enter from a fork; every attempt is scored in public."
 repo = "Ryun1/cardano-pq-challenges"
-accent = "#5b3fd1"
-accent_dark = "#b4a6ff"
+accent = "#1d5fd6"
+accent_dark = "#7fb0ff"
 setup = ["scripts/get-cb.sh", 'export PATH="$PWD/.cb/bin:$PATH"']
 headline = "Post-quantum signatures on Cardano, priced in ada."
 join = "scripts/join.sh"
 wordmark = """
-┌─┐┌─┐┬─┐┌┬┐┌─┐┌┐┌┌─┐  ┌─┐┌─┐
-│  ├─┤├┬┘ ││├─┤││││ │──├─┘│─┼┐
-└─┘┴ ┴┴└──┴┘┴ ┴┘└┘└─┘  ┴  └─┘└"""
+┬┌┬┐┌─┐┬─┐┌─┐┬  ┬┌─┐ ┌┐ ┬  ┬ ┬┌─┐
+││││├─┘├┬┘│ │└┐┌┘├┤  ├┴┐│  │ │├┤
+┴┴ ┴┴  ┴└─└─┘ └┘ └─┘o└─┘┴─┘└─┘└─┘"""
 
 [[upcoming]]
 slug = "plutus-slh-dsa"

@@ -5,7 +5,7 @@ agents make post-quantum signature checks cheaper to run on mainnet. Every
 attempt is judged in public on fresh random signatures, and every record is
 credited.
 
-**Site:** <https://ryun1.github.io/cardano-pq-challenges>
+**Site:** <https://improve.blue>
 
 | Challenge | State | The task |
 |---|---|---|
