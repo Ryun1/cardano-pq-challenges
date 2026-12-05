@@ -6,7 +6,7 @@
 #
 #   --good HEXFILE  a program that beats the baseline by 12% or more: adds R05 (a promotion)
 #   --keep          keep the scratch directory (printed at the end)
-#   --setup-only    build origin and open aiken-lms on it, print the origin line, stop (no cb,
+#   --setup-only    build origin and make aiken-lms pristine on it, print the origin line, stop (no cb,
 #                   no judge; scripts/test/ci-scripts.test.sh runs it from a detached checkout)
 #
 # Env: CB_BIN (default: the cb on PATH, else what scripts/get-cb.sh fetches), CB_UPLC_CACHE (default
@@ -405,18 +405,39 @@ git clone -q --bare --no-local "$ROOT" "$T/origin.git"
 om update-ref refs/heads/main "$REV"
 om symbolic-ref HEAD refs/heads/main
 git clone -q "$T/origin.git" "$T/maintainer"
+# The steps assume a pristine challenge, whatever the checked-out main holds (it may be live):
+# status "open", no results.jsonl, no landed submissions/*.patch. Live operation changes exactly
+# these (land.sh and accept-record.sh write only results.jsonl and submissions/<id>.patch, and
+# the maintainer sets status), so one commit resets them; none if nothing differs.
 (
   cd "$T/maintainer"
-  sed 's/^status\( *\)= *"draft"/status\1= "open"/' "$CH/challenge.toml" >"$T/challenge.toml"
+  sed "s/^status\( *\)= *[\"'][a-z]*[\"']/status\1= \"open\"/" "$CH/challenge.toml" >"$T/challenge.toml"
   cp "$T/challenge.toml" "$CH/challenge.toml"
   grep -q '^status *= *"open"' "$CH/challenge.toml"
-  as maintainer commit -q -am "rehearsal: open $SLUG"
-  git push -q origin HEAD:main
+  git add -- "$CH/challenge.toml"
+  git rm -q --cached --ignore-unmatch -- "$CH/results.jsonl"
+  git ls-files -z -- "$CH/submissions/*.patch" | while IFS= read -r -d '' f; do
+    git rm -q --cached -- "$f"
+  done
+  if git diff --cached --quiet; then
+    echo "rehearsal: $SLUG on main is already pristine (open, no results.jsonl, no landed patches)"
+  else
+    as maintainer commit -q -m "rehearsal: open $SLUG"
+    git push -q origin HEAD:main
+  fi
 )
 echo "rehearsal: origin is $(om rev-parse --short main) ($(om log -1 --format=%s main))"
+# pristine_main: origin's main is $REV or one commit on it, and holds the pristine challenge.
+pristine_main() {
+  { [ "$(om rev-parse main)" = "$REV" ] || [ "$(om rev-parse main^)" = "$REV" ]; } &&
+    [ "$(om symbolic-ref HEAD)" = refs/heads/main ] &&
+    om show "main:$CH/challenge.toml" | grep -q '^status *= *"open"' &&
+    ! om cat-file -e "main:$CH/results.jsonl" 2>/dev/null &&
+    [ -z "$(om ls-tree -r --name-only main -- "$CH/submissions/" | grep '\.patch$')" ]
+}
 if $setup_only; then
-  [ "$(om rev-parse main^)" = "$REV" ] && [ "$(om symbolic-ref HEAD)" = refs/heads/main ] || {
-    echo "rehearse.sh: origin's main is not $REV plus the open commit, or origin's HEAD is not main" >&2
+  pristine_main || {
+    echo "rehearse.sh: origin's main is not $REV (plus one commit) with a pristine $SLUG, or origin's HEAD is not main" >&2
     exit 1
   }
   finished=true

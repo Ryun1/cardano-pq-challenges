@@ -1180,6 +1180,59 @@ test_rehearsal_setup_from_a_detached_checkout() { rehearsal_setup_in detached; }
 test_rehearsal_setup_from_another_branch() { rehearsal_setup_in branch; }
 test_rehearsal_setup_from_main() { rehearsal_setup_in main; }
 
+# rehearsal_live <state>: ./co on main as live operation may leave it, then the setup.
+#   draft     the pristine draft (as at launch)
+#   baseline  status "open" and a baseline line in results.jsonl
+#   record    that, plus a landed patch, its pr entry and a promotion entry (the record)
+#   open      status "open" and nothing else: already pristine, so no commit
+rehearsal_live() {
+  local rc
+  git init -q co
+  mkdir -p co/scripts/dev/stub-gh co/challenges/aiken-lms/submissions
+  cp "$ROOT/scripts/dev/rehearse.sh" co/scripts/dev/
+  cp "$ROOT/scripts/dev/stub-gh/gh" co/scripts/dev/stub-gh/
+  printf '[challenge]\nstatus    = "draft"          # draft | open | closed\n' >co/challenges/aiken-lms/challenge.toml
+  (
+    cd co/challenges/aiken-lms
+    case $1 in
+      baseline | record | open) sed -i.bak 's/"draft"/"open"/' challenge.toml && unlink challenge.toml.bak ;;
+    esac
+    case $1 in
+      baseline | record) echo '{"stage":"baseline","status":"baseline","value":1.0}' >results.jsonl ;;
+    esac
+    if [ "$1" = record ]; then
+      echo 'a landed patch' >submissions/ryun1-unrolled-chains.patch
+      echo '{"stage":"pr","submission":"ryun1-unrolled-chains","status":"valid_claim_better"}' >>results.jsonl
+      echo '{"stage":"promotion","submission":"ryun1-unrolled-chains","status":"promoted"}' >>results.jsonl
+    fi
+    git add -A
+    git commit -q -m "live: $1"
+  )
+  set +e
+  bash co/scripts/dev/rehearse.sh --setup-only >log 2>&1
+  rc=$?
+  set -e
+  expect "$1: setup succeeded ($rc)" test "$rc" = 0
+  expect "$1: the origin line" has log '^rehearsal: origin is '
+}
+test_rehearsal_setup_from_a_live_draft() {
+  rehearsal_live draft
+  expect "draft: the open commit" has log '^rehearsal: origin is .* (rehearsal: open aiken-lms)$'
+}
+test_rehearsal_setup_from_a_live_baseline() {
+  rehearsal_live baseline
+  expect "baseline: the open commit" has log '^rehearsal: origin is .* (rehearsal: open aiken-lms)$'
+}
+test_rehearsal_setup_from_a_live_record() {
+  rehearsal_live record
+  expect "record: the open commit" has log '^rehearsal: origin is .* (rehearsal: open aiken-lms)$'
+}
+test_rehearsal_setup_from_an_already_pristine_main() {
+  rehearsal_live open
+  expect "open: no commit" has log '^rehearsal: aiken-lms on main is already pristine'
+  expect "open: origin is the commit itself" has log '^rehearsal: origin is .* (live: open)$'
+}
+
 # Every test_ function, in the order of the file: none can be left out of a list.
 for t in $(grep -o '^test_[a-z0-9_]*()' "${BASH_SOURCE[0]}" | sed 's/^test_//; s/()$//'); do
   run_test "$t"
