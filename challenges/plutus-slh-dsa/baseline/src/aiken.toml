@@ -1,0 +1,6 @@
+name = "cardano-pq/plutus-slh-dsa"
+version = "0.0.0"
+compiler = "v1.1.21"
+plutus = "v3"
+license = "Apache-2.0"
+description = "The plutus-slh-dsa baseline: a plain FIPS 205 SLH-DSA-SHA2-128s verifier"

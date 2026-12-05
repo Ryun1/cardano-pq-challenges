@@ -342,7 +342,8 @@ fn a_program_that_doubles_a_constructor_30_times_hits_the_memory_cap() {
             "{script}: {took:?}, largest child so far {} bytes",
             children_max_rss()
         );
-        assert!(took < Duration::from_secs(60), "{script}: {took:?}");
+        // plutus-slh-dsa: bench first evaluates the reference on the whole 64-case workload, each case about half of the evaluation cap; 300 s leaves room for a slower runner.
+        assert!(took < Duration::from_secs(300), "{script}: {took:?}");
     }
     // 4 GiB of live heap plus the allocator's overhead and the stacks.
     assert!(children_max_rss() < 5 << 30, "{}", children_max_rss());

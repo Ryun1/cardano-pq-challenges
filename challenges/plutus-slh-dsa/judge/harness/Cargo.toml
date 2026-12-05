@@ -16,6 +16,10 @@ path = "src/bin/bench.rs"
 name = "wrapper-cases"
 path = "src/bin/wrapper-cases.rs"
 
+[[bin]]
+name = "cases"
+path = "src/bin/cases.rs"
+
 [dependencies]
 uplc-kit = { path = "../kit" }
 # Expect and Case hold the PlutusData and big-integer types uplc 1.1.24 uses.
