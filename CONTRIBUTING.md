@@ -51,8 +51,10 @@ the workflows) is welcome after an issue. The Submission gate runs on every
 pull request into `main` and will comment that it is not a submission;
 that comment can be ignored (the run still counts toward your daily
 limit). The CI workflow tests such a pull request with its own copy of the
-workflows and scripts, a read-only token and no secrets. It is merged only
-after review by the code owner ([`.github/CODEOWNERS`](.github/CODEOWNERS)).
+workflows and scripts, a read-only token and no secrets. From anyone
+outside the repository, that CI run waits until the maintainer approves it;
+judging a submission never waits for approval. It is merged only after
+review by the code owner ([`.github/CODEOWNERS`](.github/CODEOWNERS)).
 
 Maintainer changes, including changes to a challenge's judge, its cases
 and the workflows, go through pull requests too, so every change to how
