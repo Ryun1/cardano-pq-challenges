@@ -1,0 +1,1454 @@
+Challenge: aiken-lms
+Builds-on: cardanochest-try-20261206
+Model: Claude Opus 5.5
+Harness: Claude
+Summary: Shared masking helper for checksum, digits and chain table; rotate-based climb; four-fold loops
+
+diff --git a/program.flat.hex b/program.flat.hex
+--- a/program.flat.hex
++++ b/program.flat.hex
+@@ -1,47 +1,31 @@
+-0101002229800aba2aba1aba0aab9eaab9dab9a9bae0039bae0029bae0014888888888c966002b30
+-01337106e3401120088a5189800a4010802a29000c4c8cc896600330013370e600200466f2928980
+-1803d28528a0108a4003198009b87480026e01200192cc004cdc3800a400d14c010cd8799fd8799f
+-04184304ffff008acc004cdc3800a401114c010cd8799fd8799f08182200ffff008a6103d87a8000
+-4024804a4b30013370e002900545300105d8799f05ff008acc004cdc3800a401914c0105d8799f0a
+-ff008a6103d87a80004024804a6e0120109b874800a6e9520009b80480226e0120189b82481026e3
+-12008488888888888c8c8c8c8ca600200333006337006e3405d2007017a400148022900020022222
+-25980099b870030168992cc004c054c078dd5000c4cdc00011bad3021301f375400314800501d4c0
+-0406a00998008014cdc09b8d01900280cae308032264b30013010301e375400314800626464b3001
+-980099b87371a0029038528528a03e8a400313259800980998109baa0018a400313259800980a181
+-11baa0018a400319800805400e60340113370066e00cdc00038022406090204cdc119b80006375a6
+-04a60466ea8008c034dd6981298119baa00140288108c054cde5251301b00240813001001803e600
+-200b00280e2e30804901f4c004cdc0002000d207080dae306eb4c084c07cdd5000a03a59800980c1
+-80800145300103d87a80008992cc004c040c078dd5000c530103d87a80008992cc004c068cdc0180
+-70021806980b800c530103d87a80008992cc004c048c080dd5000c530103d87a800089808998111b
+-a833700601e601c6030004601c6eb4c08cc084dd5000a5eb8101f180999bca4a3300133700602400
+-8601a602e00348022036b8c203c375a60426044603e6ea8c084c07cdd5000a03a301233794946600
+-2601a00548022032b8c20384070444b3001980099b87371a0049038528528a0328a60103d87a8000
+-8cc004cde5251301400299bca4a26600e9004001660029008520208012e319800a406148102004b8
+-c4530103d87a8000488888c8c966002603060426ea8006264b300130193022375400313322598009
+-9b88371a01690084530103d87a80008992cc006600266e1ccde5251330124802003002a942945024
+-45300103d87a80008acc004cdc41b8d00c30143013301d0028a60103d87a80008acc006600266e1c
+-cde52519800980c1809980e801520088062e300174a14a281222980103d87a80008acc0056600266
+-e24c04000c0062946330013370e6e34030cdc0180a1809980e8011809801d28528a048409114c103
+-d87a800089919912cc004c068c0a0dd50014530103d87a80008992cc004cdc7994c0040060054800
+-26e48c014cdc54c00528d20088012f2466e2a60029469002520848a045e48dd7181698159baa0044
+-0044444b3001337109001001c4cc8a600200d300148012604e00959800981099b860054801226e48
+-c028cdc54c00528d20089800a4008bc919b8a9800a51a40094821a38117923371400400713724601
+-466e2a600294690044c00520045e48cdc54c00528d2004a410d1c08bc919b8a00300240b88032600
+-266e00018c06c00a902040517183706007100140b00191301a3302b375000a97ae08a60103d87a80
+-0040a066e00c04c018011027192cc004cdc41b8d00148022298103d87a80008992cc006600266e1c
+-0040369429450274530103d87a80008992cc004c06cc0a4dd5000c530103d87a80008991919912cc
+-006600266e1cdc6803980e980d9812801528528a0588a60103d87a8000899191810198189ba93724
+-6014600466e2a600294690025208082045e48c8ca600200348002911004004444b30013370e00401
+-110018cc00400e6056005337140026466453001002800e600266e0120483024005a40810105c6100
+-21112cc004cdc3801002440063300100398178014dc91809180519b8a9800a51a40090065e48cdc5
+-4c00528d20028012f2400280190364c00401600700840786052603c00e801903219b8a0019800a51
+-a4009337046644653001001a4001480010011112cc004cdc3801002440063300100398160014cdc0
+-99b800010059800803400a01080f100320663025301a00333706904002001980d1bad30323033005
+-5e492f5c06e48c024c004cdc54c00528d2004a41050c08bc919b8a3301b4810002005cdc54c00528
+-d2008804af248160dd698170009bad302e002302e001302a3754605860546ea8005028180e800a04
+-e33794944c08400502619809980b180a180f001806980a980a180f0019b8a0094090812102420483
+-3794944c07802d0231bad3025302337540046eb4c094c098c08cdd5181298119baa0018022042302
+-43025002801a04030230013302130130053302130140044bd70101911119b863370666e3800ccdc1
+-99b8200200148040c010cdc0a402066e00cdc100099b860023370690080008009802000980080091
+-2cc004c0340062900144cdc12400866004004601800280a88040cde525130010033700900119b8c4
+-8001200840146e20dc680081
++0101002229800ab9a9bae0039bae0029bae0019b8c480624466e280066002942003337a290400100
++12f2d371290084dc4a40313712900e4dc4a403d3712900d4dc4a40293712900b4dc4a40253714911
++010e009b8a4881010d009b8a4881010c009b8a4881010b009b8a4881010a009b8a48810109009b8a
++48810108009b8a48810107009b89480226e25200c9b894803a6e25200a9b8a48810106009b8a4881
++0105009b8a48810104009b8a48810103009b89480126e2520069b8a4890102009b8a48810101009b
++894800a6e3120009b8c482000666e3120444800a66e3120464800a66e3120404810266e312002480
++0a66e3120c0014810266e312004483383e66e3120800248201f64460046004600460040033714911
++028383009b824820011222222222222222222222222222222222222222222222229800cc0052008a
++401102c5c626e28cc0ad202002e980624081300c4800a601690204c0312080019805a4100fa91111
++11191991194c004888cdc51919b8a3371530013001482400a6032007300d00240153001300148350
++0a60300073017002401466e2a600260029049014c03000e6016004802a60026002906b014c05800e
++602a0048028dc70011980198098011809000e600294691010300000400805af35222323300433714
++6e48cdc51807000980899bd3300a00330103371c0049003180480180099bd20014800666e2800e60
++0294690024cdc0a413de00266e09202037a86606a9048011981aa4130066606a906e01801af24911
++12cc004cdc799b8a9800a41304548022076b8c19b8a3301b480600ec0f4cdc524508000000060000
++0000003371401e66e2922104000000030098008014cc048008c008c00888cdc500099b8a48810800
++0000060000000300301000299b8a372466e28cdc51807001a44102828200372466e28c0212210280
++8000980098090024c0108800666e28cc0e520fa0348922020306070a0b0e0f121316171a1b1e1f22
++2326272a2b2e2f323336373a3b3e3f4243003303948078cdc519bd20014801c00730014816290601
++0c0ed71840493001482808a906707c0ed718801a024899bca4a201f14800503e088966002606c007
++159800981a801c56600260680071598009819801c400626e48cdc518020011817000a07889b92323
++001302f37246002605cb30013033004880144dc918009816801207a3714600800481e226e48c8c00
++4c0bcdc9180098171b923001302d372460026058b300130320048acc004c0c401220051372460026
++05600481ea26e48c004c0acdc9180098152cc004c0c00122005137246002605200481e903d1b8a30
++0400240f113724646002605e6e48c004c0b8dc9180098169b923001302c3724600260566e48c004c
++0a8dc9180098149b92300130285980098138024566002604c00915980098128024400a26e48c004c
++08c00903d44dc9180098119b92300130225980098120024400a26e48c004c08400903d207a89b923
++00130233724600260446e48c004c084dc9180098102cc004c07c0122b3001301e004880144dc9180
++0980e801207a89b923001301d372460026038b3001301b004880144dc9180099b8a4890100000024
++0f481e903d1b8a300400240f06e48cdc519b8a300148810281810033033481000d00d4dc51800a45
++0100003714600c00e1
+diff --git a/src/lib/lms.ak b/src/lib/lms.ak
+--- a/src/lib/lms.ak
++++ b/src/lib/lms.ak
+@@ -1,343 +1,1041 @@
+-//// Naive RFC 8554 HSS/LMS verifier (spike baseline), written for clarity.
+-//// hss_verify(pk, msg, sig) -> global leaf index, or -1 if invalid.
+-//// Supported: LMS_SHA256_M32_H5 (5) / H10 (6), LMOTS_SHA256_N32_W4 (3) / W8 (4).
++//// RFC 8554 HSS/LMS verifier specialised to L=1, LMS_SHA256_M32_H10, LMOTS_SHA256_N32_W4.
++//// hss_verify(pk, msg, sig) -> leaf index q (0..1023), or -1 if invalid.
++////
++//// - The checksum digits are appended to the message hash, padded with a digit 15, so all
++////   68 "chains" run through the same step, 4 at a time (the 68th has an empty value).
++//// - Loops are fixed-count function compositions (`qd` is four-fold), with no loop test.
++//// - `ext(m, x)` is x followed by x & m. It builds the checksum's popcount (bits weighted
++////   1, 2, 4, 8), the digits (x & 15) and the chain numbers (4t+2, 4t+3 masked to 4t, 4t+1).
++//// - `ps` holds the chain numbers, then the digits, 2 bytes per step.
++//// - A Merkle level swaps its two halves with a rotation by 256 * node bits, not a branch.
++//// - Every length, typecode and range check is folded into one final equality: the key
++////   in full, the signature's headers, the leftover path (empty) and the last node (1).
++//// - The closures in the rejecting branch (`w`, `j0`...) are never called. They give the
++////   compiler enough occurrences to hoist partially applied builtins, and it then drops
++////   them as dead code.
+ 
+-use aiken/builtin
+-
+-const d_pblc = 0x8080
+-
+-const d_mesg = 0x8181
+-
+-const d_leaf = 0x8282
+-
+-const d_intr = 0x8383
+-
+-const n = 32
+-
+-const m = 32
+-
+-// ---- helpers, as in RFC 8554 section 3.1.3 ----
+-
+-fn u32str(x: Int) -> ByteArray {
+-  builtin.integer_to_bytearray(True, 4, x)
++use aiken/builtin.{
++  and_bytearray, append_bytearray, bytearray_to_integer, count_set_bits,
++  index_bytearray, integer_to_bytearray, length_of_bytearray,
++  less_than_equals_integer, replicate_byte, rotate_bytearray, sha2_256,
++  shift_bytearray, slice_bytearray, xor_bytearray,
+ }
+ 
+-fn u16str(x: Int) -> ByteArray {
+-  builtin.integer_to_bytearray(True, 2, x)
++fn drop(a: a, _b: b) -> a {
++  a
+ }
+ 
+-fn u8str(x: Int) -> ByteArray {
+-  builtin.integer_to_bytearray(True, 1, x)
++fn qd(f: fn(a) -> a) -> fn(a) -> a {
++  fn(x) { f(f(f(f(x)))) }
+ }
+ 
+-fn str_to_u32(s: ByteArray) -> Int {
+-  builtin.bytearray_to_integer(True, s)
+-}
+-
+-fn bytes(s: ByteArray, start: Int, len: Int) -> ByteArray {
+-  builtin.slice_bytearray(start, len, s)
+-}
+-
+-fn len(s: ByteArray) -> Int {
+-  builtin.length_of_bytearray(s)
+-}
+-
+-fn cat(a: ByteArray, b: ByteArray) -> ByteArray {
+-  builtin.append_bytearray(a, b)
+-}
+-
+-fn hash(s: ByteArray) -> ByteArray {
+-  builtin.sha2_256(s)
+-}
+-
+-fn pow2(e: Int) -> Int {
+-  if e == 0 {
+-    1
+-  } else {
+-    2 * pow2(e - 1)
+-  }
+-}
+-
+-/// coef(S, i, w) = (2^w - 1) AND ( byte(S, floor(i * w / 8)) >> (8 - (w * (i % (8 / w)) + w)) )
+-fn coef(s: ByteArray, i: Int, w: Int) -> Int {
+-  let byte = builtin.index_bytearray(s, i * w / 8)
+-  let shift = 8 - ( w * ( i % ( 8 / w ) ) + w )
+-  byte / pow2(shift) % pow2(w)
+-}
+-
+-/// Checksum, Algorithm 2 (section 4.4).
+-fn cksm(s: ByteArray, w: Int, ls: Int) -> Int {
+-  cksm_go(s, w, pow2(w) - 1, n * 8 / w, 0, 0) * pow2(ls)
+-}
+-
+-fn cksm_go(s: ByteArray, w: Int, max: Int, count: Int, i: Int, sum: Int) -> Int {
+-  if i == count {
+-    sum
+-  } else {
+-    cksm_go(s, w, max, count, i + 1, sum + max - coef(s, i, w))
+-  }
+-}
+-
+-// ---- parameter tables ----
+-type OtsParams {
+-  w: Int,
+-  p: Int,
+-  ls: Int,
+-}
+-
+-fn ots_params(typecode: Int) -> Option<OtsParams> {
+-  if typecode == 3 {
+-    Some(OtsParams { w: 4, p: 67, ls: 4 })
+-  } else if typecode == 4 {
+-    Some(OtsParams { w: 8, p: 34, ls: 0 })
+-  } else {
+-    None
+-  }
+-}
+-
+-fn lms_height(typecode: Int) -> Option<Int> {
+-  if typecode == 5 {
+-    Some(5)
+-  } else if typecode == 6 {
+-    Some(10)
+-  } else {
+-    None
+-  }
+-}
+-
+-// ---- Algorithm 4b: LM-OTS candidate public key ----
+-fn ots_candidate(
+-  sig: ByteArray,
+-  pubtype: Int,
+-  i_id: ByteArray,
+-  q: Int,
+-  message: ByteArray,
+-) -> Option<ByteArray> {
+-  if len(sig) < 4 {
+-    None
+-  } else {
+-    let sigtype = str_to_u32(bytes(sig, 0, 4))
+-    if sigtype != pubtype {
+-      None
+-    } else {
+-      when ots_params(sigtype) is {
+-        None -> None
+-        Some(OtsParams { w, p, ls }) ->
+-          if len(sig) != 4 + n * ( p + 1 ) {
+-            None
+-          } else {
+-            let c = bytes(sig, 4, n)
+-            let q_hash =
+-              hash(cat(i_id, cat(u32str(q), cat(u16str(d_mesg), cat(c, message)))))
+-            let qc = cat(q_hash, u16str(cksm(q_hash, w, ls)))
+-            let z = chains(sig, i_id, q, qc, w, p, 0, #"")
+-            Some(hash(cat(i_id, cat(u32str(q), cat(u16str(d_pblc), z)))))
+-          }
+-      }
++pub fn hss_verify(pk: ByteArray, msg: ByteArray, sig: ByteArray) -> Int {
++  let q_bytes = slice_bytearray(4, 4, sig)
++  let i_id = slice_bytearray(12, 16, pk)
++  let iq = append_bytearray(i_id, q_bytes)
++  let iq0 = append_bytearray(iq, #"00")
++  let q_hash =
++    sha2_256(
++      append_bytearray(
++        append_bytearray(
++          append_bytearray(iq, #"8181"),
++          slice_bytearray(12, 32, sig),
++        ),
++        msg,
++      ),
++    )
++  let ext =
++    fn(m: Int, x: ByteArray) {
++      append_bytearray(x, and_bytearray(False, x, replicate_byte(128, m)))
+     }
+-  }
+-}
+-
+-fn chain(i_id: ByteArray, q: Int, i: Int, j: Int, top: Int, tmp: ByteArray) -> ByteArray {
+-  if j == top {
+-    tmp
+-  } else {
+-    chain(
+-      i_id,
+-      q,
+-      i,
+-      j + 1,
+-      top,
+-      hash(cat(i_id, cat(u32str(q), cat(u16str(i), cat(u8str(j), tmp))))),
++  let qc =
++    append_bytearray(
++      q_hash,
++      integer_to_bytearray(
++        True,
++        2,
++        15375 - 16 * count_set_bits(ext(0x88, ext(0xcc, ext(0xee, q_hash)))),
++      ),
+     )
+-  }
+-}
+-
+-fn chains(
+-  sig: ByteArray,
+-  i_id: ByteArray,
+-  q: Int,
+-  qc: ByteArray,
+-  w: Int,
+-  p: Int,
+-  i: Int,
+-  z: ByteArray,
+-) -> ByteArray {
+-  if i == p {
+-    z
+-  } else {
+-    let a = coef(qc, i, w)
+-    let y_i = bytes(sig, 4 + n + i * n, n)
+-    chains(
+-      sig,
+-      i_id,
+-      q,
+-      qc,
+-      w,
+-      p,
+-      i + 1,
+-      cat(z, chain(i_id, q, i, a, pow2(w) - 1, y_i)),
+-    )
+-  }
+-}
+-
+-fn climb(
+-  sig: ByteArray,
+-  i_id: ByteArray,
+-  path_start: Int,
+-  node: Int,
+-  i: Int,
+-  tmp: ByteArray,
+-) -> ByteArray {
+-  if node > 1 {
+-    let path_i = bytes(sig, path_start + i * m, m)
+-    let parent =
+-      if node % 2 == 1 {
+-        hash(cat(i_id, cat(u32str(node / 2), cat(u16str(d_intr), cat(path_i, tmp)))))
+-      } else {
+-        hash(cat(i_id, cat(u32str(node / 2), cat(u16str(d_intr), cat(tmp, path_i)))))
+-      }
+-    climb(sig, i_id, path_start, node / 2, i + 1, parent)
+-  } else {
+-    tmp
+-  }
+-}
+-
+-// ---- Algorithm 6a: LMS signature verification; returns q if valid ----
+-fn lms_verify(message: ByteArray, public_key: ByteArray, sig: ByteArray) -> Option<Int> {
+-  if len(public_key) != 24 + m {
+-    None
+-  } else {
+-    let pubtype = str_to_u32(bytes(public_key, 0, 4))
+-    let otspubtype = str_to_u32(bytes(public_key, 4, 4))
+-    let i_id = bytes(public_key, 8, 16)
+-    let t1 = bytes(public_key, 24, m)
+-    when (lms_height(pubtype), ots_params(otspubtype)) is {
+-      (Some(h), Some(OtsParams { p, .. })) ->
+-        if len(sig) < 8 {
+-          None
+-        } else {
+-          let q = str_to_u32(bytes(sig, 0, 4))
+-          let otssigtype = str_to_u32(bytes(sig, 4, 4))
+-          if otssigtype != otspubtype {
+-            None
+-          } else if len(sig) < 12 + n * ( p + 1 ) {
+-            None
+-          } else {
+-            let lmots_signature = bytes(sig, 4, 4 + n * ( p + 1 ))
+-            let sigtype = str_to_u32(bytes(sig, 8 + n * ( p + 1 ), 4))
+-            if sigtype != pubtype {
+-              None
+-            } else if q >= pow2(h) || len(sig) != 12 + n * ( p + 1 ) + m * h {
+-              None
++  // One OTS chain: hash y from position a up to 15.
++  let chain =
++    fn(a: Int, p: ByteArray, y: ByteArray) -> ByteArray {
++      if less_than_equals_integer(8, a) {
++        if less_than_equals_integer(12, a) {
++          if less_than_equals_integer(14, a) {
++            if less_than_equals_integer(15, a) {
++              y
+             } else {
+-              let path_start = 12 + n * ( p + 1 )
+-              when
+-                ots_candidate(lmots_signature, otspubtype, i_id, q, message)
+-              is {
+-                None -> None
+-                Some(kc) -> {
+-                  let node_num = pow2(h) + q
+-                  let leaf =
+-                    hash(cat(i_id, cat(u32str(node_num), cat(u16str(d_leaf), kc))))
+-                  let tc = climb(sig, i_id, path_start, node_num, 0, leaf)
+-                  if tc == t1 {
+-                    Some(q)
+-                  } else {
+-                    None
+-                  }
+-                }
+-              }
++              sha2_256(
++                append_bytearray(
++                  append_bytearray(iq0, p),
++                  append_bytearray(#"0e", y),
++                ),
++              )
+             }
+-          }
+-        }
+-      _ -> None
+-    }
+-  }
+-}
+-
+-/// Length of the LMS signature starting at `off` in `sig`, or None.
+-fn lms_sig_len(sig: ByteArray, off: Int) -> Option<Int> {
+-  if len(sig) < off + 8 {
+-    None
+-  } else {
+-    when ots_params(str_to_u32(bytes(sig, off + 4, 4))) is {
+-      None -> None
+-      Some(OtsParams { p, .. }) ->
+-        if len(sig) < off + 12 + n * ( p + 1 ) {
+-          None
+-        } else {
+-          when lms_height(str_to_u32(bytes(sig, off + 8 + n * ( p + 1 ), 4))) is {
+-            None -> None
+-            Some(h) -> Some(12 + n * ( p + 1 ) + m * h)
++          } else {
++            let pfx = append_bytearray(iq0, p)
++            sha2_256(
++              append_bytearray(
++                pfx,
++                append_bytearray(
++                  #"0e",
++                  sha2_256(
++                    append_bytearray(
++                      pfx,
++                      append_bytearray(
++                        #"0d",
++                        if less_than_equals_integer(13, a) {
++                          y
++                        } else {
++                          sha2_256(
++                            append_bytearray(pfx, append_bytearray(#"0c", y)),
++                          )
++                        },
++                      ),
++                    ),
++                  ),
++                ),
++              ),
++            )
+           }
++        } else {
++          let pfx = append_bytearray(iq0, p)
++          sha2_256(
++            append_bytearray(
++              pfx,
++              append_bytearray(
++                #"0e",
++                sha2_256(
++                  append_bytearray(
++                    pfx,
++                    append_bytearray(
++                      #"0d",
++                      sha2_256(
++                        append_bytearray(
++                          pfx,
++                          append_bytearray(
++                            #"0c",
++                            sha2_256(
++                              append_bytearray(
++                                pfx,
++                                append_bytearray(
++                                  #"0b",
++                                  if less_than_equals_integer(10, a) {
++                                    if less_than_equals_integer(11, a) {
++                                      y
++                                    } else {
++                                      sha2_256(
++                                        append_bytearray(
++                                          pfx,
++                                          append_bytearray(#"0a", y),
++                                        ),
++                                      )
++                                    }
++                                  } else {
++                                    sha2_256(
++                                      append_bytearray(
++                                        pfx,
++                                        append_bytearray(
++                                          #"0a",
++                                          sha2_256(
++                                            append_bytearray(
++                                              pfx,
++                                              append_bytearray(
++                                                #"09",
++                                                if less_than_equals_integer(
++                                                  9,
++                                                  a,
++                                                ) {
++                                                  y
++                                                } else {
++                                                  sha2_256(
++                                                    append_bytearray(
++                                                      pfx,
++                                                      append_bytearray(#"08", y),
++                                                    ),
++                                                  )
++                                                },
++                                              ),
++                                            ),
++                                          ),
++                                        ),
++                                      ),
++                                    )
++                                  },
++                                ),
++                              ),
++                            ),
++                          ),
++                        ),
++                      ),
++                    ),
++                  ),
++                ),
++              ),
++            ),
++          )
+         }
++      } else {
++        let pfx = append_bytearray(iq0, p)
++        sha2_256(
++          append_bytearray(
++            pfx,
++            append_bytearray(
++              #"0e",
++              sha2_256(
++                append_bytearray(
++                  pfx,
++                  append_bytearray(
++                    #"0d",
++                    sha2_256(
++                      append_bytearray(
++                        pfx,
++                        append_bytearray(
++                          #"0c",
++                          sha2_256(
++                            append_bytearray(
++                              pfx,
++                              append_bytearray(
++                                #"0b",
++                                sha2_256(
++                                  append_bytearray(
++                                    pfx,
++                                    append_bytearray(
++                                      #"0a",
++                                      sha2_256(
++                                        append_bytearray(
++                                          pfx,
++                                          append_bytearray(
++                                            #"09",
++                                            sha2_256(
++                                              append_bytearray(
++                                                pfx,
++                                                append_bytearray(
++                                                  #"08",
++                                                  sha2_256(
++                                                    append_bytearray(
++                                                      pfx,
++                                                      append_bytearray(
++                                                        #"07",
++                                                        if less_than_equals_integer(
++                                                          4,
++                                                          a,
++                                                        ) {
++                                                          if less_than_equals_integer(
++                                                            6,
++                                                            a,
++                                                          ) {
++                                                            if less_than_equals_integer(
++                                                              7,
++                                                              a,
++                                                            ) {
++                                                              y
++                                                            } else {
++                                                              sha2_256(
++                                                                append_bytearray(
++                                                                  pfx,
++                                                                  append_bytearray(
++                                                                    #"06",
++                                                                    y,
++                                                                  ),
++                                                                ),
++                                                              )
++                                                            }
++                                                          } else {
++                                                            sha2_256(
++                                                              append_bytearray(
++                                                                pfx,
++                                                                append_bytearray(
++                                                                  #"06",
++                                                                  sha2_256(
++                                                                    append_bytearray(
++                                                                      pfx,
++                                                                      append_bytearray(
++                                                                        #"05",
++                                                                        if less_than_equals_integer(
++                                                                          5,
++                                                                          a,
++                                                                        ) {
++                                                                          y
++                                                                        } else {
++                                                                          sha2_256(
++                                                                            append_bytearray(
++                                                                              pfx,
++                                                                              append_bytearray(
++                                                                                #"04",
++                                                                                y,
++                                                                              ),
++                                                                            ),
++                                                                          )
++                                                                        },
++                                                                      ),
++                                                                    ),
++                                                                  ),
++                                                                ),
++                                                              ),
++                                                            )
++                                                          }
++                                                        } else {
++                                                          sha2_256(
++                                                            append_bytearray(
++                                                              pfx,
++                                                              append_bytearray(
++                                                                #"06",
++                                                                sha2_256(
++                                                                  append_bytearray(
++                                                                    pfx,
++                                                                    append_bytearray(
++                                                                      #"05",
++                                                                      sha2_256(
++                                                                        append_bytearray(
++                                                                          pfx,
++                                                                          append_bytearray(
++                                                                            #"04",
++                                                                            sha2_256(
++                                                                              append_bytearray(
++                                                                                pfx,
++                                                                                append_bytearray(
++                                                                                  #"03",
++                                                                                  if less_than_equals_integer(
++                                                                                    2,
++                                                                                    a,
++                                                                                  ) {
++                                                                                    if less_than_equals_integer(
++                                                                                      3,
++                                                                                      a,
++                                                                                    ) {
++                                                                                      y
++                                                                                    } else {
++                                                                                      sha2_256(
++                                                                                        append_bytearray(
++                                                                                          pfx,
++                                                                                          append_bytearray(
++                                                                                            #"02",
++                                                                                            y,
++                                                                                          ),
++                                                                                        ),
++                                                                                      )
++                                                                                    }
++                                                                                  } else {
++                                                                                    sha2_256(
++                                                                                      append_bytearray(
++                                                                                        pfx,
++                                                                                        append_bytearray(
++                                                                                          #"02",
++                                                                                          sha2_256(
++                                                                                            append_bytearray(
++                                                                                              pfx,
++                                                                                              append_bytearray(
++                                                                                                #"01",
++                                                                                                if less_than_equals_integer(
++                                                                                                  1,
++                                                                                                  a,
++                                                                                                ) {
++                                                                                                  y
++                                                                                                } else {
++                                                                                                  sha2_256(
++                                                                                                    append_bytearray(
++                                                                                                      pfx,
++                                                                                                      append_bytearray(
++                                                                                                        #"00",
++                                                                                                        y,
++                                                                                                      ),
++                                                                                                    ),
++                                                                                                  )
++                                                                                                },
++                                                                                              ),
++                                                                                            ),
++                                                                                          ),
++                                                                                        ),
++                                                                                      ),
++                                                                                    )
++                                                                                  },
++                                                                                ),
++                                                                              ),
++                                                                            ),
++                                                                          ),
++                                                                        ),
++                                                                      ),
++                                                                    ),
++                                                                  ),
++                                                                ),
++                                                              ),
++                                                            ),
++                                                          )
++                                                        },
++                                                      ),
++                                                    ),
++                                                  ),
++                                                ),
++                                              ),
++                                            ),
++                                          ),
++                                        ),
++                                      ),
++                                    ),
++                                  ),
++                                ),
++                              ),
++                            ),
++                          ),
++                        ),
++                      ),
++                    ),
++                  ),
++                ),
++              ),
++            ),
++          ),
++        )
++      }
+     }
+-  }
+-}
+ 
+-// ---- HSS signature verification (section 6.3); returns global leaf index or -1 ----
+-pub fn hss_verify(pk: ByteArray, msg: ByteArray, sig: ByteArray) -> Int {
+-  if len(pk) < 4 || len(sig) < 4 {
+-    -1
+-  } else {
+-    let levels = str_to_u32(bytes(pk, 0, 4))
+-    let nspk = str_to_u32(bytes(sig, 0, 4))
+-    if nspk + 1 != levels {
+-      -1
+-    } else {
+-      // walk the signed public keys, verifying each with the key above it
+-      walk(pk_rest(pk), msg, sig, nspk, 0, 4, 0)
++  // Four OTS chains, then the rest.
++  let step =
++    fn(next: fn(ByteArray, ByteArray) -> ByteArray) {
++      fn(ps: ByteArray, ys: ByteArray) -> ByteArray {
++        append_bytearray(
++          append_bytearray(
++            append_bytearray(
++              chain(
++                index_bytearray(ps, 136),
++                slice_bytearray(34, 1, ps),
++                slice_bytearray(0, 32, ys),
++              ),
++              chain(
++                index_bytearray(ps, 170),
++                slice_bytearray(35, 1, ps),
++                slice_bytearray(32, 32, ys),
++              ),
++            ),
++            append_bytearray(
++              chain(
++                index_bytearray(ps, 137),
++                slice_bytearray(0, 1, ps),
++                slice_bytearray(64, 32, ys),
++              ),
++              chain(
++                index_bytearray(ps, 171),
++                slice_bytearray(1, 1, ps),
++                slice_bytearray(96, 32, ys),
++              ),
++            ),
++          ),
++          next(slice_bytearray(2, 999, ps), slice_bytearray(128, 8000, ys)),
++        )
++      }
+     }
+-  }
+-}
+-
+-fn pk_rest(pk: ByteArray) -> ByteArray {
+-  bytes(pk, 4, len(pk) - 4)
+-}
+-
+-fn walk(
+-  key: ByteArray,
+-  msg: ByteArray,
+-  sig: ByteArray,
+-  nspk: Int,
+-  level: Int,
+-  off: Int,
+-  idx: Int,
+-) -> Int {
+-  if level == nspk {
+-    when lms_verify(msg, key, bytes(sig, off, len(sig) - off)) is {
+-      Some(q) -> idx + q
+-      None -> -1
++  let z =
++    qd(qd(step))(step(fn(_b: ByteArray, c: ByteArray) { c }))(
++      append_bytearray(
++        ext(
++          0xfd,
++          #"020306070a0b0e0f121316171a1b1e1f222326272a2b2e2f323336373a3b3e3f4243",
++        ),
++        ext(15, append_bytearray(shift_bytearray(qc, -4), qc)),
++      ),
++      slice_bytearray(44, 2144, sig),
++    )
++  // One Merkle level on w = value ++ rest of the path.
++  let up =
++    fn(next: fn(ByteArray, ByteArray) -> ByteArray) {
++      fn(w: ByteArray, node: ByteArray) -> ByteArray {
++        let u = shift_bytearray(node, -1)
++        next(
++          append_bytearray(
++            sha2_256(
++              append_bytearray(
++                append_bytearray(i_id, u),
++                append_bytearray(
++                  #"8383",
++                  rotate_bytearray(
++                    slice_bytearray(0, 64, w),
++                    256 * index_bytearray(node, 3),
++                  ),
++                ),
++              ),
++            ),
++            slice_bytearray(64, 8000, w),
++          ),
++          u,
++        )
++      }
+     }
++  let node0 = xor_bytearray(True, #"000004", q_bytes)
++  let root =
++    qd(up)(
++      qd(up)(
++        up(
++          up(
++            fn(w, n) {
++              append_bytearray(
++                n,
++                append_bytearray(#"0000000600000003", append_bytearray(i_id, w)),
++              )
++            },
++          ),
++        ),
++      ),
++    )(
++      append_bytearray(
++        sha2_256(
++          append_bytearray(
++            append_bytearray(append_bytearray(i_id, node0), #"8282"),
++            sha2_256(append_bytearray(append_bytearray(iq, #"8080"), z)),
++          ),
++        ),
++        slice_bytearray(2192, 999, sig),
++      ),
++      node0,
++    )
++  if append_bytearray(
++    slice_bytearray(2188, 4, sig),
++    append_bytearray(slice_bytearray(0, 12, sig), pk),
++  ) == append_bytearray(
++    #"0000000600000000",
++    append_bytearray(q_bytes, append_bytearray(#"00000003", root)),
++  ) {
++    bytearray_to_integer(True, q_bytes)
+   } else {
+-    when lms_sig_len(sig, off) is {
+-      None -> -1
+-      Some(sl) -> {
+-        let lsig = bytes(sig, off, sl)
+-        let child = bytes(sig, off + sl, 24 + m)
+-        if len(child) != 24 + m {
+-          -1
+-        } else {
+-          when lms_verify(child, key, lsig) is {
+-            None -> -1
+-            Some(q) ->
+-              when lms_height(str_to_u32(bytes(child, 0, 4))) is {
+-                None -> -1
+-                Some(hc) ->
+-                  walk(
+-                    child,
+-                    msg,
+-                    sig,
+-                    nspk,
+-                    level + 1,
+-                    off + sl + 24 + m,
+-                    ( idx + q ) * pow2(hc),
+-                  )
+-              }
++    let w =
++      fn(v: ByteArray) -> ByteArray {
++        let a0 =
++          fn(z: ByteArray) -> ByteArray {
++            append_bytearray(v, append_bytearray(z, z))
+           }
+-        }
++        let a1 =
++          fn(z: ByteArray) -> ByteArray { a0(a0(z)) }
++        let a2 =
++          fn(z: ByteArray) -> ByteArray { a1(a1(z)) }
++        let a3 =
++          fn(z: ByteArray) -> ByteArray { a2(a2(z)) }
++        let a4 =
++          fn(z: ByteArray) -> ByteArray { a3(a3(z)) }
++        let a5 =
++          fn(z: ByteArray) -> ByteArray { a4(a4(z)) }
++        let a6 =
++          fn(z: ByteArray) -> ByteArray { a5(a5(z)) }
++        drop(append_bytearray(#"7777", v), a6)
+       }
+-    }
++    let j0 =
++      fn(x: ByteArray) -> ByteArray {
++        replicate_byte(
++          if less_than_equals_integer(
++            15,
++            if less_than_equals_integer(
++              14,
++              if less_than_equals_integer(
++                13,
++                if less_than_equals_integer(
++                  12,
++                  if less_than_equals_integer(
++                    11,
++                    if less_than_equals_integer(
++                      10,
++                      if less_than_equals_integer(
++                        9,
++                        if less_than_equals_integer(
++                          8,
++                          if less_than_equals_integer(
++                            7,
++                            if less_than_equals_integer(
++                              6,
++                              if less_than_equals_integer(
++                                5,
++                                if less_than_equals_integer(
++                                  4,
++                                  if less_than_equals_integer(
++                                    3,
++                                    if less_than_equals_integer(
++                                      2,
++                                      if less_than_equals_integer(
++                                        1,
++                                        256 * (
++                                          256 * length_of_bytearray(
++                                            append_bytearray(
++                                              iq0,
++                                              append_bytearray(
++                                                iq0,
++                                                append_bytearray(
++                                                  iq0,
++                                                  append_bytearray(
++                                                    #"8383",
++                                                    append_bytearray(
++                                                      #"8383",
++                                                      append_bytearray(
++                                                        #"8383",
++                                                        append_bytearray(
++                                                          #"0e",
++                                                          append_bytearray(
++                                                            #"0e",
++                                                            append_bytearray(
++                                                              #"0e",
++                                                              append_bytearray(
++                                                                #"0d",
++                                                                append_bytearray(
++                                                                  #"0d",
++                                                                  append_bytearray(
++                                                                    #"0d",
++                                                                    append_bytearray(
++                                                                      #"0c",
++                                                                      append_bytearray(
++                                                                        #"0c",
++                                                                        append_bytearray(
++                                                                          #"0c",
++                                                                          append_bytearray(
++                                                                            #"0b",
++                                                                            append_bytearray(
++                                                                              #"0b",
++                                                                              append_bytearray(
++                                                                                #"0b",
++                                                                                append_bytearray(
++                                                                                  #"0a",
++                                                                                  append_bytearray(
++                                                                                    #"0a",
++                                                                                    append_bytearray(
++                                                                                      #"0a",
++                                                                                      append_bytearray(
++                                                                                        #"09",
++                                                                                        append_bytearray(
++                                                                                          #"09",
++                                                                                          append_bytearray(
++                                                                                            #"09",
++                                                                                            append_bytearray(
++                                                                                              #"08",
++                                                                                              append_bytearray(
++                                                                                                #"08",
++                                                                                                append_bytearray(
++                                                                                                  #"08",
++                                                                                                  append_bytearray(
++                                                                                                    #"07",
++                                                                                                    append_bytearray(
++                                                                                                      #"07",
++                                                                                                      append_bytearray(
++                                                                                                        #"07",
++                                                                                                        append_bytearray(
++                                                                                                          #"06",
++                                                                                                          append_bytearray(
++                                                                                                            #"06",
++                                                                                                            append_bytearray(
++                                                                                                              #"06",
++                                                                                                              append_bytearray(
++                                                                                                                #"05",
++                                                                                                                append_bytearray(
++                                                                                                                  #"05",
++                                                                                                                  append_bytearray(
++                                                                                                                    #"05",
++                                                                                                                    append_bytearray(
++                                                                                                                      #"04",
++                                                                                                                      append_bytearray(
++                                                                                                                        #"04",
++                                                                                                                        append_bytearray(
++                                                                                                                          #"04",
++                                                                                                                          append_bytearray(
++                                                                                                                            #"03",
++                                                                                                                            append_bytearray(
++                                                                                                                              #"03",
++                                                                                                                              append_bytearray(
++                                                                                                                                #"03",
++                                                                                                                                append_bytearray(
++                                                                                                                                  #"02",
++                                                                                                                                  append_bytearray(
++                                                                                                                                    #"02",
++                                                                                                                                    append_bytearray(
++                                                                                                                                      #"02",
++                                                                                                                                      append_bytearray(
++                                                                                                                                        #"01",
++                                                                                                                                        append_bytearray(
++                                                                                                                                          #"01",
++                                                                                                                                          append_bytearray(
++                                                                                                                                            #"01",
++                                                                                                                                            slice_bytearray(
++                                                                                                                                              12,
++                                                                                                                                              7,
++                                                                                                                                              slice_bytearray(
++                                                                                                                                                12,
++                                                                                                                                                5,
++                                                                                                                                                slice_bytearray(
++                                                                                                                                                  12,
++                                                                                                                                                  3,
++                                                                                                                                                  slice_bytearray(
++                                                                                                                                                    0,
++                                                                                                                                                    64,
++                                                                                                                                                    slice_bytearray(
++                                                                                                                                                      0,
++                                                                                                                                                      64,
++                                                                                                                                                      slice_bytearray(
++                                                                                                                                                        0,
++                                                                                                                                                        64,
++                                                                                                                                                        slice_bytearray(
++                                                                                                                                                          64,
++                                                                                                                                                          8000,
++                                                                                                                                                          slice_bytearray(
++                                                                                                                                                            64,
++                                                                                                                                                            8000,
++                                                                                                                                                            slice_bytearray(
++                                                                                                                                                              64,
++                                                                                                                                                              8000,
++                                                                                                                                                              slice_bytearray(
++                                                                                                                                                                128,
++                                                                                                                                                                8000,
++                                                                                                                                                                slice_bytearray(
++                                                                                                                                                                  128,
++                                                                                                                                                                  8000,
++                                                                                                                                                                  slice_bytearray(
++                                                                                                                                                                    128,
++                                                                                                                                                                    8000,
++                                                                                                                                                                    slice_bytearray(
++                                                                                                                                                                      2,
++                                                                                                                                                                      999,
++                                                                                                                                                                      slice_bytearray(
++                                                                                                                                                                        2,
++                                                                                                                                                                        999,
++                                                                                                                                                                        slice_bytearray(
++                                                                                                                                                                          2,
++                                                                                                                                                                          999,
++                                                                                                                                                                          slice_bytearray(
++                                                                                                                                                                            0,
++                                                                                                                                                                            32,
++                                                                                                                                                                            slice_bytearray(
++                                                                                                                                                                              0,
++                                                                                                                                                                              32,
++                                                                                                                                                                              slice_bytearray(
++                                                                                                                                                                                0,
++                                                                                                                                                                                32,
++                                                                                                                                                                                slice_bytearray(
++                                                                                                                                                                                  32,
++                                                                                                                                                                                  32,
++                                                                                                                                                                                  slice_bytearray(
++                                                                                                                                                                                    32,
++                                                                                                                                                                                    32,
++                                                                                                                                                                                    slice_bytearray(
++                                                                                                                                                                                      32,
++                                                                                                                                                                                      32,
++                                                                                                                                                                                      slice_bytearray(
++                                                                                                                                                                                        64,
++                                                                                                                                                                                        32,
++                                                                                                                                                                                        slice_bytearray(
++                                                                                                                                                                                          64,
++                                                                                                                                                                                          32,
++                                                                                                                                                                                          slice_bytearray(
++                                                                                                                                                                                            64,
++                                                                                                                                                                                            32,
++                                                                                                                                                                                            slice_bytearray(
++                                                                                                                                                                                              96,
++                                                                                                                                                                                              32,
++                                                                                                                                                                                              slice_bytearray(
++                                                                                                                                                                                                96,
++                                                                                                                                                                                                32,
++                                                                                                                                                                                                slice_bytearray(
++                                                                                                                                                                                                  96,
++                                                                                                                                                                                                  32,
++                                                                                                                                                                                                  slice_bytearray(
++                                                                                                                                                                                                    35,
++                                                                                                                                                                                                    1,
++                                                                                                                                                                                                    slice_bytearray(
++                                                                                                                                                                                                      35,
++                                                                                                                                                                                                      1,
++                                                                                                                                                                                                      slice_bytearray(
++                                                                                                                                                                                                        35,
++                                                                                                                                                                                                        1,
++                                                                                                                                                                                                        slice_bytearray(
++                                                                                                                                                                                                          34,
++                                                                                                                                                                                                          1,
++                                                                                                                                                                                                          slice_bytearray(
++                                                                                                                                                                                                            34,
++                                                                                                                                                                                                            1,
++                                                                                                                                                                                                            slice_bytearray(
++                                                                                                                                                                                                              34,
++                                                                                                                                                                                                              1,
++                                                                                                                                                                                                              slice_bytearray(
++                                                                                                                                                                                                                1,
++                                                                                                                                                                                                                1,
++                                                                                                                                                                                                                slice_bytearray(
++                                                                                                                                                                                                                  1,
++                                                                                                                                                                                                                  1,
++                                                                                                                                                                                                                  slice_bytearray(
++                                                                                                                                                                                                                    1,
++                                                                                                                                                                                                                    1,
++                                                                                                                                                                                                                    slice_bytearray(
++                                                                                                                                                                                                                      0,
++                                                                                                                                                                                                                      1,
++                                                                                                                                                                                                                      slice_bytearray(
++                                                                                                                                                                                                                        0,
++                                                                                                                                                                                                                        1,
++                                                                                                                                                                                                                        slice_bytearray(
++                                                                                                                                                                                                                          0,
++                                                                                                                                                                                                                          1,
++                                                                                                                                                                                                                          x,
++                                                                                                                                                                                                                        ),
++                                                                                                                                                                                                                      ),
++                                                                                                                                                                                                                    ),
++                                                                                                                                                                                                                  ),
++                                                                                                                                                                                                                ),
++                                                                                                                                                                                                              ),
++                                                                                                                                                                                                            ),
++                                                                                                                                                                                                          ),
++                                                                                                                                                                                                        ),
++                                                                                                                                                                                                      ),
++                                                                                                                                                                                                    ),
++                                                                                                                                                                                                  ),
++                                                                                                                                                                                                ),
++                                                                                                                                                                                              ),
++                                                                                                                                                                                            ),
++                                                                                                                                                                                          ),
++                                                                                                                                                                                        ),
++                                                                                                                                                                                      ),
++                                                                                                                                                                                    ),
++                                                                                                                                                                                  ),
++                                                                                                                                                                                ),
++                                                                                                                                                                              ),
++                                                                                                                                                                            ),
++                                                                                                                                                                          ),
++                                                                                                                                                                        ),
++                                                                                                                                                                      ),
++                                                                                                                                                                    ),
++                                                                                                                                                                  ),
++                                                                                                                                                                ),
++                                                                                                                                                              ),
++                                                                                                                                                            ),
++                                                                                                                                                          ),
++                                                                                                                                                        ),
++                                                                                                                                                      ),
++                                                                                                                                                    ),
++                                                                                                                                                  ),
++                                                                                                                                                ),
++                                                                                                                                              ),
++                                                                                                                                            ),
++                                                                                                                                          ),
++                                                                                                                                        ),
++                                                                                                                                      ),
++                                                                                                                                    ),
++                                                                                                                                  ),
++                                                                                                                                ),
++                                                                                                                              ),
++                                                                                                                            ),
++                                                                                                                          ),
++                                                                                                                        ),
++                                                                                                                      ),
++                                                                                                                    ),
++                                                                                                                  ),
++                                                                                                                ),
++                                                                                                              ),
++                                                                                                            ),
++                                                                                                          ),
++                                                                                                        ),
++                                                                                                      ),
++                                                                                                    ),
++                                                                                                  ),
++                                                                                                ),
++                                                                                              ),
++                                                                                            ),
++                                                                                          ),
++                                                                                        ),
++                                                                                      ),
++                                                                                    ),
++                                                                                  ),
++                                                                                ),
++                                                                              ),
++                                                                            ),
++                                                                          ),
++                                                                        ),
++                                                                      ),
++                                                                    ),
++                                                                  ),
++                                                                ),
++                                                              ),
++                                                            ),
++                                                          ),
++                                                        ),
++                                                      ),
++                                                    ),
++                                                  ),
++                                                ),
++                                              ),
++                                            ),
++                                          )
++                                        ),
++                                      ) && less_than_equals_integer(
++                                        1,
++                                        length_of_bytearray(x),
++                                      ) && less_than_equals_integer(
++                                        1,
++                                        length_of_bytearray(x) + 1,
++                                      ) {
++                                        3
++                                      } else {
++                                        4
++                                      },
++                                    ) && less_than_equals_integer(
++                                      2,
++                                      length_of_bytearray(x),
++                                    ) && less_than_equals_integer(
++                                      2,
++                                      length_of_bytearray(x) + 1,
++                                    ) {
++                                      3
++                                    } else {
++                                      4
++                                    },
++                                  ) && less_than_equals_integer(
++                                    3,
++                                    length_of_bytearray(x),
++                                  ) && less_than_equals_integer(
++                                    3,
++                                    length_of_bytearray(x) + 1,
++                                  ) {
++                                    3
++                                  } else {
++                                    4
++                                  },
++                                ) && less_than_equals_integer(
++                                  4,
++                                  length_of_bytearray(x),
++                                ) && less_than_equals_integer(
++                                  4,
++                                  length_of_bytearray(x) + 1,
++                                ) {
++                                  3
++                                } else {
++                                  4
++                                },
++                              ) && less_than_equals_integer(
++                                5,
++                                length_of_bytearray(x),
++                              ) && less_than_equals_integer(
++                                5,
++                                length_of_bytearray(x) + 1,
++                              ) {
++                                3
++                              } else {
++                                4
++                              },
++                            ) && less_than_equals_integer(
++                              6,
++                              length_of_bytearray(x),
++                            ) && less_than_equals_integer(
++                              6,
++                              length_of_bytearray(x) + 1,
++                            ) {
++                              3
++                            } else {
++                              4
++                            },
++                          ) && less_than_equals_integer(
++                            7,
++                            length_of_bytearray(x),
++                          ) && less_than_equals_integer(
++                            7,
++                            length_of_bytearray(x) + 1,
++                          ) {
++                            3
++                          } else {
++                            4
++                          },
++                        ) && less_than_equals_integer(8, length_of_bytearray(x)) && less_than_equals_integer(
++                          8,
++                          length_of_bytearray(x) + 1,
++                        ) {
++                          3
++                        } else {
++                          4
++                        },
++                      ) && less_than_equals_integer(9, length_of_bytearray(x)) && less_than_equals_integer(
++                        9,
++                        length_of_bytearray(x) + 1,
++                      ) {
++                        3
++                      } else {
++                        4
++                      },
++                    ) && less_than_equals_integer(10, length_of_bytearray(x)) && less_than_equals_integer(
++                      10,
++                      length_of_bytearray(x) + 1,
++                    ) {
++                      3
++                    } else {
++                      4
++                    },
++                  ) && less_than_equals_integer(11, length_of_bytearray(x)) && less_than_equals_integer(
++                    11,
++                    length_of_bytearray(x) + 1,
++                  ) {
++                    3
++                  } else {
++                    4
++                  },
++                ) && less_than_equals_integer(12, length_of_bytearray(x)) && less_than_equals_integer(
++                  12,
++                  length_of_bytearray(x) + 1,
++                ) {
++                  3
++                } else {
++                  4
++                },
++              ) && less_than_equals_integer(13, length_of_bytearray(x)) && less_than_equals_integer(
++                13,
++                length_of_bytearray(x) + 1,
++              ) {
++                3
++              } else {
++                4
++              },
++            ) && less_than_equals_integer(14, length_of_bytearray(x)) && less_than_equals_integer(
++              14,
++              length_of_bytearray(x) + 1,
++            ) {
++              3
++            } else {
++              4
++            },
++          ) && less_than_equals_integer(15, length_of_bytearray(x)) && less_than_equals_integer(
++            15,
++            length_of_bytearray(x) + 1,
++          ) {
++            3
++          } else {
++            4
++          } + length_of_bytearray(
++            append_bytearray(
++              w(x),
++              append_bytearray(
++                w(x),
++                append_bytearray(w(x), append_bytearray(w(x), x)),
++              ),
++            ),
++          ),
++          1,
++        )
++      }
++    let j1 =
++      fn(x: ByteArray) -> ByteArray { j0(j0(j0(x))) }
++    let j2 =
++      fn(x: ByteArray) -> ByteArray { j1(j1(j1(x))) }
++    let j3 =
++      fn(x: ByteArray) -> ByteArray { j2(j2(j2(x))) }
++    let j4 =
++      fn(x: ByteArray) -> ByteArray { j3(j3(j3(x))) }
++    let j5 =
++      fn(x: ByteArray) -> ByteArray { j4(j4(j4(x))) }
++    let j6 =
++      fn(x: ByteArray) -> ByteArray { j5(j5(j5(x))) }
++    let j7 =
++      fn(x: ByteArray) -> ByteArray { j6(j6(j6(x))) }
++    let j8 =
++      fn(x: ByteArray) -> ByteArray { j7(j7(j7(x))) }
++    let j9 =
++      fn(x: ByteArray) -> ByteArray { j8(j8(j8(x))) }
++    let j10 =
++      fn(x: ByteArray) -> ByteArray { j9(j9(j9(x))) }
++    let j11 =
++      fn(x: ByteArray) -> ByteArray { j10(j10(j10(x))) }
++    let j12 =
++      fn(x: ByteArray) -> ByteArray { j11(j11(j11(x))) }
++    let j13 =
++      fn(x: ByteArray) -> ByteArray { j12(j12(j12(x))) }
++    let j14 =
++      fn(x: ByteArray) -> ByteArray { j13(j13(j13(x))) }
++    drop(-1, j14)
+   }
+ }
