@@ -1371,7 +1371,7 @@ test_next_fans_out_one_drain_per_pending_challenge() {
   echo '{"pending":["dan-q"],"stuck":[]}' >fake/pending-aaa.json
   echo '{"pending":[],"stuck":["eve-r"]}' >fake/pending-zzz.json
   expect "exit 0" sh -c "cd job && REPO=o/r '$CI/accept-next.sh' >../log 2>&1"
-  expect "aaa and toy dispatched, in name order, nothing else" test "$(grep '^gh workflow run' stub/gh.log | tr '\n' '|')" = \
+  expect "aaa and toy dispatched, in name order, nothing else (no Site without a verdict)" test "$(grep '^gh workflow run' stub/gh.log | tr '\n' '|')" = \
     'gh workflow run accept.yml --ref main -R o/r -f slug=aaa|gh workflow run accept.yml --ref main -R o/r -f slug=toy|'
 }
 
@@ -1383,13 +1383,14 @@ test_next_with_a_slug_redispatches_only_that_drain() {
   echo '{"pending":["alice-x"],"stuck":[]}' >fake/pending-toy.json
   echo '{"pending":["dan-q"],"stuck":[]}' >fake/pending-aaa.json
   expect "exit 0" sh -c "cd job && REPO=o/r SLUG=toy ID=alice-x '$CI/accept-next.sh' >../log 2>&1"
-  expect "only toy dispatched" test "$(grep '^gh workflow run' stub/gh.log | tr '\n' '|')" = \
-    'gh workflow run accept.yml --ref main -R o/r -f slug=toy|'
+  expect "only toy's drain dispatched, then Site" test "$(grep '^gh workflow run' stub/gh.log | tr '\n' '|')" = \
+    'gh workflow run accept.yml --ref main -R o/r -f slug=toy|gh workflow run site.yml --ref main -R o/r|'
   expect "aaa's pending was not read" hasnt fake/cb.log '^pending aaa'
   echo '{"pending":[],"stuck":[]}' >fake/pending-toy.json
   : >stub/gh.log
   expect "exit 0 with nothing left" sh -c "cd job && REPO=o/r SLUG=toy '$CI/accept-next.sh' >../log 2>&1"
-  expect "no dispatch once toy is drained, though aaa has one pending" test ! -s stub/gh.log
+  expect "no drain once toy is drained, though aaa has one pending; Site still rebuilt" \
+    test "$(grep '^gh workflow run' stub/gh.log | tr '\n' '|')" = 'gh workflow run site.yml --ref main -R o/r|'
   if (cd job && REPO=o/r SLUG='toy
 x' "$CI/accept-next.sh") >log 2>&1; then
     echo "a malformed SLUG was accepted"

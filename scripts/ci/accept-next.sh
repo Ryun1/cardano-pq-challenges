@@ -5,7 +5,9 @@
 # push_main rebuilds it on the main it fetched, so they do not conflict.
 #
 # With SLUG (after a verdict for that challenge): dispatches its drain again if it still has a
-# pending patch. Without SLUG (a landing push, the daily run or a dispatch with no input: the
+# pending patch, then dispatches Site: the verdict's push is [skip actions] and outside Site's
+# push paths, and a run this job's token dispatched never fires Site's workflow_run, so nothing
+# else would rebuild the site with it (a token's dispatch does start a run). Without SLUG (a landing push, the daily run or a dispatch with no input: the
 # fan-out): dispatches one drain for every patch-mode challenge with a pending patch.
 #
 # Env: REPO (owner/name), GH_TOKEN (actions: write); SLUG ID (what this run decided; may be empty).
@@ -43,3 +45,7 @@ for toml in challenges/*/challenge.toml; do
   left=$((left + n))
 done
 [ "$left" -gt 0 ] || note "nothing pending"
+if [ -n "$only" ]; then
+  gh workflow run site.yml --ref main -R "$REPO"
+  note "dispatched Site for $only's verdict"
+fi

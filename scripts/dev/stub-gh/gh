@@ -15,7 +15,7 @@
 #                                 pageInfo), as gh --paginate prints them; one empty page if there
 #                                 is no such file. With $STUB_DIR/graphql-fail: exit 1, as gh
 #                                 does on an HTTP or GraphQL error.
-#   workflow run accept.yml ...   only logged
+#   workflow run accept.yml/site.yml ...   only logged
 # Anything else exits 99 with "stub gh: unexpected call".
 set -euo pipefail
 
@@ -81,7 +81,7 @@ case "${1:-} ${2:-}" in
     fi
     ;;
   "workflow run")
-    [ "${3:-}" = accept.yml ] || unexpected "$@"
+    case ${3:-} in accept.yml | site.yml) ;; *) unexpected "$@" ;; esac
     ;;
   *) unexpected "$@" ;;
 esac
