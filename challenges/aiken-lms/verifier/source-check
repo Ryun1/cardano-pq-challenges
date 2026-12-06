@@ -45,9 +45,11 @@ reject() {
 }
 
 CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null || infra "cannot enter the challenge directory"
-here=$(pwd)
-aiken=$here/judge/bin/aiken
-judge=$here/judge/bin/uplc-judge
+# Relative paths only, from the challenge directory: in CI's sandbox the
+# workspace can sit under a directory `nobody` cannot search (a 0700 scratch
+# directory), so an absolute path to it fails where a relative one works.
+aiken=judge/bin/aiken
+judge=judge/bin/uplc-judge
 version=$(sed -n 's/^version=//p' aiken.pin 2>/dev/null)
 [ -n "$version" ] || infra "no version in aiken.pin"
 [ -x "$aiken" ] || infra "judge/bin/aiken is missing or not executable: run ./setup.sh first"
@@ -78,10 +80,9 @@ pid=""
 trap 'if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi; exit 143' TERM INT HUP
 (
     ulimit -v 4194304 2>/dev/null || true
-    cd "$tmp/project" || exit 1
     exec env -i PATH=/usr/bin:/bin HOME="$tmp/home" TMPDIR="$tmp" NO_COLOR=1 \
         perl -e 'alarm shift; exec @ARGV or exit 126' "$LIMIT" \
-        "$aiken" export --module lms --name hss_verify --trace-level silent
+        "$aiken" export --module lms --name hss_verify --trace-level silent "$tmp/project"
 ) >"$tmp/export.json" 2>"$tmp/stderr" &
 pid=$!
 wait "$pid"
