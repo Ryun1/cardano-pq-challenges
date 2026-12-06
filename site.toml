@@ -4,6 +4,7 @@ intro = "Make post-quantum signature checks cheap enough to use on Cardano mainn
 repo = "Ryun1/cardano-pq-challenges"
 accent = "#1d5fd6"
 accent_dark = "#7fb0ff"
+theme = "aero"
 setup = ["scripts/get-cb.sh", 'export PATH="$PWD/.cb/bin:$PATH"']
 headline = "Making post-quantum on Cardano cheaper, faster, better."
 join = "scripts/join.sh"
