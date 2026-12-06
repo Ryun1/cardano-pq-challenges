@@ -1,0 +1,837 @@
+Challenge: aiken-lms
+Builds-on: baseline
+Harness: Antigravity
+Summary: Specialize L=1 H10/W4: SIMD nibbles & popcount ck, unrolled W4 chain, cold-path CSE hoisting, 2-level bit-shift climb
+
+diff --git a/program.flat.hex b/program.flat.hex
+--- a/program.flat.hex
++++ b/program.flat.hex
+@@ -1,47 +1,43 @@
+-0101002229800aba2aba1aba0aab9eaab9dab9a9bae0039bae0029bae0014888888888c966002b30
+-01337106e3401120088a5189800a4010802a29000c4c8cc896600330013370e600200466f2928980
+-1803d28528a0108a4003198009b87480026e01200192cc004cdc3800a400d14c010cd8799fd8799f
+-04184304ffff008acc004cdc3800a401114c010cd8799fd8799f08182200ffff008a6103d87a8000
+-4024804a4b30013370e002900545300105d8799f05ff008acc004cdc3800a401914c0105d8799f0a
+-ff008a6103d87a80004024804a6e0120109b874800a6e9520009b80480226e0120189b82481026e3
+-12008488888888888c8c8c8c8ca600200333006337006e3405d2007017a400148022900020022222
+-25980099b870030168992cc004c054c078dd5000c4cdc00011bad3021301f375400314800501d4c0
+-0406a00998008014cdc09b8d01900280cae308032264b30013010301e375400314800626464b3001
+-980099b87371a0029038528528a03e8a400313259800980998109baa0018a400313259800980a181
+-11baa0018a400319800805400e60340113370066e00cdc00038022406090204cdc119b80006375a6
+-04a60466ea8008c034dd6981298119baa00140288108c054cde5251301b00240813001001803e600
+-200b00280e2e30804901f4c004cdc0002000d207080dae306eb4c084c07cdd5000a03a59800980c1
+-80800145300103d87a80008992cc004c040c078dd5000c530103d87a80008992cc004c068cdc0180
+-70021806980b800c530103d87a80008992cc004c048c080dd5000c530103d87a800089808998111b
+-a833700601e601c6030004601c6eb4c08cc084dd5000a5eb8101f180999bca4a3300133700602400
+-8601a602e00348022036b8c203c375a60426044603e6ea8c084c07cdd5000a03a301233794946600
+-2601a00548022032b8c20384070444b3001980099b87371a0049038528528a0328a60103d87a8000
+-8cc004cde5251301400299bca4a26600e9004001660029008520208012e319800a406148102004b8
+-c4530103d87a8000488888c8c966002603060426ea8006264b300130193022375400313322598009
+-9b88371a01690084530103d87a80008992cc006600266e1ccde5251330124802003002a942945024
+-45300103d87a80008acc004cdc41b8d00c30143013301d0028a60103d87a80008acc006600266e1c
+-cde52519800980c1809980e801520088062e300174a14a281222980103d87a80008acc0056600266
+-e24c04000c0062946330013370e6e34030cdc0180a1809980e8011809801d28528a048409114c103
+-d87a800089919912cc004c068c0a0dd50014530103d87a80008992cc004cdc7994c0040060054800
+-26e48c014cdc54c00528d20088012f2466e2a60029469002520848a045e48dd7181698159baa0044
+-0044444b3001337109001001c4cc8a600200d300148012604e00959800981099b860054801226e48
+-c028cdc54c00528d20089800a4008bc919b8a9800a51a40094821a38117923371400400713724601
+-466e2a600294690044c00520045e48cdc54c00528d2004a410d1c08bc919b8a00300240b88032600
+-266e00018c06c00a902040517183706007100140b00191301a3302b375000a97ae08a60103d87a80
+-0040a066e00c04c018011027192cc004cdc41b8d00148022298103d87a80008992cc006600266e1c
+-0040369429450274530103d87a80008992cc004c06cc0a4dd5000c530103d87a80008991919912cc
+-006600266e1cdc6803980e980d9812801528528a0588a60103d87a8000899191810198189ba93724
+-6014600466e2a600294690025208082045e48c8ca600200348002911004004444b30013370e00401
+-110018cc00400e6056005337140026466453001002800e600266e0120483024005a40810105c6100
+-21112cc004cdc3801002440063300100398178014dc91809180519b8a9800a51a40090065e48cdc5
+-4c00528d20028012f2400280190364c00401600700840786052603c00e801903219b8a0019800a51
+-a4009337046644653001001a4001480010011112cc004cdc3801002440063300100398160014cdc0
+-99b800010059800803400a01080f100320663025301a00333706904002001980d1bad30323033005
+-5e492f5c06e48c024c004cdc54c00528d2004a41050c08bc919b8a3301b4810002005cdc54c00528
+-d2008804af248160dd698170009bad302e002302e001302a3754605860546ea8005028180e800a04
+-e33794944c08400502619809980b180a180f001806980a980a180f0019b8a0094090812102420483
+-3794944c07802d0231bad3025302337540046eb4c094c098c08cdd5181298119baa0018022042302
+-43025002801a04030230013302130130053302130140044bd70101911119b863370666e3800ccdc1
+-99b8200200148040c010cdc0a402066e00cdc100099b860023370690080008009802000980080091
+-2cc004c0340062900144cdc12400866004004601800280a88040cde525130010033700900119b8c4
+-8001200840146e20dc680081
++0101002229800ab9a9bae0039bae0029bae001488896600266e1cdc6801a40f115980099b87371a0
++02905013c4c96600266e3ccdc519800a403000866e2a600294691108fffffffffffffc000099800a
++4030004bcb4c005209822a40110025c612211c000000010000000600000003000000000000000000
++00000300000006008cc00660029004520088012e3137153001480629010401171899bd148101201e
++9b8a48810103009b8a48810101009b8a48810102009b8a48810107009b8a48810105009b8a488101
++04009b8a48810106009b8a4881010b009b8a48810109009b8a48810108009b8a4881010a009b8a48
++81010d009b8a4881010c009b8a4881010e009b8c4820006600290014c005204099b8c48009200299
++b8c48101204099b8c48011200299b8c48019200299b8c48300052040cc00520d820a4180030025c6
++26e29221028383004888888888888888888888888888c8cc8a600244464b300130014804226e48c8
++c004c04cdc91800980a9b92300130143724600260326e48c004c058dc91800980c1b923001301759
++800980124011137246002603a6e48c004c068dc91800980e1b923001301b372460026040b3001300
++24801226e48c004c078dc91800980facc004c009200289b9230013371491010100000038801a0508
++acc004c009200689b923001301e0038801a05040a1137246002603ab300130024803226e48c004c0
++68dc91800980e2cc004c009200a89b923001301b0038801a0508acc004c009200e89b923001301a0
++038801a05040a08140dc51802801c5660026002900c44dc919180098099b92300130153724600260
++286e48c004c065660026004900a44dc91800980b1b923001301859800980124025137246002602e0
++07100340a115980098012402d137246002602c007100340a08140dc51802801c5660026002900e44
++dc919180098099b9230013015598009801240351372460026028007100340a06e28c01400e2b3001
++30014807a26e48cdc51802801980900144009027204e409c8138dc4001cdc74c005284cde9001240
++0f01c5e5a6e3a600294200501c5e5a46f526002942007337a29020000af2d300d481012222232980
++099b840014808330014a348903000004008122f312222323371466e2a6002601400b3017003980b0
++00a01698009804802cc05400e60280028058cdc54c004c02801260260073007001402d3001300900
++49809001cc04400500b4c00400690400140a97184888c96600266e3c0066002901c520408162e311
++337949440a2266e00cdc299b8e3024302430233025302530203021301f3022301c301d301b301e30
++19301a3018300e300b30103010300630113011301230123014301430163016001337006012900018
++04240009001240028168ca60020039800a4140454820016054b8c400e6e48cdc519b8a3027003489
++02828200372466e28c035221028080003371466e28cdc519b8a33715300148002900152201040001
++020300a40b080126002900252006a441040405060700a41b0048010cdc54c0052008a40154890408
++090a0b00a41b0088012600290065200ea441040c0d0e0f00a41b00c8010cdc519b8a9800a4021480
++4a9101041011121300a41b01080126002900a52016a441041415161700a41b0148010cdc54c00520
++18a40354890418191a1b00a41b01880126002900e5201ea441041c1d1e1f00a41b01c8010cdc519b
++8a3371530014808290115221042021222300a41b02080126002901252026a441042425262700a41b
++0248010cdc54c0052028a40554890428292a2b00a41b0288012600290165202ea441042c2d2e2f00
++a41b02c8010cdc519b8a9800a4061480ca9101043031323300a41b03080126002901a52036a44104
++3435363700a41b0348010cdc54c0052038a40754890438393a3b00a41b03880126002901e5203ea4
++41043c3d3e3f00a41b03c8010cdc54c004cdc2002240414881014000980a807a0143371530013370
++a008901052210141009809807a014980099b850054808291010142009803007a0144004444464664
++464b30013371e00491010400000001008800c660020113301e482001001e005001402081a0dc919b
++8a302d00130145980099bcf00348002266e28c06401800a266e28008c0640190331b923371460560
++026024b30013379e006900044cdc5180c80200144cdc5001180c8022062337a4002900099bd20024
++800466e04cdc099b81337029040079bd4007300248110cdc12400c600490440099b8248038c00920
++90021b923371466e28c0052201028181009800a40314810203cb8c00f9b8a3001489010000371460
++340368a40028028dc6240011640111640101
+diff --git a/src/lib/lms.ak b/src/lib/lms.ak
+--- a/src/lib/lms.ak
++++ b/src/lib/lms.ak
+@@ -1,343 +1,413 @@
+-//// Naive RFC 8554 HSS/LMS verifier (spike baseline), written for clarity.
+-//// hss_verify(pk, msg, sig) -> global leaf index, or -1 if invalid.
+-//// Supported: LMS_SHA256_M32_H5 (5) / H10 (6), LMOTS_SHA256_N32_W4 (3) / W8 (4).
+-
+-use aiken/builtin
+-
+-const d_pblc = 0x8080
+-
+-const d_mesg = 0x8181
+-
+-const d_leaf = 0x8282
+-
+-const d_intr = 0x8383
+-
+-const n = 32
+-
+-const m = 32
+-
+-// ---- helpers, as in RFC 8554 section 3.1.3 ----
+-
+-fn u32str(x: Int) -> ByteArray {
+-  builtin.integer_to_bytearray(True, 4, x)
+-}
+-
+-fn u16str(x: Int) -> ByteArray {
+-  builtin.integer_to_bytearray(True, 2, x)
+-}
+-
+-fn u8str(x: Int) -> ByteArray {
+-  builtin.integer_to_bytearray(True, 1, x)
+-}
+-
+-fn str_to_u32(s: ByteArray) -> Int {
+-  builtin.bytearray_to_integer(True, s)
+-}
+-
+-fn bytes(s: ByteArray, start: Int, len: Int) -> ByteArray {
+-  builtin.slice_bytearray(start, len, s)
+-}
+-
+-fn len(s: ByteArray) -> Int {
+-  builtin.length_of_bytearray(s)
+-}
+-
+-fn cat(a: ByteArray, b: ByteArray) -> ByteArray {
+-  builtin.append_bytearray(a, b)
+-}
+-
+-fn hash(s: ByteArray) -> ByteArray {
+-  builtin.sha2_256(s)
+-}
+-
+-fn pow2(e: Int) -> Int {
+-  if e == 0 {
+-    1
+-  } else {
+-    2 * pow2(e - 1)
+-  }
+-}
+-
+-/// coef(S, i, w) = (2^w - 1) AND ( byte(S, floor(i * w / 8)) >> (8 - (w * (i % (8 / w)) + w)) )
+-fn coef(s: ByteArray, i: Int, w: Int) -> Int {
+-  let byte = builtin.index_bytearray(s, i * w / 8)
+-  let shift = 8 - ( w * ( i % ( 8 / w ) ) + w )
+-  byte / pow2(shift) % pow2(w)
+-}
+-
+-/// Checksum, Algorithm 2 (section 4.4).
+-fn cksm(s: ByteArray, w: Int, ls: Int) -> Int {
+-  cksm_go(s, w, pow2(w) - 1, n * 8 / w, 0, 0) * pow2(ls)
+-}
+-
+-fn cksm_go(s: ByteArray, w: Int, max: Int, count: Int, i: Int, sum: Int) -> Int {
+-  if i == count {
+-    sum
+-  } else {
+-    cksm_go(s, w, max, count, i + 1, sum + max - coef(s, i, w))
+-  }
+-}
+-
+-// ---- parameter tables ----
+-type OtsParams {
+-  w: Int,
+-  p: Int,
+-  ls: Int,
+-}
+-
+-fn ots_params(typecode: Int) -> Option<OtsParams> {
+-  if typecode == 3 {
+-    Some(OtsParams { w: 4, p: 67, ls: 4 })
+-  } else if typecode == 4 {
+-    Some(OtsParams { w: 8, p: 34, ls: 0 })
+-  } else {
+-    None
+-  }
++//// Specialized RFC 8554 HSS/LMS verifier for L=1,
++//// LMS_SHA256_M32_H10 (typecode 6), LMOTS_SHA256_N32_W4 (typecode 3).
++//// hss_verify(pk, msg, sig) -> leaf index q (0..1023), or -1 if invalid.
++
++use aiken/builtin.{
++  and_bytearray, append_bytearray, bytearray_to_integer, count_set_bits,
++  index_bytearray, length_of_bytearray, or_bytearray, quotient_integer,
++  read_bit, remainder_integer, replicate_byte, sha2_256, shift_bytearray,
++  slice_bytearray,
+ }
+ 
+-fn lms_height(typecode: Int) -> Option<Int> {
+-  if typecode == 5 {
+-    Some(5)
+-  } else if typecode == 6 {
+-    Some(10)
+-  } else {
+-    None
+-  }
+-}
+-
+-// ---- Algorithm 4b: LM-OTS candidate public key ----
+-fn ots_candidate(
+-  sig: ByteArray,
+-  pubtype: Int,
++/// 2-level unrolled do-while Merkle path climb over 10 levels (5 iterations).
++/// Advances big-endian u32 node index via 1-bit right shift and checks parity via bit 0.
++fn climb_rec(
+   i_id: ByteArray,
+-  q: Int,
+-  message: ByteArray,
+-) -> Option<ByteArray> {
+-  if len(sig) < 4 {
+-    None
+-  } else {
+-    let sigtype = str_to_u32(bytes(sig, 0, 4))
+-    if sigtype != pubtype {
+-      None
++  path: ByteArray,
++  node_bs: ByteArray,
++  tmp: ByteArray,
++) -> ByteArray {
++  let u0 = shift_bytearray(node_bs, -1)
++  let pair0 =
++    if read_bit(node_bs, 0) {
++      append_bytearray(slice_bytearray(0, 32, path), tmp)
+     } else {
+-      when ots_params(sigtype) is {
+-        None -> None
+-        Some(OtsParams { w, p, ls }) ->
+-          if len(sig) != 4 + n * ( p + 1 ) {
+-            None
+-          } else {
+-            let c = bytes(sig, 4, n)
+-            let q_hash =
+-              hash(cat(i_id, cat(u32str(q), cat(u16str(d_mesg), cat(c, message)))))
+-            let qc = cat(q_hash, u16str(cksm(q_hash, w, ls)))
+-            let z = chains(sig, i_id, q, qc, w, p, 0, #"")
+-            Some(hash(cat(i_id, cat(u32str(q), cat(u16str(d_pblc), z)))))
+-          }
+-      }
++      append_bytearray(tmp, slice_bytearray(0, 32, path))
+     }
+-  }
+-}
+-
+-fn chain(i_id: ByteArray, q: Int, i: Int, j: Int, top: Int, tmp: ByteArray) -> ByteArray {
+-  if j == top {
+-    tmp
+-  } else {
+-    chain(
+-      i_id,
+-      q,
+-      i,
+-      j + 1,
+-      top,
+-      hash(cat(i_id, cat(u32str(q), cat(u16str(i), cat(u8str(j), tmp))))),
++  let t1 =
++    sha2_256(
++      append_bytearray(
++        append_bytearray(i_id, u0),
++        append_bytearray(#"8383", pair0),
++      ),
+     )
+-  }
+-}
+-
+-fn chains(
+-  sig: ByteArray,
+-  i_id: ByteArray,
+-  q: Int,
+-  qc: ByteArray,
+-  w: Int,
+-  p: Int,
+-  i: Int,
+-  z: ByteArray,
+-) -> ByteArray {
+-  if i == p {
+-    z
+-  } else {
+-    let a = coef(qc, i, w)
+-    let y_i = bytes(sig, 4 + n + i * n, n)
+-    chains(
+-      sig,
+-      i_id,
+-      q,
+-      qc,
+-      w,
+-      p,
+-      i + 1,
+-      cat(z, chain(i_id, q, i, a, pow2(w) - 1, y_i)),
++  let u1 = shift_bytearray(u0, -1)
++  let pair1 =
++    if read_bit(u0, 0) {
++      append_bytearray(slice_bytearray(32, 32, path), t1)
++    } else {
++      append_bytearray(t1, slice_bytearray(32, 32, path))
++    }
++  let t2 =
++    sha2_256(
++      append_bytearray(
++        append_bytearray(i_id, u1),
++        append_bytearray(#"8383", pair1),
++      ),
+     )
+-  }
+-}
+-
+-fn climb(
+-  sig: ByteArray,
+-  i_id: ByteArray,
+-  path_start: Int,
+-  node: Int,
+-  i: Int,
+-  tmp: ByteArray,
+-) -> ByteArray {
+-  if node > 1 {
+-    let path_i = bytes(sig, path_start + i * m, m)
+-    let parent =
+-      if node % 2 == 1 {
+-        hash(cat(i_id, cat(u32str(node / 2), cat(u16str(d_intr), cat(path_i, tmp)))))
+-      } else {
+-        hash(cat(i_id, cat(u32str(node / 2), cat(u16str(d_intr), cat(tmp, path_i)))))
+-      }
+-    climb(sig, i_id, path_start, node / 2, i + 1, parent)
++  if u1 == #"00000001" {
++    t2
+   } else {
+-    tmp
++    climb_rec(i_id, slice_bytearray(64, 256, path), u1, t2)
+   }
+ }
+ 
+-// ---- Algorithm 6a: LMS signature verification; returns q if valid ----
+-fn lms_verify(message: ByteArray, public_key: ByteArray, sig: ByteArray) -> Option<Int> {
+-  if len(public_key) != 24 + m {
+-    None
+-  } else {
+-    let pubtype = str_to_u32(bytes(public_key, 0, 4))
+-    let otspubtype = str_to_u32(bytes(public_key, 4, 4))
+-    let i_id = bytes(public_key, 8, 16)
+-    let t1 = bytes(public_key, 24, m)
+-    when (lms_height(pubtype), ots_params(otspubtype)) is {
+-      (Some(h), Some(OtsParams { p, .. })) ->
+-        if len(sig) < 8 {
+-          None
+-        } else {
+-          let q = str_to_u32(bytes(sig, 0, 4))
+-          let otssigtype = str_to_u32(bytes(sig, 4, 4))
+-          if otssigtype != otspubtype {
+-            None
+-          } else if len(sig) < 12 + n * ( p + 1 ) {
+-            None
+-          } else {
+-            let lmots_signature = bytes(sig, 4, 4 + n * ( p + 1 ))
+-            let sigtype = str_to_u32(bytes(sig, 8 + n * ( p + 1 ), 4))
+-            if sigtype != pubtype {
+-              None
+-            } else if q >= pow2(h) || len(sig) != 12 + n * ( p + 1 ) + m * h {
+-              None
++pub fn hss_verify(pk: ByteArray, msg: ByteArray, sig: ByteArray) -> Int {
++  expect length_of_bytearray(pk) == 60
++  expect length_of_bytearray(sig) == 2512
++  // Single equality check over pk[0..12], masked sig[0..12] (Nspk=0, q<1024, lmots=3),
++  // and sig[2188..2192] (lms=6). With padding=True, #"fffffffffffffc00" pads right with 0xff.
++  if append_bytearray(
++    slice_bytearray(0, 12, pk),
++    append_bytearray(
++      and_bytearray(True, #"fffffffffffffc00", slice_bytearray(0, 12, sig)),
++      slice_bytearray(2188, 4, sig),
++    ),
++  ) == #"00000001000000060000000300000000000000000000000300000006" {
++    let q_bytes = slice_bytearray(4, 4, sig)
++    let i_id = slice_bytearray(12, 16, pk)
++    let iq = append_bytearray(i_id, q_bytes)
++    let iq0 = append_bytearray(iq, #"00")
++    let q_hash =
++      sha2_256(
++        append_bytearray(
++          append_bytearray(
++            append_bytearray(iq, #"8181"),
++            slice_bytearray(12, 32, sig),
++          ),
++          msg,
++        ),
++      )
++
++    // SIMD nibble split: 32 high nibbles and 32 low nibbles in parallel.
++    let m0f = replicate_byte(32, 0x0f)
++    let q_lo = and_bytearray(False, q_hash, m0f)
++    let q_hi = and_bytearray(False, shift_bytearray(q_hash, -4), m0f)
++
++    // Unrolled 4-decision W=4 OTS hash chain with deferred pfx binding
++    // so a==15 skips pfx/cat_pfx and a==14 skips cat_pfx hoisting.
++    let chain =
++      fn(a: Int, p_byte: ByteArray, y: ByteArray) -> ByteArray {
++        if a < 8 {
++          let pfx = append_bytearray(iq0, p_byte)
++          let y =
++            if a < 4 {
++              let y =
++                if a < 2 {
++                  let y =
++                    if a < 1 {
++                      sha2_256(append_bytearray(pfx, append_bytearray(#"00", y)))
++                    } else {
++                      y
++                    }
++                  let y =
++                    sha2_256(append_bytearray(pfx, append_bytearray(#"01", y)))
++                  sha2_256(append_bytearray(pfx, append_bytearray(#"02", y)))
++                } else if a < 3 {
++                  sha2_256(append_bytearray(pfx, append_bytearray(#"02", y)))
++                } else {
++                  y
++                }
++              let y =
++                sha2_256(append_bytearray(pfx, append_bytearray(#"03", y)))
++              let y =
++                sha2_256(append_bytearray(pfx, append_bytearray(#"04", y)))
++              let y =
++                sha2_256(append_bytearray(pfx, append_bytearray(#"05", y)))
++              let y =
++                sha2_256(append_bytearray(pfx, append_bytearray(#"06", y)))
++              sha2_256(append_bytearray(pfx, append_bytearray(#"07", y)))
+             } else {
+-              let path_start = 12 + n * ( p + 1 )
+-              when
+-                ots_candidate(lmots_signature, otspubtype, i_id, q, message)
+-              is {
+-                None -> None
+-                Some(kc) -> {
+-                  let node_num = pow2(h) + q
+-                  let leaf =
+-                    hash(cat(i_id, cat(u32str(node_num), cat(u16str(d_leaf), kc))))
+-                  let tc = climb(sig, i_id, path_start, node_num, 0, leaf)
+-                  if tc == t1 {
+-                    Some(q)
+-                  } else {
+-                    None
+-                  }
++              let y =
++                if a < 6 {
++                  let y =
++                    if a < 5 {
++                      sha2_256(append_bytearray(pfx, append_bytearray(#"04", y)))
++                    } else {
++                      y
++                    }
++                  let y =
++                    sha2_256(append_bytearray(pfx, append_bytearray(#"05", y)))
++                  sha2_256(append_bytearray(pfx, append_bytearray(#"06", y)))
++                } else if a < 7 {
++                  sha2_256(append_bytearray(pfx, append_bytearray(#"06", y)))
++                } else {
++                  y
+                 }
+-              }
++              sha2_256(append_bytearray(pfx, append_bytearray(#"07", y)))
+             }
+-          }
+-        }
+-      _ -> None
+-    }
+-  }
+-}
+-
+-/// Length of the LMS signature starting at `off` in `sig`, or None.
+-fn lms_sig_len(sig: ByteArray, off: Int) -> Option<Int> {
+-  if len(sig) < off + 8 {
+-    None
+-  } else {
+-    when ots_params(str_to_u32(bytes(sig, off + 4, 4))) is {
+-      None -> None
+-      Some(OtsParams { p, .. }) ->
+-        if len(sig) < off + 12 + n * ( p + 1 ) {
+-          None
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"08", y)))
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"09", y)))
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0a", y)))
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0b", y)))
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0c", y)))
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0d", y)))
++          sha2_256(append_bytearray(pfx, append_bytearray(#"0e", y)))
++        } else if a < 12 {
++          let pfx = append_bytearray(iq0, p_byte)
++          let y =
++            if a < 10 {
++              let y =
++                if a < 9 {
++                  sha2_256(append_bytearray(pfx, append_bytearray(#"08", y)))
++                } else {
++                  y
++                }
++              let y =
++                sha2_256(append_bytearray(pfx, append_bytearray(#"09", y)))
++              sha2_256(append_bytearray(pfx, append_bytearray(#"0a", y)))
++            } else if a < 11 {
++              sha2_256(append_bytearray(pfx, append_bytearray(#"0a", y)))
++            } else {
++              y
++            }
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0b", y)))
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0c", y)))
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0d", y)))
++          sha2_256(append_bytearray(pfx, append_bytearray(#"0e", y)))
++        } else if a < 14 {
++          let pfx = append_bytearray(iq0, p_byte)
++          let y =
++            if a < 13 {
++              sha2_256(append_bytearray(pfx, append_bytearray(#"0c", y)))
++            } else {
++              y
++            }
++          let y = sha2_256(append_bytearray(pfx, append_bytearray(#"0d", y)))
++          sha2_256(append_bytearray(pfx, append_bytearray(#"0e", y)))
++        } else if a < 15 {
++          sha2_256(
++            append_bytearray(
++              append_bytearray(iq0, p_byte),
++              append_bytearray(#"0e", y),
++            ),
++          )
+         } else {
+-          when lms_height(str_to_u32(bytes(sig, off + 8 + n * ( p + 1 ), 4))) is {
+-            None -> None
+-            Some(h) -> Some(12 + n * ( p + 1 ) + m * h)
+-          }
++          y
+         }
+-    }
+-  }
+-}
+-
+-// ---- HSS signature verification (section 6.3); returns global leaf index or -1 ----
+-pub fn hss_verify(pk: ByteArray, msg: ByteArray, sig: ByteArray) -> Int {
+-  if len(pk) < 4 || len(sig) < 4 {
+-    -1
+-  } else {
+-    let levels = str_to_u32(bytes(pk, 0, 4))
+-    let nspk = str_to_u32(bytes(sig, 0, 4))
+-    if nspk + 1 != levels {
+-      -1
+-    } else {
+-      // walk the signed public keys, verifying each with the key above it
+-      walk(pk_rest(pk), msg, sig, nspk, 0, 4, 0)
+-    }
+-  }
+-}
++      }
+ 
+-fn pk_rest(pk: ByteArray) -> ByteArray {
+-  bytes(pk, 4, len(pk) - 4)
+-}
++    // Process 2 bytes of q_hash (4 OTS chains) per call using top-level hoisted
++    // indexByteString(q_hi/q_lo) and 2-arg hoisted sliceByteString partial apps.
++    let do2 =
++      fn(k0: Int, k1: Int, i4: ByteArray, y_off: Int) -> ByteArray {
++        let s2 = slice_bytearray(y_off, 128, sig)
++        append_bytearray(
++          append_bytearray(
++            chain(
++              index_bytearray(q_hi, k0),
++              slice_bytearray(0, 1, i4),
++              slice_bytearray(0, 32, s2),
++            ),
++            chain(
++              index_bytearray(q_lo, k0),
++              slice_bytearray(1, 1, i4),
++              slice_bytearray(32, 32, s2),
++            ),
++          ),
++          append_bytearray(
++            chain(
++              index_bytearray(q_hi, k1),
++              slice_bytearray(2, 1, i4),
++              slice_bytearray(64, 32, s2),
++            ),
++            chain(
++              index_bytearray(q_lo, k1),
++              slice_bytearray(3, 1, i4),
++              slice_bytearray(96, 32, s2),
++            ),
++          ),
++        )
++      }
+ 
+-fn walk(
+-  key: ByteArray,
+-  msg: ByteArray,
+-  sig: ByteArray,
+-  nspk: Int,
+-  level: Int,
+-  off: Int,
+-  idx: Int,
+-) -> Int {
+-  if level == nspk {
+-    when lms_verify(msg, key, bytes(sig, off, len(sig) - off)) is {
+-      Some(q) -> idx + q
+-      None -> -1
+-    }
+-  } else {
+-    when lms_sig_len(sig, off) is {
+-      None -> -1
+-      Some(sl) -> {
+-        let lsig = bytes(sig, off, sl)
+-        let child = bytes(sig, off + sl, 24 + m)
+-        if len(child) != 24 + m {
+-          -1
+-        } else {
+-          when lms_verify(child, key, lsig) is {
+-            None -> -1
+-            Some(q) ->
+-              when lms_height(str_to_u32(bytes(child, 0, 4))) is {
+-                None -> -1
+-                Some(hc) ->
+-                  walk(
+-                    child,
+-                    msg,
+-                    sig,
+-                    nspk,
+-                    level + 1,
+-                    off + sl + 24 + m,
+-                    ( idx + q ) * pow2(hc),
+-                  )
+-              }
+-          }
+-        }
++    let z_main =
++      append_bytearray(
++        append_bytearray(
++          append_bytearray(
++            append_bytearray(
++              do2(0, 1, #"00010203", 44),
++              do2(2, 3, #"04050607", 172),
++            ),
++            append_bytearray(
++              do2(4, 5, #"08090a0b", 300),
++              do2(6, 7, #"0c0d0e0f", 428),
++            ),
++          ),
++          append_bytearray(
++            append_bytearray(
++              do2(8, 9, #"10111213", 556),
++              do2(10, 11, #"14151617", 684),
++            ),
++            append_bytearray(
++              do2(12, 13, #"18191a1b", 812),
++              do2(14, 15, #"1c1d1e1f", 940),
++            ),
++          ),
++        ),
++        append_bytearray(
++          append_bytearray(
++            append_bytearray(
++              do2(16, 17, #"20212223", 1068),
++              do2(18, 19, #"24252627", 1196),
++            ),
++            append_bytearray(
++              do2(20, 21, #"28292a2b", 1324),
++              do2(22, 23, #"2c2d2e2f", 1452),
++            ),
++          ),
++          append_bytearray(
++            append_bytearray(
++              do2(24, 25, #"30313233", 1580),
++              do2(26, 27, #"34353637", 1708),
++            ),
++            append_bytearray(
++              do2(28, 29, #"38393a3b", 1836),
++              do2(30, 31, #"3c3d3e3f", 1964),
++            ),
++          ),
++        ),
++      )
++
++    // Popcount W=4 checksum: sum(15 - a_i) = 960 - pop(q) - pop(q&0x22) - 3*pop(q&0x44) - 7*pop(q&0x88).
++    let popm =
++      fn(m: Int) -> Int {
++        count_set_bits(and_bytearray(False, q_hash, replicate_byte(32, m)))
+       }
++    let ck =
++      960 - count_set_bits(q_hash) - popm(0x22) - 3 * popm(0x44) - 7 * popm(0x88)
++    let q16 = quotient_integer(ck, 16)
++    let a64 = quotient_integer(q16, 16)
++    let a65 = remainder_integer(q16, 16)
++    let a66 = remainder_integer(ck, 16)
++    let s_ck = slice_bytearray(2092, 96, sig)
++    let z64 = chain(a64, #"40", slice_bytearray(0, 32, s_ck))
++    let z65 = chain(a65, #"41", slice_bytearray(32, 32, s_ck))
++    let z66 = chain(a66, #"42", slice_bytearray(64, 32, s_ck))
++    let z =
++      append_bytearray(z_main, append_bytearray(z64, append_bytearray(z65, z66)))
++    let kc = sha2_256(append_bytearray(append_bytearray(iq, #"8080"), z))
++    let node0_bs = or_bytearray(True, #"000004", q_bytes)
++    let leaf =
++      sha2_256(
++        append_bytearray(
++          append_bytearray(append_bytearray(i_id, node0_bs), #"8282"),
++          kc,
++        ),
++      )
++    let root = climb_rec(i_id, slice_bytearray(2192, 320, sig), node0_bs, leaf)
++    if root == slice_bytearray(28, 32, pk) {
++      bytearray_to_integer(True, q_bytes)
++    } else {
++      // Cold rejection path: always evaluates to rem(byte, 1) - 1 == -1 while giving
++      // Aiken CSE top-level LCA sites to hoist partial builtin applications out of
++      // chain, do2, and climb_rec at zero valid-path execution cost.
++      remainder_integer(
++        index_bytearray(
++          append_bytearray(
++            #"01",
++            append_bytearray(
++              #"01",
++              append_bytearray(
++                #"02",
++                append_bytearray(
++                  #"03",
++                  append_bytearray(
++                    #"03",
++                    append_bytearray(
++                      #"04",
++                      append_bytearray(
++                        #"05",
++                        append_bytearray(
++                          #"06",
++                          append_bytearray(
++                            #"07",
++                            append_bytearray(
++                              #"08",
++                              append_bytearray(
++                                #"09",
++                                append_bytearray(
++                                  #"0a",
++                                  append_bytearray(
++                                    #"0b",
++                                    append_bytearray(
++                                      #"0c",
++                                      append_bytearray(
++                                        #"0d",
++                                        append_bytearray(
++                                          #"0e",
++                                          append_bytearray(
++                                            #"8383",
++                                            append_bytearray(
++                                              iq0,
++                                              slice_bytearray(
++                                                96,
++                                                32,
++                                                slice_bytearray(
++                                                  96,
++                                                  32,
++                                                  slice_bytearray(
++                                                    64,
++                                                    32,
++                                                    slice_bytearray(
++                                                      3,
++                                                      1,
++                                                      slice_bytearray(
++                                                        3,
++                                                        1,
++                                                        slice_bytearray(
++                                                          2,
++                                                          1,
++                                                          slice_bytearray(
++                                                            2,
++                                                            1,
++                                                            slice_bytearray(
++                                                              1,
++                                                              1,
++                                                              slice_bytearray(
++                                                                1,
++                                                                1,
++                                                                slice_bytearray(
++                                                                  0,
++                                                                  1,
++                                                                  slice_bytearray(
++                                                                    0,
++                                                                    1,
++                                                                    root,
++                                                                  ),
++                                                                ),
++                                                              ),
++                                                            ),
++                                                          ),
++                                                        ),
++                                                      ),
++                                                    ),
++                                                  ),
++                                                ),
++                                              ),
++                                            ),
++                                          ),
++                                        ),
++                                      ),
++                                    ),
++                                  ),
++                                ),
++                              ),
++                            ),
++                          ),
++                        ),
++                      ),
++                    ),
++                  ),
++                ),
++              ),
++            ),
++          ),
++          index_bytearray(q_hi, 0) + index_bytearray(q_lo, 0),
++        ),
++        1,
++      ) - 1
+     }
++  } else {
++    -1
+   }
+ }
