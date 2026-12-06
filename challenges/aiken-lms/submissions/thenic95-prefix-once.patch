@@ -1,0 +1,335 @@
+Challenge: aiken-lms
+Builds-on: ryun1-small-consts
+Summary: Reuse precomputed byte prefixes in LMS verification
+
+diff --git a/program.flat.hex b/program.flat.hex
+--- a/program.flat.hex
++++ b/program.flat.hex
+@@ -1,47 +1,46 @@
+ 0101002229800aba2aba1aba0aab9eaab9dab9a9bae0039bae0029bae0014888888888c966002b30
+ 01337106e3401120088a5189800a4010802a29000c4c8cc896600330013370e600200466f2928980
+ 1803d28528a0108a4003198009b87480026e01200192cc004cdc3800a400d14c010cd8799fd8799f
+-04184304ffff008acc004cdc3800a401114c010cd8799fd8799f08182200ffff008a6103d87a8000
+-4024804a4b30013370e002900545300105d8799f05ff008acc004cdc3800a401914c0105d8799f0a
+-ff008a6103d87a80004024804a6e0120109b874800a6e9520009b80480226e0120189b82481026e3
+-12008488888888888c8c8c8c8ca600200333006337006e3405d2007017a400148022900020022222
+-25980099b870030168992cc004c054c078dd5000c4cdc00011bad3021301f375400314800501d4c0
+-0406a00998008014cdc09b8d01900280cae308032264b30013010301e375400314800626464b3001
+-980099b87371a0029038528528a03e8a400313259800980998109baa0018a400313259800980a181
+-11baa0018a400319800805400e60340113370066e00cdc00038022406090204cdc119b80006375a6
+-04a60466ea8008c034dd6981298119baa00140288108c054cde5251301b00240813001001803e600
+-200b00280e2e30804901f4c004cdc0002000d207080dae306eb4c084c07cdd5000a03a59800980c1
+-80800145300103d87a80008992cc004c040c078dd5000c530103d87a80008992cc004c068cdc0180
+-70021806980b800c530103d87a80008992cc004c048c080dd5000c530103d87a800089808998111b
+-a833700601e601c6030004601c6eb4c08cc084dd5000a5eb8101f180999bca4a3300133700602400
+-8601a602e00348022036b8c203c375a60426044603e6ea8c084c07cdd5000a03a301233794946600
+-2601a00548022032b8c20384070444b3001980099b87371a0049038528528a0328a60103d87a8000
+-8cc004cde5251301400299bca4a26600e9004001660029008520208012e319800a406148102004b8
+-c4530103d87a8000488888c8c966002603060426ea8006264b300130193022375400313322598009
+-9b88371a01690084530103d87a80008992cc006600266e1ccde5251330124802003002a942945024
+-45300103d87a80008acc004cdc41b8d00c30143013301d0028a60103d87a80008acc006600266e1c
+-cde52519800980c1809980e801520088062e300174a14a281222980103d87a80008acc0056600266
+-e24c04000c0062946330013370e6e34030cdc0180a1809980e8011809801d28528a048409114c103
+-d87a800089919912cc004c068c0a0dd50014530103d87a80008992cc004cdc7994c0040060054800
+-26e48c014cdc54c00528d20088012f2466e2a60029469002520848a045e48dd7181698159baa0044
+-0044444b3001337109001001c4cc8a600200d300148012604e00959800981099b860054801226e48
+-c028cdc54c00528d20089800a4008bc919b8a9800a51a40094821a38117923371400400713724601
+-466e2a600294690044c00520045e48cdc54c00528d2004a410d1c08bc919b8a00300240b88032600
+-266e00018c06c00a902040517183706007100140b00191301a3302b375000a97ae08a60103d87a80
+-0040a066e00c04c018011027192cc004cdc41b8d00148022298103d87a80008992cc006600266e1c
+-0040369429450274530103d87a80008992cc004c06cc0a4dd5000c530103d87a80008991919912cc
+-006600266e1cdc6803980e980d9812801528528a0588a60103d87a8000899191810198189ba93724
+-6014600466e2a600294690025208082045e48c8ca600200348002911004004444b30013370e00401
+-110018cc00400e6056005337140026466453001002800e600266e0120483024005a40810105c6100
+-21112cc004cdc3801002440063300100398178014dc91809180519b8a9800a51a40090065e48cdc5
+-4c00528d20028012f2400280190364c00401600700840786052603c00e801903219b8a0019800a51
+-a4009337046644653001001a4001480010011112cc004cdc3801002440063300100398160014cdc0
+-99b800010059800803400a01080f100320663025301a00333706904002001980d1bad30323033005
+-5e492f5c06e48c024c004cdc54c00528d2004a41050c08bc919b8a3301b4810002005cdc54c00528
+-d2008804af248160dd698170009bad302e002302e001302a3754605860546ea8005028180e800a04
+-e33794944c08400502619809980b180a180f001806980a980a180f0019b8a0094090812102420483
+-3794944c07802d0231bad3025302337540046eb4c094c098c08cdd5181298119baa0018022042302
+-43025002801a04030230013302130130053302130140044bd70101911119b863370666e3800ccdc1
+-99b8200200148040c010cdc0a402066e00cdc100099b860023370690080008009802000980080091
+-2cc004c0340062900144cdc12400866004004601800280a88040cde525130010033700900119b8c4
+-8001200840146e20dc680081
++04184310ffff008acc004cdc3800a401114c010cd8799fd8799f08182201ffff008a6103d87a8000
++4024804a4b30013370e002900545300109d8799f9f051820ffff008acc004cdc3800a401914c010a
++d8799f9f0a190400ffff008a6103d87a80004024804a6e0120109b80480626e1d20029ba5480026e
++0120409b80480226e0920409b8c4802122222222222232323232329800800ccc018cdc01b8d01848
++01c062900052008a40008008888896600266e1c00c05e264b30013016301f37540031337000046eb
++4c088c080dd5000c520014079300101b80266002005337026e3406800a034b8c200c8992cc004c04
++0c07cdd5000c52001899192cc006600266e1cdc6800a40e14a14a2810229000c4c96600260266044
++6ea800629000c4c966002602860466ea800629000c66002015003980d8044c048cdc019b80007004
++480c266e08cdc00031bad3026302437540046eb4c098c09cdd6181318121baa00140288110c058cd
++e5251301c00240853001001803e600200b00280eae3080490204c004cdc0002000d207080e2e306e
++b4c088c080dd5000a03c59800980c980880145300103d87a80008992cc004c040c07cdd5000c5301
++03d87a80008992cc004c06ccdc018090021806980c000c530103d87a80008992cc004c048c084dd5
++000c530103d87a800089808998119ba8337006026601c6032004601c6eb4c090dd6181218111baa0
++014bd702040301433794946600266e00c04c010c034c06000690044071718407c6eb4c088c08cc08
++0dd5181118101baa0014078602666f2928cc004c03000a90044069718407480e8889660033001337
++0e6e340092070a50a51406914c0103d87a80008cc004cde5251301500299bca4a26600e900400166
++0029008520208012e319800a406148102004b8c4530103d87a8000488888c8c966002603260446ea
++8006264b3001301a3023375400313298009bad30270019bad302730280019bad3027302830253754
++604e604a6ea80092225980099b88371a01a90084530103d87a80008992cc006600266e1ccde52513
++30144802003803294294502745300103d87a80008acc004cdc41b8d00e301a301530200028a60103
++d87a80008acc006600266e1ccde52519800980d980a9810001520088072e3001b4a14a2813a29801
++03d87a80008acc0056600266e2400c0062946330013370e6e34038cdc0180d180a9810001180a802
++528528a04e409d14c103d87a8000899192cc004c06cc0a8dd5000c530103d87a80008992cc004cdc
++7994c004006603c6032604800d0029b9230043371530014a348022004bc919b8a48902828200375c
++605e605a6ea800d00111112cc004cdc42400400513233229800803cc08401a00759800981199b860
++054801226e48cdc500119b8a00100489b923371400466e28010005031200e30083371530014a3480
++22002bc924410283830098008025204080b2e3066e0c00920048800a05c00d8980d998169ba80044
++bd7045300103d87a800040a866e0001400d029192cc004cdc41b8d00148022298103d87a80008992
++cc006600266e1c00403e94294502a4530103d87a80008992cc004c074c0b0dd5000c530103d87a80
++008991919912cc006600266e1cdc6803980f180e9814001528528a05e8a60103d87a800089919181
++11981a1ba93724600466e29221028080003322329800800d2000a40914890040044444b30013370e
++00601510018cc0040126060007302700299b8a00132329800800e6002011005805a046cc00401290
++2040457184004444b30013370e00401310018cc00400e6068005372466e28010cdc54c00528d2002
++8012f24002801903b18044c00528d2004801af24802103719b8a0019800a51a40093370466446530
++01001a4001480010011112cc004cdc3801002440063300100398178014cdc099b800010059800803
++400a0108101003206c3028301c003337069040020019bad303530360055e48c0a0c07000d2f5c06e
++48c004cdc5244102818100337146603a902000400c9b8a30089800a51a40110095e4902f1bad3031
++001375a60620046062002605a6ea8c0bcc0b4dd5000a056302000140a866f29289812000a0523301
++530173016302100300f37140168139027204e409c66f29289810806a04c1bac30263024375400500
++44088604a604c0050034084604800266044602800a66044602a00897ae020342223370c66e0ccdc7
++00199b83337040040029008180219b8148040cdc019b820013370c00466e0d201000100130040013
++00100122598009807000c52002899b8248010cc008008c034005016100819bca4a260020066e0120
++02337189000240108028dc41b8d00101
+diff --git a/src/lib/lms.ak b/src/lib/lms.ak
+--- a/src/lib/lms.ak
++++ b/src/lib/lms.ak
+@@ -4,13 +4,15 @@
+ 
+ use aiken/builtin
+ 
+-const d_pblc = 0x8080
++// The domain separators D_PBLC, D_MESG, D_LEAF and D_INTR, already as their
++// two-byte u16str encodings.
++const d_pblc = #"8080"
+ 
+-const d_mesg = 0x8181
++const d_mesg = #"8181"
+ 
+-const d_leaf = 0x8282
++const d_leaf = #"8282"
+ 
+-const d_intr = 0x8383
++const d_intr = #"8383"
+ 
+ const n = 32
+ 
+@@ -66,8 +68,9 @@
+ }
+ 
+ /// Checksum, Algorithm 2 (section 4.4).
+-fn cksm(s: ByteArray, w: Int, ls: Int) -> Int {
+-  cksm_go(s, w, pow2(w) - 1, n * 8 / w, 0, 0) * pow2(ls)
++/// `ls_mul` is 2^ls, the checksum's left shift as a multiplier.
++fn cksm(s: ByteArray, w: Int, ls_mul: Int) -> Int {
++  cksm_go(s, w, pow2(w) - 1, n * 8 / w, 0, 0) * ls_mul
+ }
+ 
+ fn cksm_go(s: ByteArray, w: Int, max: Int, count: Int, i: Int, sum: Int) -> Int {
+@@ -82,24 +85,26 @@
+ type OtsParams {
+   w: Int,
+   p: Int,
+-  ls: Int,
++  // 2^ls
++  ls_mul: Int,
+ }
+ 
+ fn ots_params(typecode: Int) -> Option<OtsParams> {
+   if typecode == 3 {
+-    Some(OtsParams { w: 4, p: 67, ls: 4 })
++    Some(OtsParams { w: 4, p: 67, ls_mul: 16 })
+   } else if typecode == 4 {
+-    Some(OtsParams { w: 8, p: 34, ls: 0 })
++    Some(OtsParams { w: 8, p: 34, ls_mul: 1 })
+   } else {
+     None
+   }
+ }
+ 
+-fn lms_height(typecode: Int) -> Option<Int> {
++/// Tree height and leaf count (2^h) for an LMS typecode.
++fn lms_height(typecode: Int) -> Option<(Int, Int)> {
+   if typecode == 5 {
+-    Some(5)
++    Some((5, 32))
+   } else if typecode == 6 {
+-    Some(10)
++    Some((10, 1024))
+   } else {
+     None
+   }
+@@ -122,61 +127,60 @@
+     } else {
+       when ots_params(sigtype) is {
+         None -> None
+-        Some(OtsParams { w, p, ls }) ->
++        Some(OtsParams { w, p, ls_mul }) ->
+           if len(sig) != 4 + n * ( p + 1 ) {
+             None
+           } else {
+             let c = bytes(sig, 4, n)
+-            let q_hash =
+-              hash(cat(i_id, cat(u32str(q), cat(u16str(d_mesg), cat(c, message)))))
+-            let qc = cat(q_hash, u16str(cksm(q_hash, w, ls)))
+-            let z = chains(sig, i_id, q, qc, w, p, 0, #"")
+-            Some(hash(cat(i_id, cat(u32str(q), cat(u16str(d_pblc), z)))))
++            let prefix = cat(i_id, u32str(q))
++            let q_hash = hash(cat(prefix, cat(d_mesg, cat(c, message))))
++            let qc = cat(q_hash, u16str(cksm(q_hash, w, ls_mul)))
++            let top = pow2(w) - 1
++            let z = chains(sig, prefix, qc, w, p, top, 0, 4 + n, #"")
++            Some(hash(cat(prefix, cat(d_pblc, z))))
+           }
+       }
+     }
+   }
+ }
+ 
+-fn chain(i_id: ByteArray, q: Int, i: Int, j: Int, top: Int, tmp: ByteArray) -> ByteArray {
++// Each LM-OTS step hashes the same identifier, leaf index, and chain
++// number. Materialize those bytes once instead of encoding them per step.
++fn chain(prefix: ByteArray, j: Int, top: Int, tmp: ByteArray) -> ByteArray {
+   if j == top {
+     tmp
+   } else {
+-    chain(
+-      i_id,
+-      q,
+-      i,
+-      j + 1,
+-      top,
+-      hash(cat(i_id, cat(u32str(q), cat(u16str(i), cat(u8str(j), tmp))))),
+-    )
++    chain(prefix, j + 1, top, hash(cat(prefix, cat(u8str(j), tmp))))
+   }
+ }
+ 
+ fn chains(
+   sig: ByteArray,
+-  i_id: ByteArray,
+-  q: Int,
++  prefix: ByteArray,
+   qc: ByteArray,
+   w: Int,
+   p: Int,
++  top: Int,
+   i: Int,
++  y_off: Int,
+   z: ByteArray,
+ ) -> ByteArray {
+   if i == p {
+     z
+   } else {
+     let a = coef(qc, i, w)
+-    let y_i = bytes(sig, 4 + n + i * n, n)
++    let y_i = bytes(sig, y_off, n)
++    let chain_prefix = cat(prefix, u16str(i))
+     chains(
+       sig,
+-      i_id,
+-      q,
++      prefix,
+       qc,
+       w,
+       p,
++      top,
+       i + 1,
+-      cat(z, chain(i_id, q, i, a, pow2(w) - 1, y_i)),
++      y_off + n,
++      cat(z, chain(chain_prefix, a, top, y_i)),
+     )
+   }
+ }
+@@ -184,20 +188,21 @@
+ fn climb(
+   sig: ByteArray,
+   i_id: ByteArray,
+-  path_start: Int,
++  path_off: Int,
+   node: Int,
+-  i: Int,
+   tmp: ByteArray,
+ ) -> ByteArray {
+   if node > 1 {
+-    let path_i = bytes(sig, path_start + i * m, m)
++    let path_i = bytes(sig, path_off, m)
++    let up = node / 2
++    let prefix = cat(i_id, cat(u32str(up), d_intr))
+     let parent =
+       if node % 2 == 1 {
+-        hash(cat(i_id, cat(u32str(node / 2), cat(u16str(d_intr), cat(path_i, tmp)))))
++        hash(cat(prefix, cat(path_i, tmp)))
+       } else {
+-        hash(cat(i_id, cat(u32str(node / 2), cat(u16str(d_intr), cat(tmp, path_i)))))
++        hash(cat(prefix, cat(tmp, path_i)))
+       }
+-    climb(sig, i_id, path_start, node / 2, i + 1, parent)
++    climb(sig, i_id, path_off + m, up, parent)
+   } else {
+     tmp
+   }
+@@ -213,7 +218,7 @@
+     let i_id = bytes(public_key, 8, 16)
+     let t1 = bytes(public_key, 24, m)
+     when (lms_height(pubtype), ots_params(otspubtype)) is {
+-      (Some(h), Some(OtsParams { p, .. })) ->
++      (Some((h, leaves)), Some(OtsParams { p, .. })) ->
+         if len(sig) < 8 {
+           None
+         } else {
+@@ -228,7 +233,7 @@
+             let sigtype = str_to_u32(bytes(sig, 8 + n * ( p + 1 ), 4))
+             if sigtype != pubtype {
+               None
+-            } else if q >= pow2(h) || len(sig) != 12 + n * ( p + 1 ) + m * h {
++            } else if q >= leaves || len(sig) != 12 + n * ( p + 1 ) + m * h {
+               None
+             } else {
+               let path_start = 12 + n * ( p + 1 )
+@@ -237,10 +242,10 @@
+               is {
+                 None -> None
+                 Some(kc) -> {
+-                  let node_num = pow2(h) + q
++                  let node_num = leaves + q
+                   let leaf =
+-                    hash(cat(i_id, cat(u32str(node_num), cat(u16str(d_leaf), kc))))
+-                  let tc = climb(sig, i_id, path_start, node_num, 0, leaf)
++                    hash(cat(i_id, cat(u32str(node_num), cat(d_leaf, kc))))
++                  let tc = climb(sig, i_id, path_start, node_num, leaf)
+                   if tc == t1 {
+                     Some(q)
+                   } else {
+@@ -269,7 +274,7 @@
+         } else {
+           when lms_height(str_to_u32(bytes(sig, off + 8 + n * ( p + 1 ), 4))) is {
+             None -> None
+-            Some(h) -> Some(12 + n * ( p + 1 ) + m * h)
++            Some((h, _)) -> Some(12 + n * ( p + 1 ) + m * h)
+           }
+         }
+     }
+@@ -324,7 +329,7 @@
+             Some(q) ->
+               when lms_height(str_to_u32(bytes(child, 0, 4))) is {
+                 None -> -1
+-                Some(hc) ->
++                Some((_, leaves_c)) ->
+                   walk(
+                     child,
+                     msg,
+@@ -332,7 +337,7 @@
+                     nspk,
+                     level + 1,
+                     off + sl + 24 + m,
+-                    ( idx + q ) * pow2(hc),
++                    ( idx + q ) * leaves_c,
+                   )
+               }
+           }
