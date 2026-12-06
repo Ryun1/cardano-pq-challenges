@@ -1,0 +1,363 @@
+Challenge: plutus-slh-dsa
+Builds-on: baseline
+Summary: Hand-written UPLC: unrolled case-dispatched WOTS chains, partially applied builtins, prefixes built once
+
+diff --git a/program.flat.hex b/program.flat.hex
+--- a/program.flat.hex
++++ b/program.flat.hex
+@@ -1,52 +1,79 @@
+-0101002229800aba2aba1aba0aab9faab9eab9a9bae0039bae0024888888896600330013370e6e34
+-0092040a50a51400d14a1198009180418049804980498049804800c8c020c024c024c0240066e312
+-0009b87480026e0120019ba54800244b30010018a400113370066e05201e375a6012002660040046
+-014002803a6e0120029b824808266e2a60029469001520005e48cdc54c00528d2002a4000bc9000c
+-dd7004a44444444445300130094808244b3001300a0018a40051337049002198010011804800a020
+-911918049980a180a8009980a180a980b0009980a1ba8002330144c1010000330144c10100003301
+-44c10100004bd7018089baa0029802802a4444664530012229800801c00a002802a4453001003801
+-40050054888ca6002003002a400148002900020022222259800980b002452f5c115980099b880020
+-078cc004016009301200399b800024804266e00cdc1000a41000866e3802000d00544c8cc080dd41
+-9b8633706004601400260140113001006980b002c012003002401866e0400801d01c20389114c004
+-00e0050014014911119192cc006600266e1cdc6806a41c0f54a14a280d2294226644646645300198
+-00cc0052020a41805b0125c62660349015001cc05ccc089301010000330223750004660449810103
+-0033022375000266044981010000330224c10100004bd7024453001008991919180e998141814801
+-99814181480119814181480099814181098131baa004302a302a0013029001302800130233754660
+-2400290044ca60020039800801d2018a4038806a9000400a910100400444444b30010048800c4c8c
+-a600200f302e006980f802c00666e2800e60033001301e301f3370400a900d52080038052e31002a
+-400148063300100f800e6002603c66e08015201aa404100a5c61015403e002808900719191918119
+-9817181780199817181780119817181780099817181798180009981726010100003302e375066e00
+-cdc1003980c2403000897ae0302f001302e001302937540066eb4c0ac011029201a4c05ccc089301
+-01000033022375000466044981010000330224c1010000330224c1010000330224c10100004bd706
+-6002907016d20804d8092e3091119b8f329800800d20028036600200b3301e482002c00a00900980
+-1a014801a002222225980099b870044803a2005132329800803cc07c01a005980099b86005301648
+-04b30013370400c904005d20800b8042e31004807c00501040050071810198159ba80053302b3750
+-002605a605a60526ea8008cdc1801980a24024813801c66e18cde52519800a40554803a002b8c180
+-5240d866e18cde52519800a407148012002b8c1805240246464653001001a4001489004004444b30
+-0133712901e1b8d00189980e2407800319800801cc05c00a66e28004dc919b8a0049800a51a40110
+-025e4900320423371400266e2800cdc919b8a0013371400666e28008044c03803cc0300666002901
+-05202080cae3080d088888ca600330014838022905001401571880352000a402533229800802cc8c
+-8c8c070cc09cc0a000ccc09cc0a0008cc09cc0a0004cc09cc080c094dd5003181498148009814000
+-981380098111baa330110034800a653001001991919800800802112cc00400620071330283029001
+-33002002302a001409d30019800a51a4009337046022004601e90042f254802290032018a4001004
+-a44100400444444b30010048800c4ca600200d302c005980e802400666e28008ca60020039800980
+-e802d2020804ae31375a605800c80088896600266e1c005201e880146600200798008074c8c8c8c8
+-c098cc0c4c0c8010cc0c4c0c800ccc0c4c0c8008cc0c4c0c8004cc0c4c0c8c0cc004cc0c4dd4002a
+-5eb80c0c8004c0c4004c0c0004c0acdd500240090164c080005003205440186464646460446605a6
+-05c0086605a605c0066605a605c0046605a605c0026605a6ea001cc0bcc0bc004c0b8004c0b4004c
+-0b0004c09cdd50012050403066034907004002cc004012900452040402500399191919180d998131
+-8138021981318138019981318138011981318138009981318139814000998131ba800a4bd7018138
+-009813000981280098101baa3300f00148011007191919180c998121812801998121812801198121
+-812800998121ba80083026302600130250013024001301f37546601c00290001111111194c004006
+-00d004801200222225980099b87003008880144cc8966002603e66e18cdc18061809002a40091329
+-800803cc07001b3001009800ccdc5002801201e800a00e3232323230213302c302d0043302c302d0
+-033302c302d0023302c302d0013302c302d302e0013302c375066e0cdd6981318151baa006480112
+-f5c0605a00260580026056002604c6ea800a2653001007980e0036600201300199b8a002005403d0
+-01401c64646464604266058605a00866058605a00666058605a00466058605a00266058605a605c0
+-02660586ea0cdc198111bad3026302a375400c900225eb80c0b4004c0b0004c0ac004c098dd50012
+-04a32323232301f3302a302b0043302a302b0033302a302b0023302a302b0013302a3750603a00e6
+-058605800260560026054002605200260486ea80066002603000748082016b8c204611118039b923
+-371466e2800e60029469030520005e48cdc519b8a9800a51a4005375a6032602c6ea800979233715
+-30014a3480426eb4c064c068c058dd50012f2466e2a600294690014dd6980c980d180d180b1baa00
+-25e48cdc54c00528d20089bad301130163754004bc919b8a9800a51a4011375a6032603460346034
+-6034602c6ea80097929800a51a4011375a6024602c6ea80097920013003003100301
++01010022232323293370e6e3400920e07aa50c99b87371a00690205284c8c8c8c8c8c8c8c8c8c8c8
++c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8
++c8c8c8c8c8c8c8c8ca60020034800202b0138014ccdc6241c05a904f4e0081f200222222293370e0
++0a90074c8c8c8c8c8c8c8c8c8c8c8c8ca60020273370002490014cde9008a4023333796941220104
++000001ff00333718900424010023304f372466e28c009221010900337146016900899c9806240217
++1504618279b923371460049101010800337146016900799c98062401d71504618279b92337146004
++9101010700337146016900699c98062401971504618279b923371460049101010600337146016900
++599c98062401571504618279b923371460049101010500337146016900499c980624011715046182
++79b923371460049101010400337146016900399c98062400d71504618279b9233714600491010103
++00337146016900299c98062400971504618279b923371460049101010200337146016900199c9806
++2400571504618279b923371460049101010100337146016900099c98062400171504618279b92337
++1466e28034cdc5244101010033714020910108000000000000000000337153001371460069110100
++0098278074c011200040a066e2a60026e28c00d22101010098220074c015200040a066e2a60026e2
++8c00d22101020098218074c011200240a066e2a60026e28c00d22101030098210074c015200240a0
++66e2a60026e28c00d22101040098208074c011200440a066e2a60026e28c00d22101050098200074
++c015200440a066e2a60026e28c00d221010600981f8074c011200640a066e2a60026e28c00d22101
++0700981f0074c015200640a066e2a60026e28c00d221010800981e8074c011200840a066e2a60026
++e28c00d221010900981e0074c015200840a066e2a60026e28c00d221010a00981d8074c011200a40
++a066e2a60026e28c00d221010b00981d0074c015200a40a066e2a60026e28c00d221010c00981c80
++74c011200c40a066e2a60026e28c00d221010d0098278054c015200c40a066e2a60026e28c00d221
++010e0098220054c011200e40a066e2a60026e28c00d221010f0098218054c015200e40a066e2a600
++26e28c00d22101100098210054c011201040a066e2a60026e28c00d22101110098208054c0152010
++40a066e2a60026e28c00d22101120098200054c011201240a066e2a60026e28c00d221011300981f
++8054c015201240a066e2a60026e28c00d221011400981f0054c011201440a066e2a60026e28c00d2
++21011500981e8054c015201440a066e2a60026e28c00d221011600981e0054c011201640a066e2a6
++0026e28c00d221011700981d8054c015201640a066e2a60026e28c00d221011800981d0054c01120
++1840a066e2a60026e28c00d221011900981c8054c015201840a066e2a60026e28c00d221011a0098
++27804cc011201a40a066e2a60026e28c00d221011b009822004cc015201a40a066e2a60026e28c00
++d221011c009821804cc011201c40a066e2a60026e28c00d221011d009821004cc015201c40a066e2
++a60026e28c00d221011e009820804cc011201e40a066e2a60026e28c00d221011f009820004cc015
++201e40a066e2a60026e28c00d221012000981f804ccdc2000a4100088140cdc54c004dc51801a441
++012100981f004ccdc319b8400148081202040a1300137146006911012200981e804ccdc3000a4040
++8140c0f0024c0ec024c0e8024c0e4024c13c020c110020c10c020c108020c104022666e3120a0014
++827a700402101319b81483001ccdc019b863379494401920fe033370c66f2928802a41fc066e28cd
++c5005a4508020000000000000000371466e28028cdc524410100003371401a91010300000000371c
++0046e38008c104cde9004a400e6080010607a002607800260760086f48014de780219b8a03c33716
++00a0093371e004666e3120204808011060766e48cdc519b8a0123371491101040033714022910108
++0000000000000000009800800d2080c00699b8403848202020202020202020200229060155220100
++400444445266e200112000cc00401666e0401120804099b84003482010266e0400920a00399b8a33
++00630383370000866e1800d208040333718004905001820000a00a800888c8c8c0f4dc9180299b8a
++30014805cce4c0092016b8a81a0c0f4dc9180319b8a300148054ce4c0092014b8a81a0c0f4dc9180
++399b8a30014804cce4c0092012b8a81a0c0f4dc9180419b8a300148044ce4c0092010b8a81a0c0f4
++dc9180499b8a30014803cce4c009200eb8a81a0c0f4dc9180519b8a300148034ce4c009200cb8a81
++a0c0f4dc9180599b8a30014802cce4c009200ab8a81a0c0f4dc9180619b8a300148024ce4c009200
++8b8a81a0c0f4dc9180699b8a30014801cce4c0092006b8a81a0c0f4dc9180719b8a300148014ce4c
++0092004b8a81a0c0f4dc9180799b8a30014800cce4c0092002b8a81a0c0f4dc9180819b8a3001480
++04ce4c0092000b8a81a0c0f4dc9180899b8a004303d003303200330310033030003302f003302e00
++3302d003302c003302b003302a00330290033028003302700337a40066f3c008dc519b8a00d48901
++0c00371466e280312201010b00371466e2802d2201010a00371466e280292201010900371466e280
++252201010800371466e280212201010700371466e2801d2201010600371466e28019220101050037
++1466e280152201010400371466e280112201010300371466e2800d2201010200371466e280092201
++010100371466e2800522010100003371400466e29221010300337140029101030000000030230263
++371404666e2d2000001333792945201002322290019980200198151b923003300e302a3724600660
++1e60546e48c00cc040c0a8dc91801980898151b9230033012302a37246006602600533004003302a
++37246006601c60546e48c00cc03cc0a8dc91801980818151b9230033011302a37246006602400533
++004003302a37246006601c60546e48c00cc03cc0a8dc91801980818151b923003301100299802001
++98151b923003300e302a37246006601e60546e48c00cc04000a6600800660546e48c00cc038c0a8d
++c9180198078014cc01000cc0a8dc9180198070014c0a8dc91801980298151b9230033006302a3724
++6006600e60546e48c00cc020c0a8dc91801980498151b923003300a302a37246006601660546e48c
++00cc030c0a8dc9180198068014c0a8dc91801980298151b9230033006302a37246006600e60546e4
++8c00cc020c0a8dc91801980498151b923003300a302a37246006601660546e48c00cc03000a60546
++e48c00cc014c0a8dc91801980318151b9230033007302a37246006601060546e48c00cc024c0a8dc
++91801980518151b923003300b00298151b9230033005302a37246006600c60546e48c00cc01cc0a8
++dc91801980418151b9230033009302a372460066014005302a37246006600a60546e48c00cc018c0
++a8dc91801980398151b9230033008302a372460066012005302a37246006600a60546e48c00cc018
++c0a8dc91801980398151b923003300800298151b9230033005302a37246006600c60546e48c00cc0
++1c00a60546e48c00cc014c0a8dc9180198030014c0a8dc91801980280140084460506e48c008c00c
++c0a0dc91801180218141b9230023005302837246004600c60506e48c008c01cc0a0dc91801180418
++141b9230023009302837246004601460506e48c008c02c004dc52441040000000e00371491010400
++00000d0037149101040000000c0037149101040000000b0037149101040000000a00371491010400
++00000900371491010400000008003714910104000000070037149101040000000600371491010400
++00000500371491010400000004003714910104000000030037149101040000000200371491010400
++000001003714910104000000000033718904001a404066e3120e00248080cdc62418004901019b8c
++48280092020337189040012404066e3120e00148080cdc62418002901019b8c48280052020337189
++04000a404066e31206048080cdc624080901019b8c48081202033718905001a413d38024466e2800
++4008cde5a50489100f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f003379294520083371400a66f4520604
++8000cdc319b840024820200212080808080808080403370c00290400419bca4a2666e312000480f0
++dc919b8a0013371400466e28dc919b8a0013371400a66e29220102000000375c00e9110400000000
++00300200330010030cdc62400090101bae002375c007
+diff --git a/src/README.md b/src/README.md
+--- a/src/README.md
++++ b/src/README.md
+@@ -1,24 +1,33 @@
+-# The baseline's source
++# Source of this program
+ 
+-`lib/slh.ak` is the baseline program: a plain FIPS 205 SLH-DSA-SHA2-128s
+-verifier (pure mode, empty context), written for clarity, from the
+-maker's unpublished prototype (the spike). `slh_verify(pk, msg, sig)` returns `True` when the
+-signature is valid for the message under the 32-byte key, and `False`
+-otherwise. `lib/slh_tests.ak` holds its six Aiken tests: two generated
+-signatures, each valid, with an altered message and with an altered
+-signature (`aiken check`).
+-
+-The judge never reads this directory, and CI never builds it: it scores
+-`../program.flat.hex`. The source is kept so that the program can be
+-reviewed and rebuilt. With Aiken v1.1.21 and the judge built
+-(`cd challenges/plutus-slh-dsa && ./setup.sh`), from the repository root:
++`../program.flat.hex` is hand-written UPLC, not the Aiken baseline. It is
++generated by `gen.py` (Python 3, standard library only), which prints the
++textual program `program.uplc`:
+ 
+ ```sh
+-scripts/dev/build-program.sh challenges/plutus-slh-dsa/baseline/src out.hex \
+-    plutus-slh-dsa slh slh_verify
++python3 work/plutus-slh-dsa/src/gen.py > work/plutus-slh-dsa/src/program.uplc
++challenges/plutus-slh-dsa/judge/bin/uplc-judge import \
++    work/plutus-slh-dsa/src/program.uplc --out work/plutus-slh-dsa/program.flat.hex
+ ```
+ 
+-`out.hex` is then byte-identical to `../program.flat.hex`: 2,074 bytes of
+-flat, sha256 `26f3adb60381285993d2ae4cc3e69d6e38b79332c32808c81fc35f7b53ed7eed`.
+-`../../reference/program.flat.hex` is the same program. Delete what the
+-build leaves behind (`build/`, `aiken.lock`) before committing.
++It is the same FIPS 205 SLH-DSA-SHA2-128s verification as the baseline
++(pure mode, empty context), with both length checks, restructured for cost:
++
++- Every hash is `slice16(sha2_256(append(prefix, ...)))` with the builtins
++  partially applied once (`[slice 0 16]`, `[cons j]`, `[append prefix]`), so
++  a WOTS chain step is four builtin calls and eight machine steps.
++- A WOTS chain is one `case` on its digit, with the steps written out in
++  each branch; digits below 6 share one tail function for steps 6..14. The
++  35 chains of a layer are written out too, and calls of three or more
++  arguments go through `constr`/`case`.
++- The padded seed block, the address prefixes of a layer and of FORS, and
++  the per-height FORS prefixes are built once, as partial `appendByteString`.
++- Digits come from two masked copies of the node (`andByteString`). The
++  checksum is 480 minus the two copies taken as integers mod 255 (each is a
++  sum of 16 base-256 digits of at most 15).
++- The tree address and leaf index stay byte strings from layer to layer
++  (`shiftByteString`, `andByteString`); tree indices inside a tree come from
++  `shiftByteString` and `readBit` on the 4-byte leaf index.
++
++`lib/slh.ak` and `lib/slh_tests.ak` are the unchanged baseline, kept for
++comparison; they are not the source of this program.
+diff --git a/src/gen.py b/src/gen.py
+new file mode 100644
+--- /dev/null
++++ b/src/gen.py
+@@ -0,0 +1,157 @@
++#!/usr/bin/env python3
++"""Generates a hand-written UPLC verifier for SLH-DSA-SHA2-128s (FIPS 205), pure mode, empty context.
++Prints textual UPLC (program 1.1.0) on stdout."""
++import sys, os
++
++def I(n): return f"(con integer {n})"
++def B(h): return f"(con bytestring #{h})"
++def bi(name): return f"(builtin {name})"
++def ap(f, *args):
++    for a in args: f = f"[{f} {a}]"
++    return f
++def lam(names, body):
++    for n in reversed(names): body = f"(lam {n} {body})"
++    return body
++def let(binds, body):
++    for n, v in reversed(binds): body = f"[(lam {n} {body}) {v}]"
++    return body
++def case(scrut, *branches): return "(case " + scrut + " " + " ".join(branches) + ")"
++CALL = os.environ.get("CALL", "1") == "1"
++def call(f, *args):
++    """f applied to 3 or more arguments"""
++    return f"(case (constr 0 {' '.join(args)}) {f})" if CALL else ap(f, *args)
++
++sha = bi("sha2_256")
++def app(a, b): return ap(bi("appendByteString"), a, b)
++def cons(i, b): return ap(bi("consByteString"), i, b)
++def slc(o, n, b): return ap(bi("sliceByteString"), I(o), I(n), b)
++def add(a, b): return ap(bi("addInteger"), a, b)
++def sub(a, b): return ap(bi("subtractInteger"), a, b)
++def mul(a, b): return ap(bi("multiplyInteger"), a, b)
++def quot(a, b): return ap(bi("quotientInteger"), a, b)
++def mod(a, b): return ap(bi("modInteger"), a, b)
++def b2i(b): return ap(bi("byteStringToInteger"), "(con bool True)", b)
++def index(b, i): return ap(bi("indexByteString"), b, i)
++def trunc(x): return ap("sl", x)          # first 16 bytes
++def s16(k, x): return ap("sl" if k == 0 else f"sp{k}", x)   # bytes 16k .. 16k+16
++def H(pre_fn, x): return trunc(ap(sha, ap(pre_fn, x)))   # pre_fn: a partially applied append
++
++N = 16
++FORS_OFF, FORS_TREE = 16, 208
++HT_OFF, XMSS = 2928, 704
++SIG_LEN = 7856
++
++# ---- W: one WOTS chain. W ab x d: runs steps d..14 on x; ab = [append <prefix up to the hash word's 3 zero bytes>]
++import os
++CUT = int(os.environ.get("CUT", "6"))      # 0: no shared tail
++def steps(lo, hi, e):
++    for j in range(lo, hi):
++        e = H("ab", ap(f"c{j}", e))
++    return e
++def chain_from(d):
++    if CUT and d < CUT:
++        return ap("gt", "ab", steps(d, CUT, "x"))
++    return steps(d, 15, "x")
++GT = lam(["ab", "x"], steps(CUT, 15, "x"))
++W = lam(["ab", "x", "d"], case("d", *[chain_from(d) for d in range(16)]))
++
++# ---- tree level: node' = H(prefix_fn, idxbytes || (bit ? auth||node : node||auth))
++def level(pre_fn, z, node, auth):
++    lr = ap(case(ap("rb", I(z - 1)), bi("appendByteString"), "flip"), node, auth)
++    return H(pre_fn, app(ap("shb", I(-z)), lr))
++def bitfns(bvar):
++    return [("rb", ap(bi("readBit"), bvar)), ("shb", ap(bi("shiftByteString"), bvar))]
++
++# ---- FORS tree: FT b ts -> root. b = 4-byte index of the leaf (i*4096+idx), ts = this tree's 208 signature bytes
++def fors_tree():
++    n = H("fa0", app("b", trunc("ts")))
++    for z in range(1, 13):
++        n = level(f"fa{z}", z, n, s16(z, "ts"))
++    return lam(["b", "ts"], let(bitfns("b"), n))
++
++# FORS loop, i = 13 .. 0: go self i X acc
++fors_go = lam(["self", "i", "xx", "off", "acc"],
++    case(ap(bi("lessThanInteger"), "i", I(0)),
++         call("self", "self", sub("i", I(4096)), quot("xx", I(4096)), sub("off", I(FORS_TREE)),
++            app(ap("ft", ap("i2b4", add("i", mod("xx", I(4096)))),
++                   ap(bi("sliceByteString"), "off", I(FORS_TREE), "sig")),
++                "acc")),
++         "acc"))
++
++# ---- one hypertree layer. lay self l t leaf node off
++def layer():
++    chains = []
++    for i in range(35):
++        ab = ap(bi("appendByteString"), ap("apw", B(f"{i:02x}")))
++        x = s16(i % 13, f"ws{i // 13}")
++        if i < 32:
++            d = ap("ih" if i % 2 == 0 else "il", I(i // 2))
++        else:
++            d = {32: quot("cs", I(256)), 33: mod(quot("cs", I(16)), I(16)), 34: mod("cs", I(16))}[i]
++        chains.append(call("w", ab, x, d))
++    cat = chains[-1]
++    for c in reversed(chains[:-1]):
++        cat = app(c, cat)
++    n = H(ap(bi("appendByteString"), app("base", app(B("01"), app("kp", B("00" * 8))))), cat)
++    for z in range(1, 10):
++        pre = ap(bi("appendByteString"), ap("apt", B(f"{z:02x}")))
++        n = level(pre, z, n, s16((34 + z) % 13, f"ws{(34 + z) // 13}"))
++    body = let([
++        ("base", app("sb", cons("l", "t"))),
++        ("rb", ap(bi("readBit"), "kp")), ("shb", ap(bi("shiftByteString"), "kp")),
++        ("ws1", ap("d208", "ws0")), ("ws2", ap("d208", "ws1")), ("ws3", ap("d208", "ws2")),
++        ("lo", ap("and0f", "node")),
++        ("hi", ap("and0f", ap(bi("shiftByteString"), "node", I(-4)))),
++        ("il", ap(bi("indexByteString"), "lo")),
++        ("ih", ap(bi("indexByteString"), "hi")),
++        ("apw", ap(bi("appendByteString"), app("base", app(B("00"), app("kp", B("000000")))))),
++        ("apt", ap(bi("appendByteString"), app("base", B("02" + "00" * 4 + "000000")))),
++        ("cs", sub(I(480), add(mod(b2i("lo"), I(255)), mod(b2i("hi"), I(255))))),
++    ], call("self", "self", add("l", I(1)), ap(bi("shiftByteString"), "t", I(-9)),
++           ap(bi("andByteString"), "(con bool False)", B("000001ff"), slc(4, 4, "t")), n, ap(bi("sliceByteString"), I(80), I(9999), "ws3")))
++    return lam(["self", "l", "t", "kp", "node", "ws0"],
++               case(ap(bi("equalsInteger"), "l", I(7)), body,
++                    ap(bi("equalsByteString"), "node", slc(16, 16, "pk"))))
++
++def main_body():
++    binds = [
++        ("seed", trunc("pk")),
++        ("r", trunc("sig")),
++        ("dg", b2i(slc(0, 30, ap(sha, app("r", app("seed", app(
++            ap(sha, app("r", app("pk", app(B("0000"), ap(bi("unBData"), "msgD"))))), B("00000000")))))))),
++        ("leaf", mod("dg", I(512))),
++        ("tree", mod(quot("dg", I(1 << 16)), I(1 << 54))),
++        ("sb", app("seed", ap(bi("replicateByte"), I(48), I(0)))),
++        ("i2b4", ap(bi("integerToByteString"), "(con bool True)", I(4))),
++        ("and0f", ap(bi("andByteString"), "(con bool False)", B("0f" * 16))),
++        ("flip", lam(["fa", "fb"], app("fb", "fa"))),
++        ("d208", ap(bi("sliceByteString"), I(208), I(9999))),
++    ] + [(f"sp{k}", ap(bi("sliceByteString"), I(16 * k), I(16))) for k in range(1, 13)
++    ] + [(f"c{j}", ap(bi("appendByteString"), B(f"000000{j:02x}"))) for j in range(15)] + [
++    ] + ([("gt", GT)] if CUT else []) + [
++        ("w", W),
++        ("t0", ap(bi("integerToByteString"), "(con bool True)", I(8), "tree")),
++        ("base0", app("sb", cons(I(0), "t0"))),
++        ("kp0", ap("i2b4", "leaf")),
++        ("pf", app("base0", app(B("03"), app("kp0", B("000000"))))),
++    ] + [(f"fa{z}", ap(bi("appendByteString"), app("pf", B(f"{z:02x}")))) for z in range(13)] + [
++        ("ft", fors_tree()),
++        ("fgo", fors_go),
++        ("pkf", H(ap(bi("appendByteString"), app("base0", app(B("04"), app("kp0", B("00" * 8))))),
++                  call("fgo", "fgo", I(13 * 4096), quot("dg", I(1 << 72)), I(FORS_OFF + 13 * FORS_TREE), B("")))),
++        ("lay", layer()),
++    ]
++    return let(binds, call("lay", "lay", I(0), "t0", "kp0", "pkf", slc(HT_OFF, 9999, "sig")))
++
++def program():
++    body = let([("pk", ap(bi("unBData"), "pkD")), ("sig", ap(bi("unBData"), "sigD")),
++                ("sl", ap(bi("sliceByteString"), I(0), I(16)))],
++               case(ap(bi("equalsInteger"), ap(bi("lengthOfByteString"), "sig"), I(SIG_LEN)),
++                    "(con bool False)",
++                    case(ap(bi("equalsInteger"), ap(bi("lengthOfByteString"), "pk"), I(32)),
++                         "(con bool False)",
++                         main_body())))
++    return "(program 1.1.0 " + lam(["pkD", "msgD", "sigD"], body) + ")"
++
++if __name__ == "__main__":
++    sys.stdout.write(program() + "\n")
+diff --git a/src/program.uplc b/src/program.uplc
+new file mode 100644
+--- /dev/null
++++ b/src/program.uplc
+@@ -0,0 +1 @@
++(program 1.1.0 (lam pkD (lam msgD (lam sigD [(lam pk [(lam sig [(lam sl (case [[(builtin equalsInteger) [(builtin lengthOfByteString) sig]] (con integer 7856)] (con bool False) (case [[(builtin equalsInteger) [(builtin lengthOfByteString) pk]] (con integer 32)] (con bool False) [(lam seed [(lam r [(lam dg [(lam leaf [(lam tree [(lam sb [(lam i2b4 [(lam and0f [(lam flip [(lam d208 [(lam sp1 [(lam sp2 [(lam sp3 [(lam sp4 [(lam sp5 [(lam sp6 [(lam sp7 [(lam sp8 [(lam sp9 [(lam sp10 [(lam sp11 [(lam sp12 [(lam c0 [(lam c1 [(lam c2 [(lam c3 [(lam c4 [(lam c5 [(lam c6 [(lam c7 [(lam c8 [(lam c9 [(lam c10 [(lam c11 [(lam c12 [(lam c13 [(lam c14 [(lam gt [(lam w [(lam t0 [(lam base0 [(lam kp0 [(lam pf [(lam fa0 [(lam fa1 [(lam fa2 [(lam fa3 [(lam fa4 [(lam fa5 [(lam fa6 [(lam fa7 [(lam fa8 [(lam fa9 [(lam fa10 [(lam fa11 [(lam fa12 [(lam ft [(lam fgo [(lam pkf [(lam lay (case (constr 0 lay (con integer 0) t0 kp0 pkf [[[(builtin sliceByteString) (con integer 2928)] (con integer 9999)] sig]) lay)) (lam self (lam l (lam t (lam kp (lam node (lam ws0 (case [[(builtin equalsInteger) l] (con integer 7)] [(lam base [(lam rb [(lam shb [(lam ws1 [(lam ws2 [(lam ws3 [(lam lo [(lam hi [(lam il [(lam ih [(lam apw [(lam apt [(lam cs (case (constr 0 self [[(builtin addInteger) l] (con integer 1)] [[(builtin shiftByteString) t] (con integer -9)] [[[(builtin andByteString) (con bool False)] (con bytestring #000001ff)] [[[(builtin sliceByteString) (con integer 4)] (con integer 4)] t]] [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #09)]] [[(builtin appendByteString) [shb (con integer -9)]] [[(case [rb (con integer 8)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #08)]] [[(builtin appendByteString) [shb (con integer -8)]] [[(case [rb (con integer 7)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #07)]] [[(builtin appendByteString) [shb (con integer -7)]] [[(case [rb (con integer 6)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #06)]] [[(builtin appendByteString) [shb (con integer -6)]] [[(case [rb (con integer 5)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #05)]] [[(builtin appendByteString) [shb (con integer -5)]] [[(case [rb (con integer 4)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #04)]] [[(builtin appendByteString) [shb (con integer -4)]] [[(case [rb (con integer 3)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #03)]] [[(builtin appendByteString) [shb (con integer -3)]] [[(case [rb (con integer 2)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #02)]] [[(builtin appendByteString) [shb (con integer -2)]] [[(case [rb (con integer 1)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [apt (con bytestring #01)]] [[(builtin appendByteString) [shb (con integer -1)]] [[(case [rb (con integer 0)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [[(builtin appendByteString) [[(builtin appendByteString) base] [[(builtin appendByteString) (con bytestring #01)] [[(builtin appendByteString) kp] (con bytestring #0000000000000000)]]]] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #00)]] [sl ws0] [ih (con integer 0)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #01)]] [sp1 ws0] [il (con integer 0)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #02)]] [sp2 ws0] [ih (con integer 1)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #03)]] [sp3 ws0] [il (con integer 1)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #04)]] [sp4 ws0] [ih (con integer 2)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #05)]] [sp5 ws0] [il (con integer 2)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #06)]] [sp6 ws0] [ih (con integer 3)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #07)]] [sp7 ws0] [il (con integer 3)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #08)]] [sp8 ws0] [ih (con integer 4)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #09)]] [sp9 ws0] [il (con integer 4)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #0a)]] [sp10 ws0] [ih (con integer 5)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #0b)]] [sp11 ws0] [il (con integer 5)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #0c)]] [sp12 ws0] [ih (con integer 6)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #0d)]] [sl ws1] [il (con integer 6)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #0e)]] [sp1 ws1] [ih (con integer 7)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #0f)]] [sp2 ws1] [il (con integer 7)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #10)]] [sp3 ws1] [ih (con integer 8)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #11)]] [sp4 ws1] [il (con integer 8)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #12)]] [sp5 ws1] [ih (con integer 9)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #13)]] [sp6 ws1] [il (con integer 9)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #14)]] [sp7 ws1] [ih (con integer 10)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #15)]] [sp8 ws1] [il (con integer 10)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #16)]] [sp9 ws1] [ih (con integer 11)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #17)]] [sp10 ws1] [il (con integer 11)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #18)]] [sp11 ws1] [ih (con integer 12)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #19)]] [sp12 ws1] [il (con integer 12)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #1a)]] [sl ws2] [ih (con integer 13)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #1b)]] [sp1 ws2] [il (con integer 13)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #1c)]] [sp2 ws2] [ih (con integer 14)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #1d)]] [sp3 ws2] [il (con integer 14)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #1e)]] [sp4 ws2] [ih (con integer 15)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #1f)]] [sp5 ws2] [il (con integer 15)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #20)]] [sp6 ws2] [[(builtin quotientInteger) cs] (con integer 256)]) w)] [[(builtin appendByteString) (case (constr 0 [(builtin appendByteString) [apw (con bytestring #21)]] [sp7 ws2] [[(builtin modInteger) [[(builtin quotientInteger) cs] (con integer 16)]] (con integer 16)]) w)] (case (constr 0 [(builtin appendByteString) [apw (con bytestring #22)]] [sp8 ws2] [[(builtin modInteger) cs] (con integer 16)]) w)]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] [sp9 ws2]]]]]]] [sp10 ws2]]]]]]] [sp11 ws2]]]]]]] [sp12 ws2]]]]]]] [sl ws3]]]]]]] [sp1 ws3]]]]]]] [sp2 ws3]]]]]]] [sp3 ws3]]]]]]] [sp4 ws3]]]]]] [[[(builtin sliceByteString) (con integer 80)] (con integer 9999)] ws3]) self)) [[(builtin subtractInteger) (con integer 480)] [[(builtin addInteger) [[(builtin modInteger) [[(builtin byteStringToInteger) (con bool True)] lo]] (con integer 255)]] [[(builtin modInteger) [[(builtin byteStringToInteger) (con bool True)] hi]] (con integer 255)]]]]) [(builtin appendByteString) [[(builtin appendByteString) base] (con bytestring #0200000000000000)]]]) [(builtin appendByteString) [[(builtin appendByteString) base] [[(builtin appendByteString) (con bytestring #00)] [[(builtin appendByteString) kp] (con bytestring #000000)]]]]]) [(builtin indexByteString) hi]]) [(builtin indexByteString) lo]]) [and0f [[(builtin shiftByteString) node] (con integer -4)]]]) [and0f node]]) [d208 ws2]]) [d208 ws1]]) [d208 ws0]]) [(builtin shiftByteString) kp]]) [(builtin readBit) kp]]) [[(builtin appendByteString) sb] [[(builtin consByteString) l] t]]] [[(builtin equalsByteString) node] [[[(builtin sliceByteString) (con integer 16)] (con integer 16)] pk]])))))))]) [sl [(builtin sha2_256) [[(builtin appendByteString) [[(builtin appendByteString) base0] [[(builtin appendByteString) (con bytestring #04)] [[(builtin appendByteString) kp0] (con bytestring #0000000000000000)]]]] (case (constr 0 fgo (con integer 53248) [[(builtin quotientInteger) dg] (con integer 4722366482869645213696)] (con integer 2720) (con bytestring #)) fgo)]]]]) (lam self (lam i (lam xx (lam off (lam acc (case [[(builtin lessThanInteger) i] (con integer 0)] (case (constr 0 self [[(builtin subtractInteger) i] (con integer 4096)] [[(builtin quotientInteger) xx] (con integer 4096)] [[(builtin subtractInteger) off] (con integer 208)] [[(builtin appendByteString) [[ft [i2b4 [[(builtin addInteger) i] [[(builtin modInteger) xx] (con integer 4096)]]]] [[[(builtin sliceByteString) off] (con integer 208)] sig]]] acc]) self) acc))))))]) (lam b (lam ts [(lam rb [(lam shb [sl [(builtin sha2_256) [fa12 [[(builtin appendByteString) [shb (con integer -12)]] [[(case [rb (con integer 11)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa11 [[(builtin appendByteString) [shb (con integer -11)]] [[(case [rb (con integer 10)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa10 [[(builtin appendByteString) [shb (con integer -10)]] [[(case [rb (con integer 9)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa9 [[(builtin appendByteString) [shb (con integer -9)]] [[(case [rb (con integer 8)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa8 [[(builtin appendByteString) [shb (con integer -8)]] [[(case [rb (con integer 7)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa7 [[(builtin appendByteString) [shb (con integer -7)]] [[(case [rb (con integer 6)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa6 [[(builtin appendByteString) [shb (con integer -6)]] [[(case [rb (con integer 5)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa5 [[(builtin appendByteString) [shb (con integer -5)]] [[(case [rb (con integer 4)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa4 [[(builtin appendByteString) [shb (con integer -4)]] [[(case [rb (con integer 3)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa3 [[(builtin appendByteString) [shb (con integer -3)]] [[(case [rb (con integer 2)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa2 [[(builtin appendByteString) [shb (con integer -2)]] [[(case [rb (con integer 1)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa1 [[(builtin appendByteString) [shb (con integer -1)]] [[(case [rb (con integer 0)] (builtin appendByteString) flip) [sl [(builtin sha2_256) [fa0 [[(builtin appendByteString) b] [sl ts]]]]]] [sp1 ts]]]]]]] [sp2 ts]]]]]]] [sp3 ts]]]]]]] [sp4 ts]]]]]]] [sp5 ts]]]]]]] [sp6 ts]]]]]]] [sp7 ts]]]]]]] [sp8 ts]]]]]]] [sp9 ts]]]]]]] [sp10 ts]]]]]]] [sp11 ts]]]]]]] [sp12 ts]]]]]]) [(builtin shiftByteString) b]]) [(builtin readBit) b]]))]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #0c)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #0b)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #0a)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #09)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #08)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #07)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #06)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #05)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #04)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #03)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #02)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #01)]]]) [(builtin appendByteString) [[(builtin appendByteString) pf] (con bytestring #00)]]]) [[(builtin appendByteString) base0] [[(builtin appendByteString) (con bytestring #03)] [[(builtin appendByteString) kp0] (con bytestring #000000)]]]]) [i2b4 leaf]]) [[(builtin appendByteString) sb] [[(builtin consByteString) (con integer 0)] t0]]]) [[[(builtin integerToByteString) (con bool True)] (con integer 8)] tree]]) (lam ab (lam x (lam d (case d [[gt ab] [sl [(builtin sha2_256) [ab [c5 [sl [(builtin sha2_256) [ab [c4 [sl [(builtin sha2_256) [ab [c3 [sl [(builtin sha2_256) [ab [c2 [sl [(builtin sha2_256) [ab [c1 [sl [(builtin sha2_256) [ab [c0 x]]]]]]]]]]]]]]]]]]]]]]]]] [[gt ab] [sl [(builtin sha2_256) [ab [c5 [sl [(builtin sha2_256) [ab [c4 [sl [(builtin sha2_256) [ab [c3 [sl [(builtin sha2_256) [ab [c2 [sl [(builtin sha2_256) [ab [c1 x]]]]]]]]]]]]]]]]]]]]] [[gt ab] [sl [(builtin sha2_256) [ab [c5 [sl [(builtin sha2_256) [ab [c4 [sl [(builtin sha2_256) [ab [c3 [sl [(builtin sha2_256) [ab [c2 x]]]]]]]]]]]]]]]]] [[gt ab] [sl [(builtin sha2_256) [ab [c5 [sl [(builtin sha2_256) [ab [c4 [sl [(builtin sha2_256) [ab [c3 x]]]]]]]]]]]]] [[gt ab] [sl [(builtin sha2_256) [ab [c5 [sl [(builtin sha2_256) [ab [c4 x]]]]]]]]] [[gt ab] [sl [(builtin sha2_256) [ab [c5 x]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 [sl [(builtin sha2_256) [ab [c11 [sl [(builtin sha2_256) [ab [c10 [sl [(builtin sha2_256) [ab [c9 [sl [(builtin sha2_256) [ab [c8 [sl [(builtin sha2_256) [ab [c7 [sl [(builtin sha2_256) [ab [c6 x]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 [sl [(builtin sha2_256) [ab [c11 [sl [(builtin sha2_256) [ab [c10 [sl [(builtin sha2_256) [ab [c9 [sl [(builtin sha2_256) [ab [c8 [sl [(builtin sha2_256) [ab [c7 x]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 [sl [(builtin sha2_256) [ab [c11 [sl [(builtin sha2_256) [ab [c10 [sl [(builtin sha2_256) [ab [c9 [sl [(builtin sha2_256) [ab [c8 x]]]]]]]]]]]]]]]]]]]]]]]]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 [sl [(builtin sha2_256) [ab [c11 [sl [(builtin sha2_256) [ab [c10 [sl [(builtin sha2_256) [ab [c9 x]]]]]]]]]]]]]]]]]]]]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 [sl [(builtin sha2_256) [ab [c11 [sl [(builtin sha2_256) [ab [c10 x]]]]]]]]]]]]]]]]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 [sl [(builtin sha2_256) [ab [c11 x]]]]]]]]]]]]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 x]]]]]]]]]]]] [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 x]]]]]]]] [sl [(builtin sha2_256) [ab [c14 x]]]] x))))]) (lam ab (lam x [sl [(builtin sha2_256) [ab [c14 [sl [(builtin sha2_256) [ab [c13 [sl [(builtin sha2_256) [ab [c12 [sl [(builtin sha2_256) [ab [c11 [sl [(builtin sha2_256) [ab [c10 [sl [(builtin sha2_256) [ab [c9 [sl [(builtin sha2_256) [ab [c8 [sl [(builtin sha2_256) [ab [c7 [sl [(builtin sha2_256) [ab [c6 x]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]))]) [(builtin appendByteString) (con bytestring #0000000e)]]) [(builtin appendByteString) (con bytestring #0000000d)]]) [(builtin appendByteString) (con bytestring #0000000c)]]) [(builtin appendByteString) (con bytestring #0000000b)]]) [(builtin appendByteString) (con bytestring #0000000a)]]) [(builtin appendByteString) (con bytestring #00000009)]]) [(builtin appendByteString) (con bytestring #00000008)]]) [(builtin appendByteString) (con bytestring #00000007)]]) [(builtin appendByteString) (con bytestring #00000006)]]) [(builtin appendByteString) (con bytestring #00000005)]]) [(builtin appendByteString) (con bytestring #00000004)]]) [(builtin appendByteString) (con bytestring #00000003)]]) [(builtin appendByteString) (con bytestring #00000002)]]) [(builtin appendByteString) (con bytestring #00000001)]]) [(builtin appendByteString) (con bytestring #00000000)]]) [[(builtin sliceByteString) (con integer 192)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 176)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 160)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 144)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 128)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 112)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 96)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 80)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 64)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 48)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 32)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 16)] (con integer 16)]]) [[(builtin sliceByteString) (con integer 208)] (con integer 9999)]]) (lam fa (lam fb [[(builtin appendByteString) fb] fa]))]) [[(builtin andByteString) (con bool False)] (con bytestring #0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f)]]) [[(builtin integerToByteString) (con bool True)] (con integer 4)]]) [[(builtin appendByteString) seed] [[(builtin replicateByte) (con integer 48)] (con integer 0)]]]) [[(builtin modInteger) [[(builtin quotientInteger) dg] (con integer 65536)]] (con integer 18014398509481984)]]) [[(builtin modInteger) dg] (con integer 512)]]) [[(builtin byteStringToInteger) (con bool True)] [[[(builtin sliceByteString) (con integer 0)] (con integer 30)] [(builtin sha2_256) [[(builtin appendByteString) r] [[(builtin appendByteString) seed] [[(builtin appendByteString) [(builtin sha2_256) [[(builtin appendByteString) r] [[(builtin appendByteString) pk] [[(builtin appendByteString) (con bytestring #0000)] [(builtin unBData) msgD]]]]]] (con bytestring #00000000)]]]]]]]) [sl sig]]) [sl pk]]))) [[(builtin sliceByteString) (con integer 0)] (con integer 16)]]) [(builtin unBData) sigD]]) [(builtin unBData) pkD]]))))
