@@ -7,11 +7,11 @@
 //              min_improvement_bips, max_bytes, max_patch_bytes (int); rules_file (bool); editable[], submit_steps[] (str)
 //              to_beat num|null, to_beat_strict bool|null, baseline {value, at}|null, record {value num|null, by, at, status, submission?}|null
 //              judging {statistic, runner, salted_inputs}; targets[] {label, comparable, value num|null}
-//   attempts[] at, stage, status, by, model, commit (str); value num|null; diff str|null; submission?, harness?, summary? (str); pr? (int); runs[].paired_ratio num|null
+//   attempts[] at, stage, status, by, model, commit (str); value num|null; diff str|null; submission?, harness?, summary? (str); pr? (num); runs[].paired_ratio num|null
 //   context    {one_line, agent_prompt, judge_note, cautions[], metrics[] {key, label}, checks[] {group, cases, catches}, scoring {formula, explain[]}|null}|null
 //   display    name, title (str); headline?, params?, diagram?, diagram_title?, diagram_caption? (str); plain?[], rules?[] (str); links?[] {label, url, note}
 //   cost       {unit, per, was, now num|null}|null;  budget[] {key, label, limit|started|now num|null}
-//   Not read by any module, listed for the data feed: board[] and patches[] (see shape.ts).
+//   board[] and patches[] are read by no module, so SHAPE leaves them out (and everything else unlisted).
 //   `get(c, k)` in judging.ts reads max_bytes and max_patch_bytes; hub.ts's `submissions` is the research fallback (refused by the build).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -66,9 +66,9 @@ test("the hostile, edge and private fixtures have no problems", { skip }, () => 
 test("a renamed key fails", { skip }, () => {
   const d = clone(datasets()[0]![1]);
   const c = chal(d);
-  c.boards = c.board!;
-  delete c.board;
-  assert.deepEqual(checkShape(d), ["challenges[0].board: expected array, got missing"]);
+  c.attemptz = c.attempts!;
+  delete c.attempts;
+  assert.deepEqual(checkShape(d), ["challenges[0].attempts: expected array, got missing"]);
 });
 
 test("a retyped key fails", { skip }, () => {
@@ -91,11 +91,11 @@ test("problems are not a single stop: every one is listed, with its index", { sk
   const d = clone(datasets()[0]![1]);
   const cs = obj(d).challenges as Json[];
   delete obj(cs[0]!).slug;
-  obj(cs[1]!).board = {};
+  obj(cs[1]!).attempts = {};
   obj(d).generated_at = 5;
   assert.deepEqual(checkShape(d).sort(), [
     "challenges[0].slug: expected string, got missing",
-    "challenges[1].board: expected array, got object",
+    "challenges[1].attempts: expected array, got object",
     "generated_at: expected string, got integer",
   ]);
 });
@@ -207,13 +207,13 @@ test("a fractional number is not an integer, in every integer key", { skip }, ()
 test("the build fails on a changed shape and prints every problem", { skip }, () => {
   const d = clone(datasets()[0]![1]);
   const c = chal(d);
-  delete c.board;
+  delete c.attempts;
   c.record = { ...obj(c.record!), value: "1" };
   const dir = mkdtempSync(join(tmpdir(), "shape-build-"));
   writeFileSync(join(dir, "challenges.json"), JSON.stringify(d));
   const build = new URL("../build.ts", import.meta.url).pathname;
   const r = spawnSync("node", [build, "--data", dir, "--site-toml", join(REPO, "site.toml"), "--base-url", "https://improve.blue"], { encoding: "utf8" });
   assert.equal(r.status, 1);
-  assert.ok(r.stderr.includes("challenges[0].board: expected array, got missing\n"), r.stderr);
+  assert.ok(r.stderr.includes("challenges[0].attempts: expected array, got missing\n"), r.stderr);
   assert.ok(r.stderr.includes("challenges[0].record.value: expected number|null, got string"), r.stderr);
 });

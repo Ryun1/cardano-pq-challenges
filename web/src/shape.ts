@@ -5,8 +5,7 @@
 // renderer was written against.
 //
 // `SHAPE` lists every key the `web/src` modules read (see the audit in `shape.test.ts`'s
-// header), plus the keys of `board[]` and `patches[]`, which cb writes for the page's data feed
-// and no module reads. Types are those cb 0.6.3 writes (pages.rs `challenge`, pages/data.rs
+// header); `board` and `patches` are not listed, no module reads them. Types are those cb 0.6.3 writes (pages.rs `challenge`, pages/data.rs
 // `display`, `cost`, `budget`, `patches`, `public_runs`, `upcoming`): `null` is allowed only where
 // the Rust writes an `Option` or a `Value` that can be null. Unknown keys are allowed.
 import type { Json } from "./json.ts";
@@ -35,13 +34,12 @@ const orNull = (s: Shape): Shape => ({ ...s, nullable: true });
 const opt = (s: Shape): Shape => ({ ...s, optional: true });
 
 /** The fields cb copies from a results.jsonl entry only when it has them (pages.rs
- * `submission_fields`), on `attempts[]` and `board[]`. */
+ * `submission_fields`), on `attempts[]`. */
 const submissionFields = {
   submission: opt(str),
-  builds_on: opt(str),
   harness: opt(str),
   summary: opt(str),
-  pr: opt(int),
+  pr: opt(num),
 };
 
 export const SHAPE: Shape = obj({
@@ -119,39 +117,6 @@ export const SHAPE: Shape = obj({
           diff: orNull(str),
           runs: list(obj({ paired_ratio: orNull(num) })),
           ...submissionFields,
-        }),
-      ),
-      // Not read by any module: the page's own data feed.
-      board: list(
-        obj({
-          rank: int,
-          solver: str,
-          model: str,
-          value: orNull(num),
-          delta_pct: orNull(num),
-          at: str,
-          commit: str,
-          ...submissionFields,
-        }),
-      ),
-      // Not read by any module either. Written in patch mode only: always there (see max_patch_bytes).
-      patches: list(
-        obj({
-          id: str,
-          by: orNull(str),
-          model: orNull(str),
-          harness: orNull(str),
-          summary: orNull(str),
-          builds_on: orNull(str),
-          pr: orNull(int),
-          landed: bool,
-          verdict: str,
-          value: orNull(num),
-          first_at: orNull(str),
-          last_at: orNull(str),
-          attempts: list(int),
-          diff: orNull(str),
-          built_on_by: list(str),
         }),
       ),
     }),
