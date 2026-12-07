@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, statSync }
 import { dirname, join, resolve } from "node:path";
 import { accents } from "./config.ts";
 import type { SiteConfig } from "./config.ts";
-import { accentCss, faviconSvg } from "./html.ts";
+import { accentCss, droppedSoFar, faviconSvg } from "./html.ts";
 import { challengePages } from "./challenge.ts";
 import { submissionPages } from "./submission.ts";
 import { briefPages } from "./brief.ts";
@@ -137,6 +137,7 @@ export function build(dataDir: string, cfg: SiteConfig, baseUrl: string): void {
   const data = check(dataDir);
   const files: [string, Uint8Array | string][] = assetFiles(cfg);
   const root = resolve(dataDir);
+  const droppedBefore = droppedSoFar();
   for (const p of render(data, cfg, baseUrl, readPatches(dataDir))) {
     if (resolve(root, p.path).slice(0, root.length + 1) !== root + "/") throw new Error(`${p.path}: not a path under the output`);
     files.push([p.path, p.body]);
@@ -148,4 +149,9 @@ export function build(dataDir: string, cfg: SiteConfig, baseUrl: string): void {
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, body);
   }
+  // A restricted attribute whose value failed its rule was left out: the page is still safe,
+  // but may mean something else (a `hidden` dropped shows a control). cb prints the same line
+  // with `site:`; build.ts's messages all start `web:`.
+  const dropped = droppedSoFar() - droppedBefore;
+  if (dropped > 0) process.stderr.write(`web: warning: ${dropped} attribute(s) left out because their value failed its rule\n`);
 }

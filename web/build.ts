@@ -1,6 +1,7 @@
 // The entry the Site workflow runs: `node web/build.ts --data DIR --site-toml PATH --base-url URL`.
 // It rewrites the pages it owns in DIR, which `cb feed` just wrote. On failure it prints
-// `web: <message>` and exits 1; a failure before rendering writes nothing.
+// `web: <message>` and exits 1; a failure before rendering writes nothing. A page that left out
+// an attribute (its value failed its rule) still builds, with a `web: warning:` line on stderr.
 import { parseArgs } from "node:util";
 import { loadSiteConfig } from "./src/config.ts";
 import { baseUrl } from "./src/config-rules.ts";

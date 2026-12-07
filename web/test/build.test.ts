@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, pages } from "../src/site.ts";
 import { loadSiteConfig } from "../src/config.ts";
+import { EMPTY, el, htmlStr } from "../src/html.ts";
 
 const BUILD = new URL("../build.ts", import.meta.url).pathname;
 const SITE_TOML = new URL("../../site.toml", import.meta.url).pathname;
@@ -181,5 +182,25 @@ test("a failure or an escaping path after rendering starts writes and deletes no
     assert.ok(!existsSync(join(d2, esc)));
   } finally {
     pages.splice(0, pages.length, ...saved);
+  }
+});
+
+test("a render that leaves out an attribute warns on stderr; a clean one does not", (t) => {
+  const cfg = loadSiteConfig(SITE_TOML);
+  const said: string[] = [];
+  t.mock.method(process.stderr, "write", (s: string | Uint8Array) => {
+    said.push(String(s));
+    return true;
+  });
+  const saved = pages.slice();
+  try {
+    build(fixture(), cfg, "https://improve.blue");
+    assert.deepEqual(said, []);
+    pages.push(() => [{ path: "dropped.html", body: htmlStr(el("p", [["id", "a b!"], ["class", "a<b"]], EMPTY)) }]);
+    build(fixture(), cfg, "https://improve.blue");
+    assert.deepEqual(said, ["web: warning: 2 attribute(s) left out because their value failed its rule\n"]);
+  } finally {
+    pages.splice(0, pages.length, ...saved);
+    t.mock.restoreAll();
   }
 });
