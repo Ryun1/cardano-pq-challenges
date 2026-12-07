@@ -9,7 +9,8 @@ import { holder, timeHtml, times } from "./hub.ts";
 import { arr, asU64, finite, get, set, strOf, type Json } from "./json.ts";
 import { menuItems, page } from "./layout.ts";
 import * as num from "./num.ts";
-import { pageSlugs, type Page, type Patches } from "./site.ts";
+import { pageSlugs } from "./slugs.ts";
+import type { Page, Patches } from "./site.ts";
 import { charCount, rustTrim, rustTrimEnd } from "./text.ts";
 
 /** The page a diff path gets: `diffs/<slug>/<key>.patch` -> `<slug>/s/<key>.html`. null for any

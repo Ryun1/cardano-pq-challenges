@@ -16,6 +16,9 @@ import { menuItems, notFoundPage, page } from "./layout.ts";
 import type { Html } from "./html.ts";
 import type { Json } from "./json.ts";
 import { arr, get, strOf } from "./json.ts";
+import { isSlug, pageSlugs } from "./slugs.ts";
+
+export { isSlug, pageSlugs };
 
 export const SCHEMA = 2;
 
@@ -29,24 +32,6 @@ export type Renderer = (data: Json, cfg: SiteConfig, base: string, patches: Patc
  * directory. */
 export const OWNED: readonly string[] = ["index.html", "404.html", "agent.md", "assets/", "join/", "how/", "people/"];
 
-/** Top-level names the site writes itself: a challenge with one of these slugs gets no page. */
-const RESERVED = ["assets", "feeds", "diffs", "people", "how", "join"];
-
-/** challenge.rs `is_slug`. */
-export function isSlug(s: string): boolean {
-  return /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$/.test(s);
-}
-
-/** The slugs whose pages the site writes: listed challenges whose `page` is set. */
-export function pageSlugs(data: Json): string[] {
-  const out: string[] = [];
-  for (const c of arr(get(data, "challenges"))) {
-    const slug = strOf(get(c, "slug"));
-    if (isSlug(slug) && !RESERVED.includes(slug) && get(c, "page") === `${slug}/index.html`) out.push(slug);
-  }
-  return out;
-}
-
 /** Everything the build deletes before it rewrites. */
 export function owned(data: Json): string[] {
   return [...OWNED, ...pageSlugs(data).flatMap((s) => [`${s}/index.html`, `${s}/agent.md`, `${s}/s/`])];
@@ -54,13 +39,9 @@ export function owned(data: Json): string[] {
 
 /** The page functions Tasks 6-12 add to. */
 export const render: Renderer = (data, cfg, base, patches) => pages.flatMap((p) => p(data, cfg, base, patches));
-/** The registry: each page function adds its pages here. */
 /** `join/`, `people/` and `how/` (pages.rs `join_doc`, `people_doc`, `how_doc`): depth 1, no scripts or alternates. */
-function innerPage(path: string, meta: () => [string, string], main: (data: Json, cfg: SiteConfig) => Html): Renderer {
-  // The title and description are read when rendering, not at import: these modules import site.ts back.
-  return (data, cfg) => {
-    const [title, description] = meta();
-    return [
+function innerPage(path: string, title: string, description: string, main: (data: Json, cfg: SiteConfig) => Html): Renderer {
+  return (data, cfg) => [
     {
       path,
       body: page(
@@ -78,12 +59,12 @@ function innerPage(path: string, meta: () => [string, string], main: (data: Json
         main(data, cfg),
       ),
     },
-    ];
-  };
+  ];
 }
-const joinPages = innerPage("join/index.html", () => [JOIN_TITLE, JOIN_DESCRIPTION], (d, c) => joinPage(arr(get(d, "challenges")), c));
-const peoplePages = innerPage("people/index.html", () => [PEOPLE_TITLE, PEOPLE_DESCRIPTION], (d, c) => peoplePage(arr(get(d, "challenges")), c));
-const howPages = innerPage("how/index.html", () => [HOW_TITLE, HOW_DESCRIPTION], (d, c) => howPage(d, c));
+const joinPages = innerPage("join/index.html", JOIN_TITLE, JOIN_DESCRIPTION, (d, c) => joinPage(arr(get(d, "challenges")), c));
+const peoplePages = innerPage("people/index.html", PEOPLE_TITLE, PEOPLE_DESCRIPTION, (d, c) => peoplePage(arr(get(d, "challenges")), c));
+const howPages = innerPage("how/index.html", HOW_TITLE, HOW_DESCRIPTION, howPage);
+/** The registry: each page function adds its pages here. */
 export const pages: Renderer[] = [notFoundPage, hubPage, challengePages, submissionPages, joinPages, howPages, peoplePages];
 
 const ASSETS = ["style.css", "research.js", "lib.js", "enhance.js", "aero.css", "aero-wall.svg", "instrument-sans.woff2"];

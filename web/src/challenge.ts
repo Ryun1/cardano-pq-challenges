@@ -23,7 +23,8 @@ import { arr, asU64, finite, get, set, strOf, type Json } from "./json.ts";
 import * as num from "./num.ts";
 import * as prompt from "./prompt.ts";
 import { rustFixed } from "./rustfmt.ts";
-import { isSlug, pageSlugs, type Page } from "./site.ts";
+import { isSlug, pageSlugs } from "./slugs.ts";
+import type { Page } from "./site.ts";
 import { pagePath } from "./submission.ts";
 import { stripInvisible } from "./text.ts";
 

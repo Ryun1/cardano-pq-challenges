@@ -111,3 +111,10 @@ test("ordering: records, entries, who joined first, then login by bytes", () => 
   // The two odd logins fail the login rule, so they are no one's; "late" joined at no time: last.
   assert.deepEqual(people(cs).map((p) => p.login), ["dan", "eve", "cat", "amy", "bob", "zed", "bad", "late"]);
 });
+
+test("models sort by UTF-8 bytes: U+FF5E before U+10000", () => {
+  // UTF-16 order would put the astral name (a surrogate pair) first.
+  const m = (model: string, sub: string): Json => ({ by: "al", at: "2026-12-02T00:00:00Z", submission: sub, model });
+  const cs: Json[] = [{ slug: "x", direction: "maximise", state: "open", baseline: { value: 1.0 }, attempts: [m("a\u{10000}", "1"), m("a\uFF5E", "2")] }];
+  assert.deepEqual(people(cs)[0]!.models, ["a\uFF5E", "a\u{10000}"]);
+});
