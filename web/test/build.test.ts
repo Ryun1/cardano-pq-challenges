@@ -81,7 +81,7 @@ test("removes stale owned files only", () => {
   assert.equal(r.code, 0);
   assert.ok(!existsSync(join(dir, "how/old.html")));
   assert.ok(!existsSync(join(dir, "demo-one/s")));
-  assert.ok(!existsSync(join(dir, "demo-one/agent.md")));
+  assert.notEqual(readFileSync(join(dir, "demo-one/agent.md"), "utf8"), "old"); // rewritten with the brief
   assert.ok(!existsSync(join(dir, "assets/app.js")));
   for (const f of ["feeds/x.json", "extra.txt", "state.json", "challenges.json"]) assert.ok(existsSync(join(dir, f)), f);
   assert.deepEqual(readdirSync(join(dir, "assets")).sort(), [

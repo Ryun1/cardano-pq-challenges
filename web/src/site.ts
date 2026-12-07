@@ -8,6 +8,7 @@ import type { SiteConfig } from "./config.ts";
 import { accentCss, faviconSvg } from "./html.ts";
 import { challengePages } from "./challenge.ts";
 import { submissionPages } from "./submission.ts";
+import { briefPages } from "./brief.ts";
 import { hubPage } from "./hub.ts";
 import { peoplePage, TITLE as PEOPLE_TITLE, DESCRIPTION as PEOPLE_DESCRIPTION } from "./people.ts";
 import { howPage, TITLE as HOW_TITLE, DESCRIPTION as HOW_DESCRIPTION } from "./how.ts";
@@ -65,7 +66,7 @@ const joinPages = innerPage("join/index.html", JOIN_TITLE, JOIN_DESCRIPTION, (d,
 const peoplePages = innerPage("people/index.html", PEOPLE_TITLE, PEOPLE_DESCRIPTION, (d, c) => peoplePage(arr(get(d, "challenges")), c));
 const howPages = innerPage("how/index.html", HOW_TITLE, HOW_DESCRIPTION, howPage);
 /** The registry: each page function adds its pages here. */
-export const pages: Renderer[] = [notFoundPage, hubPage, challengePages, submissionPages, joinPages, howPages, peoplePages];
+export const pages: Renderer[] = [notFoundPage, hubPage, challengePages, submissionPages, joinPages, howPages, peoplePages, briefPages];
 
 const ASSETS = ["style.css", "research.js", "lib.js", "enhance.js", "aero.css", "aero-wall.svg", "instrument-sans.woff2"];
 const ASSET_DIR = new URL("../assets/", import.meta.url);
