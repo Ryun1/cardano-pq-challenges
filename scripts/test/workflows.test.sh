@@ -53,7 +53,8 @@
 #     literal of [A-Za-z0-9._-] segments, with no `.`/`..` segment and no expression except a leading
 #     `${{ runner.temp }}/`; in the deploy-key jobs a download path must start with it, and there is no
 #     upload-artifact step at all (checkout leaves the ssh key in the runner temp dir). setup-node:
-#     `package-manager-cache` must be `false` (no cache is restored into or saved from a job).
+#     `package-manager-cache` must be `false` (no cache is restored into or saved from a job)
+#     and `node-version` a literal X.Y.Z.
 # W15 a workflow_run workflow that holds a deploy-key job: each job in GUARDS has exactly its `if`, and
 #     every other job needs a guarded job and has no status-check function (success/always/cancelled/
 #     failure) in its `if`, so it is skipped whenever the guard skips.
@@ -716,6 +717,9 @@ def w14_action_inputs(wf)
       case action(step)
       when 'actions/setup-node'
         add.call('setup-node `package-manager-cache` must be `false`') unless with['package-manager-cache'] == false
+        unless with['node-version'].is_a?(String) && with['node-version'].match?(/\A\d+\.\d+\.\d+\z/)
+          add.call('setup-node `node-version` must be a literal X.Y.Z')
+        end
       when 'actions/download-artifact'
         if with.key?('github-token') && with['github-token'] != '${{ github.token }}'
           add.call('download-artifact `github-token` other than ${{ github.token }}')
