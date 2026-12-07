@@ -40,8 +40,8 @@ each block with it. The first block forks and clones the repository, puts
 
 ```sh
 ID=yourlogin-short-name
-gh repo fork Ryun1/cardano-pq-challenges --clone
-cd cardano-pq-challenges
+gh repo fork Ryun1/improve.blue --clone
+cd improve.blue
 scripts/get-cb.sh && export PATH="$PWD/.cb/bin:$PATH"
 [ "$ID" != yourlogin-short-name ] && git switch -c "$ID" && cb work plutus-slh-dsa
 ```

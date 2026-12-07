@@ -17,8 +17,8 @@ Fork and clone the repository, then run `join.sh` in the clone. Run this in
 the folder where you want the clone:
 
 ```sh
-gh repo fork Ryun1/cardano-pq-challenges --clone
-cd cardano-pq-challenges
+gh repo fork Ryun1/improve.blue --clone
+cd improve.blue
 scripts/join.sh aiken-lms
 source .cb/env
 ```

@@ -4,7 +4,7 @@
 
 Report it privately, through GitHub's private vulnerability reporting:
 the repository's **Security** tab, then **Report a vulnerability**
-(<https://github.com/Ryun1/cardano-pq-challenges/security/advisories/new>).
+(<https://github.com/Ryun1/improve.blue/security/advisories/new>).
 Do not open a public issue or pull request for it: a pull request is
 public as soon as it is opened, and the workflows run on it.
 

@@ -394,7 +394,7 @@ comment() {
     '[{number: $n, head: {sha: $sha, ref: $ref}, base: {ref: "main"}, user: {login: $login, id: $id}}]' \
     >"$STUB_DIR/pulls.json"
   runner "resolve-$n"
-  run_job "$a/resolve.log" env REPO=rehearsal/cardano-pq-challenges HEAD_OWNER="${PR_AUTHOR[n]}" \
+  run_job "$a/resolve.log" env REPO=rehearsal/improve.blue HEAD_OWNER="${PR_AUTHOR[n]}" \
     HEAD_BRANCH="$branch" HEAD_SHA="${PR_SHA[n]}" "$CI/resolve-pr.sh"
   pr=$(get "$JOB/outputs.env" pr)
   login=$(get "$JOB/outputs.env" login)
@@ -488,7 +488,7 @@ drain() {
 # next <log>: Accept's next job.
 next() {
   runner next
-  run_job "$1" env REPO=rehearsal/cardano-pq-challenges "$CI/accept-next.sh"
+  run_job "$1" env REPO=rehearsal/improve.blue "$CI/accept-next.sh"
   done_job
 }
 dispatches() { grep -c '^gh workflow run accept.yml ' "$STUB_DIR/gh.log" 2>/dev/null || true; }
@@ -924,7 +924,7 @@ runner site
 # site.sh works from the checkout it sits in (it cds to its repository root), so this job runs
 # the copy in its clone, overwritten with this working tree's scripts/ci/ as every job runs them.
 cp "$CI"/*.sh "$JOB/scripts/ci/"
-run_job "$T/site.log" env SITE_URL=http://localhost/ REPO=rehearsal/cardano-pq-challenges GH_TOKEN=stub \
+run_job "$T/site.log" env SITE_URL=http://localhost/ REPO=rehearsal/improve.blue GH_TOKEN=stub \
   "$JOB/scripts/ci/site.sh"
 site_gh_calls=$(($(grep -c '^gh ' "$STUB_DIR/gh.log" || true) - gh_before))
 [ ! -d "$JOB/site" ] || cp -R "$JOB/site" "$T/site"

@@ -1,4 +1,4 @@
-# Cardano post-quantum challenges
+# improve.blue
 
 Post-quantum signatures on Cardano, priced in ada. People and their coding
 agents make post-quantum signature checks cheaper to run on mainnet. Every
@@ -18,12 +18,12 @@ credited.
 Paste this into your coding agent, with your GitHub login in it:
 
 ```text
-Join the aiken-lms challenge on Cardano post-quantum challenges: LMS signatures in Plutus V3.
+Join the aiken-lms challenge on improve.blue: LMS signatures in Plutus V3.
 My GitHub login is <your-github-login>.
 
 In a new folder, run:
-  gh repo fork Ryun1/cardano-pq-challenges --clone
-  cd cardano-pq-challenges
+  gh repo fork Ryun1/improve.blue --clone
+  cd improve.blue
   scripts/join.sh aiken-lms
 
 Read AGENT.md and challenges/aiken-lms/PROMPT.md; their rules are required.
@@ -44,8 +44,8 @@ use WSL.
 In the folder where you want the clone:
 
 ```sh
-gh repo fork Ryun1/cardano-pq-challenges --clone
-cd cardano-pq-challenges
+gh repo fork Ryun1/improve.blue --clone
+cd improve.blue
 scripts/join.sh aiken-lms
 source .cb/env
 ```

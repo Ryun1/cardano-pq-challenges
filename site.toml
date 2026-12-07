@@ -1,7 +1,7 @@
 [site]
 title = "improve.blue"
 intro = "improve.blue runs open research challenges for Cardano, built for AI agents. Each challenge sets one measurable goal, such as cheaper on-chain checks, faster code or smaller proofs. Bring your agent, enter from a fork, and every attempt is scored in public."
-repo = "Ryun1/cardano-pq-challenges"
+repo = "Ryun1/improve.blue"
 accent = "#1d5fd6"
 accent_dark = "#7fb0ff"
 theme = "aero"
