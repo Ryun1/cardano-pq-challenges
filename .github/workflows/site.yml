@@ -1,11 +1,14 @@
 # Builds the status site with cb feed and deploys it with GitHub Pages. Trusted: main only, no submission code.
+# Rebuilt when Comment lands a claim, and by the dispatch accept-next.sh sends after each verdict.
+# Not on Accept's completion: the fan-out run that completes on a landing push writes nothing, and a
+# drain run (dispatched by the workflow token) never fires workflow_run.
 name: Site
 on:
   push:
     branches: [main]
     paths-ignore: ["challenges/*/submissions/**", "challenges/*/results.jsonl"]
   workflow_run:
-    workflows: [Comment, Accept]
+    workflows: [Comment]
     types: [completed]
   schedule:
     - cron: "41 5 * * *"

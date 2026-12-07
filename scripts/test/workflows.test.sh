@@ -122,7 +122,7 @@ FILES = {
   }],
   'site.yml' => ['Site', {
     'push' => { 'branches' => %w[main], 'paths-ignore' => NO_RESULTS },
-    'workflow_run' => { 'workflows' => %w[Comment Accept], 'types' => %w[completed] },
+    'workflow_run' => { 'workflows' => %w[Comment], 'types' => %w[completed] },
     'schedule' => [{ 'cron' => '41 5 * * *' }],
     'workflow_dispatch' => nil
   }],
