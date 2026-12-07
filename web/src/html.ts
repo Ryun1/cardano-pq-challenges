@@ -22,6 +22,7 @@
 // json_script is not ported: no page that web/ renders uses it.
 
 import { baseUrl, isExternal, isLink, isRepo, type Rgb } from "./config-rules.ts";
+import { rustFixed } from "./rustfmt.ts";
 import { stripInvisible } from "./text.ts";
 
 export type { Rgb };
@@ -507,28 +508,12 @@ export function avatar(src: Href, cls: string, px: number): Html {
   );
 }
 
-/** Rust `format!("{:.1}", v)`: one decimal, exact on the binary value, ties to even. A local
- * port until num.ts's `rustFixed` exists (Task 4): the caller maps non-finite to 0 first. */
-function fixed1(v: number): string {
-  if (Object.is(v, -0)) return "-0.0";
-  if (Math.abs(v) >= 1e21) return `${BigInt(v)}.0`;
-  const q = v * 4;
-  if (Number.isInteger(q) && Math.abs(q % 2) === 1) {
-    // an exact tie (v is an odd multiple of 0.25): pick the even tenth
-    const lo = Math.floor(v * 10);
-    const n = lo % 2 === 0 ? lo : lo + 1;
-    const t = (Math.abs(n) / 10).toFixed(1);
-    return n < 0 || (n === 0 && v < 0) ? `-${t}` : t;
-  }
-  return v.toFixed(1);
-}
-
 /** An avatar in an SVG chart: `<image>` at (`x`, `y`), `size` square, its numbers printed with
  * one decimal. Throws unless `src` is an `Href.avatar`. */
 export function svgAvatar(src: Href, cls: string, x: number, y: number, size: number): Html {
   if (src.kind !== "avatar") throw new Error(`svgAvatar: not an avatar: ${src.url}`);
   if (!isIdent(cls)) throw new Error(`svgAvatar: class ${JSON.stringify(cls)}`);
-  const n = (v: number): string => fixed1(Number.isFinite(v) ? v : 0);
+  const n = (v: number): string => rustFixed(Number.isFinite(v) ? v : 0, 1);
   return mk(
     `<image class="${cls}" href="${escape(src.url)}" x="${n(x)}" y="${n(y)}" width="${n(size)}" height="${n(size)}"/>`,
   );

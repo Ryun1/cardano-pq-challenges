@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { parseToml } from "./toml.ts";
 import { isRepo, isLink, isExternal, parseRgb } from "./config-rules.ts";
 import type { Rgb } from "./config-rules.ts";
+import { rustFixed } from "./rustfmt.ts";
 import { charCount, isInvisible, rustTrim } from "./text.ts";
 
 export { isRepo, isLink, isExternal };
@@ -154,7 +155,7 @@ function accent(p: string[], field: string, v: string | undefined, backgrounds: 
       p.push(`${field}: #rrggbb`);
       break;
     }
-    if (r < MIN_CONTRAST) p.push(`${field}: contrast ${r.toFixed(2)}:1 on ${bg}, at least ${MIN_CONTRAST}:1`);
+    if (r < MIN_CONTRAST) p.push(`${field}: contrast ${rustFixed(r, 2)}:1 on ${bg}, at least ${MIN_CONTRAST}:1`);
   }
   return v.toLowerCase();
 }
