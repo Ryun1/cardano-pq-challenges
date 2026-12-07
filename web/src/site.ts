@@ -9,7 +9,11 @@ import { accentCss, faviconSvg } from "./html.ts";
 import { challengePages } from "./challenge.ts";
 import { submissionPages } from "./submission.ts";
 import { hubPage } from "./hub.ts";
-import { notFoundPage } from "./layout.ts";
+import { peoplePage, TITLE as PEOPLE_TITLE, DESCRIPTION as PEOPLE_DESCRIPTION } from "./people.ts";
+import { howPage, TITLE as HOW_TITLE, DESCRIPTION as HOW_DESCRIPTION } from "./how.ts";
+import { joinPage, TITLE as JOIN_TITLE, DESCRIPTION as JOIN_DESCRIPTION } from "./join.ts";
+import { menuItems, notFoundPage, page } from "./layout.ts";
+import type { Html } from "./html.ts";
 import type { Json } from "./json.ts";
 import { arr, get, strOf } from "./json.ts";
 
@@ -51,7 +55,36 @@ export function owned(data: Json): string[] {
 /** The page functions Tasks 6-12 add to. */
 export const render: Renderer = (data, cfg, base, patches) => pages.flatMap((p) => p(data, cfg, base, patches));
 /** The registry: each page function adds its pages here. */
-export const pages: Renderer[] = [notFoundPage, hubPage, challengePages, submissionPages];
+/** `join/`, `people/` and `how/` (pages.rs `join_doc`, `people_doc`, `how_doc`): depth 1, no scripts or alternates. */
+function innerPage(path: string, meta: () => [string, string], main: (data: Json, cfg: SiteConfig) => Html): Renderer {
+  // The title and description are read when rendering, not at import: these modules import site.ts back.
+  return (data, cfg) => {
+    const [title, description] = meta();
+    return [
+    {
+      path,
+      body: page(
+        {
+          cfg,
+          menu: menuItems(data, cfg, 1),
+          depth: 1,
+          title,
+          description,
+          scripts: [],
+          alternates: [],
+          home: false,
+          generatedAt: strOf(get(data, "generated_at")),
+        },
+        main(data, cfg),
+      ),
+    },
+    ];
+  };
+}
+const joinPages = innerPage("join/index.html", () => [JOIN_TITLE, JOIN_DESCRIPTION], (d, c) => joinPage(arr(get(d, "challenges")), c));
+const peoplePages = innerPage("people/index.html", () => [PEOPLE_TITLE, PEOPLE_DESCRIPTION], (d, c) => peoplePage(arr(get(d, "challenges")), c));
+const howPages = innerPage("how/index.html", () => [HOW_TITLE, HOW_DESCRIPTION], (d, c) => howPage(d, c));
+export const pages: Renderer[] = [notFoundPage, hubPage, challengePages, submissionPages, joinPages, howPages, peoplePages];
 
 const ASSETS = ["style.css", "research.js", "lib.js", "enhance.js", "aero.css", "aero-wall.svg", "instrument-sans.woff2"];
 const ASSET_DIR = new URL("../assets/", import.meta.url);
