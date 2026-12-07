@@ -87,7 +87,8 @@ function groupDigits(d: string): string {
   return out;
 }
 
-/** A byte count as (Rust `>>` is `/` here: `n` is a multiple of the unit, so the division is exact and, unlike JS `>>`, safe past 2^31.) A byte count as `262,144 bytes (256 KiB)`; the KiB or MiB part only for an exact multiple. */
+/** A byte count as `262,144 bytes (256 KiB)`; the KiB or MiB part only for an exact multiple. Rust's `n >> 20` is
+ * `n / 2^20` here: `n` is a multiple of the unit, so it is exact, and safe past 2^31 where JS `>>` is not. */
 export function bytesText(n: number): string {
   let unit = "";
   if (n >= 1 << 20 && n % (1 << 20) === 0) unit = ` (${rustDisplay(n / (1 << 20))} MiB)`;
