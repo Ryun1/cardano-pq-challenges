@@ -1,0 +1,112 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const BUILD = new URL("../build.ts", import.meta.url).pathname;
+const SITE_TOML = new URL("../../site.toml", import.meta.url).pathname;
+
+function run(dir: string, toml = SITE_TOML) {
+  const r = spawnSync("node", [BUILD, "--data", dir, "--site-toml", toml, "--base-url", "https://improve.blue"], { encoding: "utf8" });
+  return { code: r.status, err: r.stderr };
+}
+
+function fixture(over: Record<string, unknown> = {}, schema = 2): string {
+  const dir = mkdtempSync(join(tmpdir(), "web-build-"));
+  const c = { slug: "demo-one", family: "resource", submission_mode: "patch", status: "open", page: "demo-one/index.html", agent: "demo-one/agent.md", ...over };
+  writeFileSync(join(dir, "challenges.json"), JSON.stringify({ site_schema_version: schema, challenges: [c] }));
+  return dir;
+}
+
+function snapshot(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (rel: string): void => {
+    for (const n of readdirSync(join(dir, rel)).sort()) {
+      const r = rel ? `${rel}/${n}` : n;
+      const s = statSync(join(dir, r));
+      if (s.isDirectory()) walk(r);
+      else out[r] = `${s.mtimeMs}:${readFileSync(join(dir, r), "latin1")}`;
+    }
+  };
+  walk("");
+  return out;
+}
+
+test("refuses a dir without challenges.json", () => {
+  const dir = mkdtempSync(join(tmpdir(), "web-build-"));
+  writeFileSync(join(dir, "keep.txt"), "x");
+  const before = snapshot(dir);
+  const r = run(dir);
+  assert.equal(r.code, 1);
+  assert.equal(r.err.trim(), `web: ${dir} is not cb feed output (no challenges.json)`);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test("refuses schema 3", () => {
+  const dir = fixture({}, 3);
+  const before = snapshot(dir);
+  const r = run(dir);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /^web: site_schema_version 3/);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test("refuses inplace, research and a non-aero theme", () => {
+  let r = run(fixture({ submission_mode: "inplace" }));
+  assert.equal(r.code, 1);
+  assert.equal(r.err.trim(), 'web: demo-one: submission_mode "inplace" is not supported by web/ (cb renders it)');
+  r = run(fixture({ family: "research" }));
+  assert.equal(r.code, 1);
+  assert.equal(r.err.trim(), "web: demo-one: family research is not supported by web/ (cb renders it)");
+  const dir = fixture();
+  const toml = join(dir, "plain.toml");
+  writeFileSync(toml, readFileSync(SITE_TOML, "utf8").replace('theme = "aero"', 'theme = "plain"'));
+  r = run(dir, toml);
+  assert.equal(r.code, 1);
+  assert.equal(r.err.trim(), 'web: site.toml: theme "plain" is not supported by web/ (cb renders it)');
+});
+
+test("removes stale owned files only", () => {
+  const dir = fixture();
+  for (const f of ["how/old.html", "feeds/x.json", "extra.txt", "demo-one/s/old.html", "demo-one/agent.md", "assets/app.js", "state.json"]) {
+    mkdirSync(join(dir, f, ".."), { recursive: true });
+    writeFileSync(join(dir, f), "old");
+  }
+  const r = run(dir);
+  assert.equal(r.err, "");
+  assert.equal(r.code, 0);
+  assert.ok(!existsSync(join(dir, "how/old.html")));
+  assert.ok(!existsSync(join(dir, "demo-one/s")));
+  assert.ok(!existsSync(join(dir, "demo-one/agent.md")));
+  assert.ok(!existsSync(join(dir, "assets/app.js")));
+  for (const f of ["feeds/x.json", "extra.txt", "state.json", "challenges.json"]) assert.ok(existsSync(join(dir, f)), f);
+  assert.deepEqual(readdirSync(join(dir, "assets")).sort(), [
+    "accent.css", "aero-wall.svg", "aero.css", "enhance.js", "favicon.svg", "instrument-sans.woff2", "lib.js", "research.js", "style.css",
+  ]);
+});
+
+test("bad site.toml writes nothing", () => {
+  const dir = fixture();
+  mkdirSync(join(dir, "how"));
+  writeFileSync(join(dir, "how/old.html"), "old");
+  const before = snapshot(dir);
+  const toml = join(dir, "bad.toml");
+  writeFileSync(toml, "[site]\ntitle = \n");
+  const after = snapshot(dir);
+  const r = run(dir, toml);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /^web: site\.toml: /);
+  assert.deepEqual(snapshot(dir), after);
+  assert.deepEqual(Object.keys(after).filter((k) => k !== "bad.toml"), Object.keys(before));
+  rmSync(join(dir, "bad.toml"));
+});
+
+test("a reserved or unsafe slug is never swept", () => {
+  const dir = fixture({ slug: "feeds", page: null, agent: null });
+  mkdirSync(join(dir, "feeds"));
+  writeFileSync(join(dir, "feeds/x.json"), "{}");
+  assert.equal(run(dir).code, 0);
+  assert.ok(existsSync(join(dir, "feeds/x.json")));
+});

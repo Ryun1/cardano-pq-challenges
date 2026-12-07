@@ -1,6 +1,5 @@
 // Tests of lib.js, the pure functions the page scripts share. Run with
-// `node --test crates/cb/assets/site/test/lib.test.js`; the Rust test
-// `site_js_unit_tests` runs it too.
+// `node --test web/test/lib.test.cjs`.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
