@@ -5,8 +5,10 @@
 # Env: SITE_URL (where site/ is served), REPO (owner/name), GH_TOKEN (read-only: pull requests).
 # Working directory: anywhere in a checkout of main; it runs from the repository root.
 #
-#   1. cb feed --out site --base-url SITE_URL --at <now>: the feeds and the pages. Every text a
-#      submission wrote reaches the pages only through cb feed, which escapes it (docs/site.md).
+#   1. cb feed --out site --base-url SITE_URL --at <now>: the feeds and the data the pages are
+#      built from. Every text a submission wrote reaches the pages only through cb feed, which
+#      sanitises it into challenges.json and diffs/; web/ then renders it and escapes it
+#      (web/src/html.ts) in step 1b (the builder's docs/site.md for the data).
 #   1b. node web/build.ts --data site --site-toml site.toml --base-url SITE_URL: the pages, built
 #      by web/ over the files cb feed just wrote (challenges.json and diffs/). It replaces
 #      cb's pages and keeps its feeds, and it reads nothing a stranger wrote except through
