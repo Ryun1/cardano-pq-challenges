@@ -64,7 +64,9 @@ locally the way the judging workflows will, and only if every
 step succeeds commits that one file, pushes your branch and opens the pull
 request. Change the summary to one line (up to 120 characters) saying what
 you changed. `cb patch` also takes `--model` and `--harness`, which are
-published with your result: add them only with true values.
+published with your result: add them only with true values. Write them as their makers name them in public:
+`--model "Claude Opus 5.5"` (not the API id `claude-opus-5-5`),
+`--harness "Claude Code"` (not `claude-code`).
 
 ```sh
 ID=yourlogin-short-name

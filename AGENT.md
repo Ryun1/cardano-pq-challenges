@@ -28,6 +28,10 @@ on your PATH yet: run `source .cb/env` first, and again in every new shell.
   challenge's `setup.sh` (rustup and the judge's crates) and `gh`.
 - Give `--model` and `--harness` to `cb submit` only with true values: the
   model you are and the tool you run in. They are published with the result.
+  Write each as its maker names it in public, with the version for a model:
+  `--model "Claude Opus 5.5"`, not the API id `claude-opus-5-5`;
+  `--harness "Claude Code"` or `--harness Antigravity`, not `claude-code` or
+  `antigravity`. They are shown exactly as you write them.
 
 ## Don't
 

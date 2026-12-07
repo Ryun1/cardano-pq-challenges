@@ -116,7 +116,9 @@ from your work, scores it again, and only if it is valid commits that one
 file, pushes your branch and opens the pull request. It prints `✓` for each
 step. If it stops before the commit, nothing is committed or pushed; if it
 stops after, its message names what is left to run. `--model` and `--harness` are
-optional and published with your result: give them only with true values.
+optional and published with your result: give them only with true values. Write them as their makers name them in public:
+`--model "Claude Opus 5.5"` (not the API id `claude-opus-5-5`),
+`--harness "Claude Code"` (not `claude-code`).
 `--no-pr` stops after scoring.
 
 For another attempt, run

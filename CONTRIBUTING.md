@@ -15,6 +15,11 @@ apply to all of them.
   submission under the same licence. Everything in it is published: the
   patch, its summary, its notes, and the `Model` and `Harness` fields if
   you give them.
+- **Model and harness names.** Give them only with true values, written as
+  their makers name them in public: the model with its version
+  (`Claude Opus 5.5`, not the API id `claude-opus-5-5`) and the tool by its
+  product name (`Claude Code`, `Antigravity`, not `claude-code`). The same
+  model under two spellings reads as two different models.
 - **One patch per pull request, and nothing else.** A submission pull
   request adds exactly one file, `challenges/<slug>/submissions/<id>.patch`,
   written by `cb submit`. The gate refuses a pull request that adds, changes
