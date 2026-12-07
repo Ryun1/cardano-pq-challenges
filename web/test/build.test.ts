@@ -151,15 +151,16 @@ test("a failure or an escaping path after rendering starts writes and deletes no
     writeFileSync(join(dir, "how/old.html"), "old");
     return dir;
   };
+  const saved = pages.slice();
   try {
     const d1 = stale();
     const b1 = snapshot(d1);
-    pages.push(() => {
+    pages.unshift(() => {
       throw new Error("boom");
     });
     assert.throws(() => build(d1, cfg, "https://improve.blue"), /boom/);
     assert.deepEqual(snapshot(d1), b1);
-    pages.pop();
+    pages.shift();
 
     const d2 = stale();
     const b2 = snapshot(d2);
@@ -169,6 +170,6 @@ test("a failure or an escaping path after rendering starts writes and deletes no
     assert.deepEqual(snapshot(d2), b2);
     assert.ok(!existsSync(join(d2, esc)));
   } finally {
-    pages.length = 0;
+    pages.splice(0, pages.length, ...saved);
   }
 });
