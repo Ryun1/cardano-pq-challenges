@@ -2,7 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { htmlStr } from "../src/html.ts";
-import { fileHtml, lineClass, pagePath, rustLines, split } from "../src/submission.ts";
+import { fileHtml, lineClass, pagePath, rustLines, split, submissionPage } from "../src/submission.ts";
+import { loadSiteConfig } from "../src/config.ts";
+import type { Json } from "../src/json.ts";
 
 const LONG_LINE = 2000;
 
@@ -47,4 +49,17 @@ test("long lines count characters, not code units", () => {
   assert.ok(!h2.includes(" open") && h2.includes("compiled output, folded"));
   const many = htmlStr(fileHtml(0, { name: "a.txt", lines: Array(401).fill("+x") as string[] }));
   assert.ok(!many.includes(" open"));
+});
+
+test("a login that is no GitHub user is the person alone, not wrapped (submission.rs)", () => {
+  // Found by the hostile fixture (Task 13): Rust pushes `person` itself when `Href::user` is
+  // None; `a(None, …)` would wrap it in a <span>.
+  const cfg = loadSiteConfig(new URL("../../site.toml", import.meta.url).pathname);
+  const c: Json = { slug: "t", name: "T", record: null };
+  const page = (by: string) =>
+    htmlStr(submissionPage(c, { submission: "x-y", stage: "pr", status: "rejected", at: "", by }, "", cfg));
+  const bad = page("not a login <b>");
+  assert.ok(bad.includes('<p class="sub-who"><bdi>not a login &lt;b&gt;</bdi></p>'), bad);
+  const good = page("alice");
+  assert.ok(good.includes('<p class="sub-who"><a href="https://github.com/alice"'), good);
 });

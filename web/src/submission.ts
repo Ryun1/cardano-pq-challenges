@@ -143,7 +143,8 @@ export function submissionPage(c: Json, att: Json, patch: string, cfg: SiteConfi
     const recSub = get(c, "record", "submission");
     const crowned = holder(c) === login && (typeof recSub === "string" ? recSub : null) === set(get(att, "submission"));
     const p = person(login, crowned);
-    who.push(a(Href.user(login), p));
+    const user = Href.user(login);
+    who.push(user !== null ? a(user, p) : p);
   }
   const tools: Html[] = [];
   const m = set(get(att, "model"));

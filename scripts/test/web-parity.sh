@@ -2,7 +2,7 @@
 # Parity of web/ (the TypeScript site generator) with cb: both build the site from the same
 # challenges and the files that web/ owns must be byte-identical.
 #
-#   scripts/test/web-parity.sh [--repo DIR] [--only GLOB]...
+#   scripts/test/web-parity.sh [--repo DIR [--hostile] | --all] [--only GLOB]...
 #
 # Needs the pinned cb on PATH (scripts/get-cb.sh, then PATH="$PWD/.cb/bin:$PATH") and node.
 # Runs `cb feed --root DIR/challenges` into A (with the repo as the working directory, as cb
@@ -12,12 +12,19 @@
 #     <slug>/index.html, agent.md and s/), or only the paths matching GLOB (relative to the
 #     site, e.g. 'assets/*'; repeatable: a path matching any GLOB is compared).
 # Exits 0 only when everything compared is equal; otherwise it prints each differing path and
-# the first 40 lines of `diff -u`. --repo defaults to the repository this script is in.
+# the first 40 lines of `diff -u`. --repo defaults to the repository this script is in; web/ is
+# always this repository's. --all runs this repository and the hostile, edge and private
+# fixtures of scripts/dev/web-fixture.sh. --hostile (which --all gives the hostile fixture)
+# also fails when a page of web/'s carries the fixture's markup raw (`<img src=x`,
+# `<svg onload`) or no page shows `&lt;/script&gt;`, i.e. the needles did not land escaped.
 set -euo pipefail
 
 HERE=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-REPO=$(CDPATH='' cd -- "$HERE/../.." && pwd)
+SELF=$(CDPATH='' cd -- "$HERE/../.." && pwd)
+REPO=$SELF
 ONLY=()
+ALL=0
+HOSTILE=0
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -25,6 +32,14 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { echo 'web-parity.sh: --repo needs a directory' >&2; exit 2; }
       REPO=$(CDPATH='' cd -- "$2" && pwd)
       shift 2
+      ;;
+    --all)
+      ALL=1
+      shift
+      ;;
+    --hostile)
+      HOSTILE=1
+      shift
       ;;
     --only)
       [ $# -ge 2 ] || { echo 'web-parity.sh: --only needs a glob' >&2; exit 2; }
@@ -38,6 +53,36 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# --all: this repository, then each fixture of scripts/dev/web-fixture.sh, each in a fresh
+# directory, with the same --only globs. Exits 0 only when every run does.
+if [ "$ALL" -eq 1 ]; then
+  [ "$REPO" = "$SELF" ] || { echo 'web-parity.sh: --all and --repo do not go together' >&2; exit 2; }
+  FIX=$(mktemp -d "${TMPDIR:-/tmp}/web-fixtures.XXXXXX")
+  trap 'rm -rf "$FIX"' EXIT
+  ARGS=()
+  for g in ${ONLY[@]+"${ONLY[@]}"}; do ARGS+=(--only "$g"); done
+  BAD=()
+  echo '== this repository'
+  "$HERE/web-parity.sh" ${ARGS[@]+"${ARGS[@]}"} || BAD+=(repository)
+  for m in hostile edge private; do
+    echo "== fixture: $m"
+    EXTRA=()
+    [ "$m" != hostile ] || EXTRA=(--hostile)
+    if "$SELF/scripts/dev/web-fixture.sh" "$m" "$FIX/$m" >/dev/null; then
+      "$HERE/web-parity.sh" --repo "$FIX/$m" ${EXTRA[@]+"${EXTRA[@]}"} ${ARGS[@]+"${ARGS[@]}"} || BAD+=("$m")
+    else
+      echo "web-parity.sh: web-fixture.sh $m failed" >&2
+      BAD+=("$m")
+    fi
+  done
+  if [ ${#BAD[@]} -ne 0 ]; then
+    echo "web-parity.sh: --all failed: ${BAD[*]}" >&2
+    exit 1
+  fi
+  echo 'web-parity.sh: --all identical (this repository, hostile, edge, private)'
+  exit 0
+fi
+
 command -v cb >/dev/null 2>&1 || { echo 'web-parity.sh: cb is not on PATH (scripts/get-cb.sh)' >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo 'web-parity.sh: node is not on PATH' >&2; exit 2; }
 
@@ -49,7 +94,7 @@ B=$TMP/B
 (cd "$REPO" && cb feed --root "$REPO/challenges" --out "$A" --base-url https://improve.blue --at 2026-12-07T00:00:00Z) >"$TMP/cb.log" 2>&1 ||
   { cat "$TMP/cb.log" >&2; echo 'web-parity.sh: cb feed failed' >&2; exit 1; }
 cp -R "$A" "$B"
-node "$REPO/web/build.ts" --data "$B" --site-toml "$REPO/site.toml" --base-url https://improve.blue
+node "$SELF/web/build.ts" --data "$B" --site-toml "$REPO/site.toml" --base-url https://improve.blue
 
 FAILS=0
 
@@ -107,6 +152,19 @@ done <"$TMP/a.list"
 if [ "$COMPARED" -eq 0 ]; then
   echo 'FAIL no file matched what is to be compared'
   FAILS=$((FAILS + 1))
+fi
+
+# --hostile: the needles of web-fixture.sh's hostile fixture reached web/'s pages, escaped.
+if [ "$HOSTILE" -eq 1 ]; then
+  RAW=$(cd "$B" && grep -rlE --include='*.html' '<img src=x|<svg onload' . || true)
+  if [ -n "$RAW" ]; then
+    echo "FAIL raw needle markup in: $RAW"
+    FAILS=$((FAILS + 1))
+  fi
+  if ! (cd "$B" && grep -rqF --include='*.html' '&lt;/script&gt;' .); then
+    echo 'FAIL no page shows the escaped needle &lt;/script&gt;'
+    FAILS=$((FAILS + 1))
+  fi
 fi
 
 if [ "$FAILS" -ne 0 ]; then
