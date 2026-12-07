@@ -362,7 +362,7 @@ export function lex(src: string, pinned: readonly (readonly [string, number])[])
   const lx: Lexed = { plain: s.slice(), blank: s.slice(), literals: [], lineCounts: pinned.map(() => 0), problems: [] };
   let at = 0;
   for (const c of src) {
-    if (c === " " || c === " " || c === "\r") {
+    if (c === "\u2028" || c === "\u2029" || c === "\r") {
       const shown = c === "\r" ? "'\\r'" : `'\\u{${c.codePointAt(0)!.toString(16)}}'`;
       lx.problems.push([at, R_LINE, `${shown}: a line terminator this lexer does not treat as one`]);
     }

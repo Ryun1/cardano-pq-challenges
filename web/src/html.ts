@@ -77,7 +77,7 @@ function escape(s: string): string {
 export function visible(s: string): string {
   let mapped = "";
   for (const c of s) {
-    mapped += c === "\n" || c === "\r" || c === "\t" || c === "\u0085" || c === " " || c === " " ? " " : c;
+    mapped += c === "\n" || c === "\r" || c === "\t" || c === "\u0085" || c === "\u2028" || c === "\u2029" ? " " : c;
   }
   return stripInvisible(mapped);
 }

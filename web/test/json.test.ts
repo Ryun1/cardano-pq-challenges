@@ -32,5 +32,5 @@ test("set is non-empty after rustTrim", () => {
   assert.equal(set("  "), null);
   assert.equal(set(" a "), " a ");
   assert.equal(set(1), null);
-  assert.equal(set("﻿"), "﻿");
+  assert.equal(set("\uFEFF"), "\uFEFF");
 });

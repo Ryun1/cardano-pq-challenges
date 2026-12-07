@@ -58,7 +58,7 @@ test("records are promotions and models dedupe on what shows", () => {
       slug: "x", direction: "maximise", state: "open", baseline: { value: 1.0, at: "2026-12-01T00:00:00Z" },
       record: { value: 2.0, by: "al", at: "2026-12-02T00:00:00Z", status: "promoted" },
       attempts: [
-        { stage: "promotion", status: "promoted", by: "al", submission: "al-1", value: 2.0, at: "2026-12-02T00:00:00Z", model: "gpt​-6" },
+        { stage: "promotion", status: "promoted", by: "al", submission: "al-1", value: 2.0, at: "2026-12-02T00:00:00Z", model: "gpt\u200B-6" },
         { stage: "pr", status: "promoted", by: "al", submission: "al-2", value: 9.0, at: "2026-12-03T00:00:00Z", model: "gpt-6" },
         { stage: "promotion", status: "baseline", by: "bo", submission: "bo-1", value: 1.0, at: "2026-12-01T00:00:00Z" },
       ],

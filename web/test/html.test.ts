@@ -13,9 +13,9 @@ import { parseRgb } from "../src/config-rules.ts";
 
 const LONG_TOKEN_LEN = 3000;
 const HOSTILE_SUMMARY =
-  "<img src=x onerror=alert(1)> **bold** [x](javascript:alert(1)) ‮evil‬ " + "A".repeat(LONG_TOKEN_LEN);
+  "<img src=x onerror=alert(1)> **bold** [x](javascript:alert(1)) \u202Eevil\u202C " + "A".repeat(LONG_TOKEN_LEN);
 const HOSTILE_NOTES =
-  "</pre><script>alert(1)</script>\n[click](javascript:alert(1))\nsee ‮txt.exe‬\n" +
+  "</pre><script>alert(1)</script>\n[click](javascript:alert(1))\nsee \u202Etxt.exe\u202C\n" +
   "B".repeat(LONG_TOKEN_LEN) +
   "\n";
 
@@ -32,7 +32,7 @@ const hrefStr = (h: Href | null): string | null => (h === null ? null : h.asStr(
 
 test("html escapes and links only through the allowlist", () => {
   assert.equal(s(text("<a href=\"x\">&'")), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;");
-  assert.equal(s(untrusted("a‮<b>")), "<bdi>a&lt;b&gt;</bdi>");
+  assert.equal(s(untrusted("a\u202E<b>")), "<bdi>a&lt;b&gt;</bdi>");
   assert.equal(
     s(el("td", [["data-label", "\"><script>"]], text("v"))),
     "<td data-label=\"&quot;&gt;&lt;script&gt;\">v</td>",
@@ -46,7 +46,7 @@ test("html escapes and links only through the allowlist", () => {
   assert.equal(Href.pr(repo, 7).asStr(), "https://github.com/Ryun1/cardano-pq-challenges/pull/7");
   assert.equal(Href.commit(repo, "HEAD"), null);
   assert.equal(Href.user("alice")!.asStr(), "https://github.com/alice");
-  for (const bad of ["a/b", "javascript:x", "", "x‮"]) assert.equal(Href.user(bad), null, bad);
+  for (const bad of ["a/b", "javascript:x", "", "x\u202E"]) assert.equal(Href.user(bad), null, bad);
   assert.equal(Href.github("javascript:alert(1)"), null);
   assert.equal(Href.github("https://github.com.evil.io/x"), null);
   assert.equal(
@@ -91,7 +91,7 @@ function unescape(str: string): string | null {
 function spacedRef(str: string): string {
   let out = "";
   for (const ch of str) {
-    const m = "\n\r\t  \u0085".includes(ch) ? " " : ch;
+    const m = "\n\r\t\u2028\u2029\u0085".includes(ch) ? " " : ch;
     if (!isInvisible(m.codePointAt(0)!)) out += m;
   }
   return out;
@@ -101,7 +101,7 @@ function spacedRef(str: string): string {
 function hostileStrings(): string[] {
   const ALPHABET = [
     "<", ">", '"', "'", "&", "/", "=", ";", "#", ":", "a", "Z", "0", " ", "\t", "\n",
-    "\r", "\0", "‮", "​", "﻿", "\u0085", " ", "\\", "é", "日",
+    "\r", "\0", "\u202E", "\u200B", "\uFEFF", "\u0085", "\u2028", "\\", "é", "日",
   ];
   let seed = 0x5eedn;
   const next = (): number => {
@@ -150,24 +150,24 @@ test("hostile fixture text stays text", () => {
   for (const h of [untrusted(HOSTILE_SUMMARY), text(HOSTILE_SUMMARY)]) {
     for (const bad of ["<img", "<script", "</pre"]) assert.ok(!s(h).includes(bad), bad);
   }
-  assert.ok(!s(untrusted(HOSTILE_SUMMARY)).includes("‮"));
+  assert.ok(!s(untrusted(HOSTILE_SUMMARY)).includes("\u202E"));
   assert.ok(s(untrusted(HOSTILE_SUMMARY)).includes("&lt;img src=x onerror=alert(1)&gt;"));
   assert.ok(s(untrusted(HOSTILE_SUMMARY)).endsWith(`${"A".repeat(LONG_TOKEN_LEN)}</bdi>`));
 });
 
 test("untrusted cannot close its bdi", () => {
   assert.equal(s(untrusted("</bdi><script>")), "<bdi>&lt;/bdi&gt;&lt;script&gt;</bdi>");
-  assert.equal(s(untrusted("⁦</bdi>⁩")), "<bdi>&lt;/bdi&gt;</bdi>");
+  assert.equal(s(untrusted("\u2066</bdi>\u2069")), "<bdi>&lt;/bdi&gt;</bdi>");
   assert.equal(s(untrusted("")), "<bdi></bdi>");
   assert.equal(s(untrusted("&#x202E;x")), "<bdi>&amp;#x202E;x</bdi>");
 });
 
 test("whitespace controls become spaces", () => {
   assert.equal(s(untrusted("line one\nline two")), "<bdi>line one line two</bdi>");
-  assert.equal(s(untrusted("a\r\nb\tc d e\u0085f​g")), "<bdi>a  b c d e fg</bdi>");
-  assert.equal(s(untrustedPlain("<t>\nx‮")), "&lt;t&gt; x");
-  assert.equal(s(el("p", [["title", "a\nb‮"]], EMPTY)), '<p title="a b"></p>');
-  assert.equal(visible("a\nb​c"), "a bc");
+  assert.equal(s(untrusted("a\r\nb\tc\u2028d\u2029e\u0085f\u200Bg")), "<bdi>a  b c d e fg</bdi>");
+  assert.equal(s(untrustedPlain("<t>\nx\u202E")), "&lt;t&gt; x");
+  assert.equal(s(el("p", [["title", "a\nb\u202E"]], EMPTY)), '<p title="a b"></p>');
+  assert.equal(visible("a\nb\u200Bc"), "a bc");
 });
 
 test("html values join and display", () => {
@@ -273,7 +273,7 @@ test("el quotes every value and allows svg names", () => {
     '<svg viewBox="0 0 1 1" preserveAspectRatio="none"></svg>',
   );
   assert.equal(
-    s(el("meta", [["name", "description"], ["content", 'a"b‮\n']], EMPTY)),
+    s(el("meta", [["name", "description"], ["content", 'a"b\u202E\n']], EMPTY)),
     '<meta name="description" content="a&quot;b ">',
   );
   assert.equal(
@@ -282,7 +282,7 @@ test("el quotes every value and allows svg names", () => {
   );
   assert.equal(s(el("circle", [["fill", "#5b3fd1"], ["r", "2"]], EMPTY)), '<circle fill="#5b3fd1" r="2"></circle>');
   assert.ok(isIdent("alice-x"));
-  for (const bad of ["", 'a"b', "a<b", "a‮", "a:b", "a.b"]) assert.ok(!isIdent(bad), bad);
+  for (const bad of ["", 'a"b', "a<b", "a\u202E", "a:b", "a.b"]) assert.ok(!isIdent(bad), bad);
   assert.equal(ident("alice-x"), "alice-x");
   assert.equal(ident("a b\n"), null);
 });
@@ -444,7 +444,7 @@ test("style data comes from typed builders", () => {
 });
 
 test("site.toml links and pages share one rule", () => {
-  for (const l of ["https://github.com/x​", "https://github.com/x‮"]) {
+  for (const l of ["https://github.com/x\u200B", "https://github.com/x\u202E"]) {
     assert.equal(Href.github(l), null);
   }
 });
@@ -518,7 +518,7 @@ test("run-time fragments are plain ids", () => {
   assert.equal(Href.fragmentId("a_b-C9")!.asStr(), "#a_b-C9");
   assert.ok(Href.fragmentId("a".repeat(100)) !== null);
   for (const bad of [
-    "", "3f", "-a", "a b", 'a"b', "a#b", "a/b", "a.b", "javascript:x", "a\n", "a‮", "é", "a".repeat(101),
+    "", "3f", "-a", "a b", 'a"b', "a#b", "a/b", "a.b", "javascript:x", "a\n", "a\u202E", "é", "a".repeat(101),
   ]) {
     assert.equal(Href.fragmentId(bad), null, JSON.stringify(bad));
   }
@@ -529,7 +529,7 @@ const HOSTILE_PATHS = [
   "", "/", "/etc", "//evil.io/x", "../x", "./x", "a/./b", "a/../b", "a/..", "a/.", "...", "a/b.", "a//b", "a/",
   "%2e%2e/x", "..%2fx", "%252e%252e/x", "a\\b", "..\\x", "javascript:alert(1)", "a/javascript:x",
   "data:text/html,x", "a/data:x", "a\rb", "a\nb", "a\tb", "a\0b", "a b", "a ", "a∕b", "a⁄b",
-  "．．/x", "a․html", "a?b", "a#b", "a;b", "a‮b", 'a"b',
+  "．．/x", "a․html", "a?b", "a#b", "a;b", "a\u202Eb", 'a"b',
 ];
 
 test("internal and blob paths refuse hostile input", () => {
@@ -564,7 +564,7 @@ test("github builders refuse hostile input", () => {
   assert.equal(Href.pr(repo, 18446744073709551615n).asStr(), "https://github.com/Ryun1/x/pull/18446744073709551615");
   for (const bad of [
     "", "a", "/x", "x/", "a/b/c", "a/.", "a/..", "../b", "a b/c", "a/b c", "a/b\n", "a\\b/c", "a/b%2fc",
-    "javascript:alert(1)/x", "a/javascript:x", "a/data:x", "a/b?c", "a/b#c", "a/b‮", "a∕b", "-.-/x\0",
+    "javascript:alert(1)/x", "a/javascript:x", "a/data:x", "a/b?c", "a/b#c", "a/b\u202E", "a∕b", "-.-/x\0",
   ]) {
     assert.equal(Repo.parse(bad), null, JSON.stringify(bad));
   }
@@ -584,7 +584,7 @@ test("github builders refuse hostile input", () => {
   assert.ok(Href.user("a".repeat(39)) !== null);
   for (const bad of [
     "", "a".repeat(40), "a/b", "..", ".", "a.b", "a_b", "a b", "alice\n", "alice\r", "a\tb", "a\0", "%2e%2e",
-    "аlice", "javascript:x", "data:x", "a?b", "a#b", "a\\b", "//x", "x‮", "alice ",
+    "аlice", "javascript:x", "data:x", "a?b", "a#b", "a\\b", "//x", "x\u202E", "alice ",
   ]) {
     assert.equal(Href.user(bad), null, JSON.stringify(bad));
   }
@@ -594,8 +594,8 @@ test("github builders refuse hostile input", () => {
     "", "javascript:alert(1)", "data:text/html,x", "http://github.com/x", "HTTPS://github.com/x", "//github.com/x",
     "https://github.com", "https://github.com.evil.io/x", "https://github.com@evil.io/x", " https://github.com/x",
     "https://github.com/x y", "https://github.com/x\ny", "https://github.com/x\r", "https://github.com/x\t",
-    "https://github.com/x\0", "https://github.com/\\evil.io", "https://github.com/x‮",
-    "https://github.com/x​", 'https://github.com/x"><script>', `https://github.com/${"a".repeat(200)}`,
+    "https://github.com/x\0", "https://github.com/\\evil.io", "https://github.com/x\u202E",
+    "https://github.com/x\u200B", 'https://github.com/x"><script>', `https://github.com/${"a".repeat(200)}`,
   ]) {
     assert.equal(Href.github(bad), null, JSON.stringify(bad));
   }
@@ -616,7 +616,7 @@ test("absolute links need a plain http base", () => {
   for (const bad of [
     "", "javascript:x", "data:text/html,x", "ftp://x.io", "//x.io", "x.io", "HTTPS://x.io", "https://", "https:///x",
     "https://user:pw@x.io", "https://user@x.io/pq", "https://x.io/a@b", "https://x.io/?q=1", "https://x.io/#f",
-    "https://x.io/a b", "https://x.io/\n", "https://x.io\t", "https://x.io\0", "https://x.io‮/",
+    "https://x.io/a b", "https://x.io/\n", "https://x.io\t", "https://x.io\0", "https://x.io\u202E/",
     "https://x.io\\y", 'https://x.io/"><script>',
   ]) {
     assert.equal(Href.absolute(bad, "a.html"), null, JSON.stringify(bad));

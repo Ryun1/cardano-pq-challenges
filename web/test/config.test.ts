@@ -225,7 +225,7 @@ test("accents: default and given", () => {
 });
 
 test("site.toml links and pages share one rule", () => {
-  for (const link of ["https://github.com/x​", "https://github.com/x‮"]) {
+  for (const link of ["https://github.com/x\u200B", "https://github.com/x\u202E"]) {
     assert.equal(Href.github(link), null);
     assert.equal(isLink(link), false);
     const e = problems(`${T}\n[[upcoming]]\nslug = "abc"\ntitle = "x"\none_line = "x"\nlink = "${link}"\n`);

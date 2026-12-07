@@ -18,7 +18,7 @@ test("the invisible predicate covers controls, bidi and zero-width", () => {
   for (const c of VISIBLE) assert.ok(!isInvisible(c), c.toString(16));
   const s = String.fromCodePoint(...INVISIBLE);
   assert.equal(stripInvisible(`a${s}b`), "ab");
-  assert.equal(stripInvisible("x\u{E0041}y​y"), "xyy");
+  assert.equal(stripInvisible("x\u{E0041}y\u200By"), "xyy");
 });
 
 test("clip", () => {
@@ -49,22 +49,22 @@ test("plain and redactEmails", () => {
 });
 
 test("rustTrim follows Unicode White_Space", () => {
-  assert.equal(rustTrim("﻿a\u0085"), "﻿a");
-  assert.equal(rustTrim("  　a  "), "a");
+  assert.equal(rustTrim("\uFEFFa\u0085"), "\uFEFFa");
+  assert.equal(rustTrim(" \u00A0\u3000a\u2028 "), "a");
   assert.equal(rustTrimStart("  a "), "a ");
   assert.equal(rustTrimEnd("  a "), "  a");
 });
 
 test("splitWhitespace", () => {
-  assert.deepEqual(splitWhitespace("a\u0085b﻿c"), ["a", "b﻿c"]);
+  assert.deepEqual(splitWhitespace("a\u0085b\uFEFFc"), ["a", "b\uFEFFc"]);
   assert.deepEqual(splitWhitespace("  "), []);
   assert.deepEqual(splitWhitespace(" a  b\n"), ["a", "b"]);
 });
 
 test("cmpRust orders by code point, as Rust orders by UTF-8", () => {
-  assert.equal(cmpRust("￿", "😀"), -1);
-  assert.equal("￿" < "😀", false);
-  assert.equal(cmpRust("😀", "￿"), 1);
+  assert.equal(cmpRust("\uFFFF", "😀"), -1);
+  assert.equal("\uFFFF" < "😀", false);
+  assert.equal(cmpRust("😀", "\uFFFF"), 1);
   assert.equal(cmpRust("a", "a"), 0);
   assert.equal(cmpRust("a", "ab"), -1);
 });

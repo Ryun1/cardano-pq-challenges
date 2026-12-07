@@ -397,8 +397,8 @@ test("code cannot hide from the lexer", () => {
     ["var y = {} / 1; e.write(s); var z = 1 / 2;", R_SLASH],
     ["i++ / 1; e.write(s); var t = 1 /2;", R_SLASH],
     // ... and a line JavaScript ends where this lexer would not
-    ["// x e.innerHTML = s;", R_LINE],
-    ["// x e.innerHTML = s;", R_LINE],
+    ["// x\u2028e.innerHTML = s;", R_LINE],
+    ["// x\u2029e.innerHTML = s;", R_LINE],
     ["// x\re.innerHTML = s;", R_LINE],
     // the second review: a `/` in a regex's character class
     ["if (s) /[//]/.test(s); e.innerHTML = s;", R_SLASH],
@@ -412,13 +412,13 @@ test("code cannot hide from the lexer", () => {
     ["x = 1; <!-- /*\ne.innerHTML = s;\n// */", R_HTML_COMMENT],
     ["--> /*\ne.innerHTML = s;\n// */", R_HTML_COMMENT],
     // non-ASCII white space around a computed call
-    ["var f = e[k] (s);", R_CHAR],
-    ["var f = e[k] (s);", R_CHAR],
-    ["var f = e[k]﻿(s);", R_CHAR],
+    ["var f = e[k]\u00A0(s);", R_CHAR],
+    ["var f = e[k]\u2003(s);", R_CHAR],
+    ["var f = e[k]\uFEFF(s);", R_CHAR],
     ["var f = e[k]\u000b(s);", R_CHAR],
     // a string that continues onto the next line
     ['var a = "x\\\ne.innerHTML = s; //";', R_UNTERMINATED],
-    ['var a = "x e.innerHTML = s; //";', R_LINE],
+    ['var a = "x\u2028e.innerHTML = s; //";', R_LINE],
     // a pinned line's text with more on its line is not that pinned line
     ['var ROOT = /^(\\.\\.\\/)*$/.test(root) ? root : ""; /[/]/; e.innerHTML = s;', R_SLASH],
   ];
@@ -447,10 +447,10 @@ test("a hashbang or private name is refused", () => {
   for (const x of SCRIPTS) {
     const clean = SRC[x.name]!;
     for (const probe of probes) {
-      for (const lead of ["", "﻿", "  ", "\n\n", "\t"]) {
+      for (const lead of ["", "\uFEFF", "  ", "\n\n", "\t"]) {
         const p = scan(`${lead}${probe}${clean}`, x);
         assert.ok(p.some((m) => m.includes(`[${R_HASH}]`)), `${x.name}: ${JSON.stringify(lead + probe)}: ${JSON.stringify(p)}`);
-        if (lead === "﻿") assert.ok(p.some((m) => m.includes(`[${R_CHAR}]`)));
+        if (lead === "\uFEFF") assert.ok(p.some((m) => m.includes(`[${R_CHAR}]`)));
         assert.ok(!p.some((m) => m.startsWith(`${x.name}: [`)), JSON.stringify(p));
       }
     }
