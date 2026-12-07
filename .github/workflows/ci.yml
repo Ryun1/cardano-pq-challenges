@@ -1,4 +1,4 @@
-# Lint, the docs test, the challenges' own tests, and the end-to-end
+# Lint (with the web/ type-check and tests), the web/ parity check against cb, the docs test, the challenges' own tests, and the end-to-end
 # rehearsal (which runs cb preflight, R01).
 # A fork PR's CI runs the PR's own copy of these files with a read-only token and no secrets:
 # that is the standard pull_request model, and it is why CI may run PR code. A submission PR
@@ -26,7 +26,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
       - run: scripts/test/lint.sh
+  web-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - run: scripts/get-cb.sh --github-path
+      - run: scripts/test/web-parity.sh --all
   challenges:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

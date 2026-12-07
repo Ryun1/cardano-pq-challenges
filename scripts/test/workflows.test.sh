@@ -14,7 +14,7 @@
 #     most 32 deep, one YAML document; no anchors, aliases, tags, duplicate keys or yes/no/on/off;
 #     only known keys at the top, job and step levels; every job has steps. Any error while
 #     checking a file (a parser or file-system error, a stack overflow) is a W0 line, never a skip.
-# W1  every `uses:` is one of the five pinned `owner/repo@sha # vX.Y.Z` lines, character for character.
+# W1  every `uses:` is one of the six pinned `owner/repo@sha # vX.Y.Z` lines, character for character.
 # W2  no `run:` contains `${{`; expressions appear only under if/with/env/concurrency/outputs/
 #     environment/runs-on.
 # W3  every workflow has a top-level `permissions`.
@@ -52,7 +52,8 @@
 #     `github-token` only as `${{ github.token }}`. Every download and upload `path` (each line) is a
 #     literal of [A-Za-z0-9._-] segments, with no `.`/`..` segment and no expression except a leading
 #     `${{ runner.temp }}/`; in the deploy-key jobs a download path must start with it, and there is no
-#     upload-artifact step at all (checkout leaves the ssh key in the runner temp dir).
+#     upload-artifact step at all (checkout leaves the ssh key in the runner temp dir). setup-node:
+#     `package-manager-cache` must be `false` (no cache is restored into or saved from a job).
 # W15 a workflow_run workflow that holds a deploy-key job: each job in GUARDS has exactly its `if`, and
 #     every other job needs a guarded job and has no status-check function (success/always/cancelled/
 #     failure) in its `if`, so it is skipped whenever the guard skips.
@@ -89,7 +90,8 @@ PINNED = [
   'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1',
   'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1',
   'actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0',
-  'actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1'
+  'actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1',
+  'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0'
 ].freeze
 EVENTS = %w[pull_request_target pull_request push workflow_run schedule workflow_dispatch].freeze
 TOP_KEYS = %w[name run-name on permissions concurrency env jobs].freeze
@@ -140,7 +142,8 @@ INPUTS = {
   'actions/upload-artifact' => %w[name path if-no-files-found],
   'actions/download-artifact' => %w[name pattern path run-id github-token],
   'actions/upload-pages-artifact' => %w[path],
-  'actions/deploy-pages' => []
+  'actions/deploy-pages' => [],
+  'actions/setup-node' => %w[node-version package-manager-cache]
 }.freeze
 RUNNER_TEMP = '${{ runner.temp }}/'.freeze
 # A literal relative path: segments of [A-Za-z0-9._-], none of them `.` or `..`, an optional final `/`.
@@ -711,6 +714,8 @@ def w14_action_inputs(wf)
       add = ->(msg) { f << Fail.new('W14', wf.file, id, step_label(step, i), msg) }
       (with.keys - allowed).each { |k| add.call("#{action(step)} does not take `#{k}`") }
       case action(step)
+      when 'actions/setup-node'
+        add.call('setup-node `package-manager-cache` must be `false`') unless with['package-manager-cache'] == false
       when 'actions/download-artifact'
         if with.key?('github-token') && with['github-token'] != '${{ github.token }}'
           add.call('download-artifact `github-token` other than ${{ github.token }}')
