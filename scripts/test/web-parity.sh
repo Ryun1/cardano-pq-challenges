@@ -59,7 +59,7 @@ owned() {
   case $f in
     index.html | 404.html | agent.md | assets/* | join/* | how/* | people/*) return 0 ;;
   esac
-  for slug in "${SLUGS[@]}"; do
+  for slug in ${SLUGS[@]+"${SLUGS[@]}"}; do
     case $f in
       "$slug"/index.html | "$slug"/agent.md | "$slug"/s/*) return 0 ;;
     esac
@@ -78,7 +78,6 @@ wanted() {
 (cd "$A" && find . -type f | LC_ALL=C sort) >"$TMP/a.list"
 SLUGS=()
 while IFS= read -r s; do SLUGS+=("$s"); done < <(cd "$A" && find . -mindepth 2 -maxdepth 2 -name index.html | sed 's#^\./##; s#/index.html$##' | grep -v -x -E 'assets|join|how|people' || true)
-
 
 # With --only, the lists are cut to the same globs.
 (cd "$B" && find . -type f | LC_ALL=C sort) >"$TMP/b.all"

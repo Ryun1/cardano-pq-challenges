@@ -4,6 +4,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { build, pages } from "../src/site.ts";
+import { loadSiteConfig } from "../src/config.ts";
 
 const BUILD = new URL("../build.ts", import.meta.url).pathname;
 const SITE_TOML = new URL("../../site.toml", import.meta.url).pathname;
@@ -104,9 +106,69 @@ test("bad site.toml writes nothing", () => {
 });
 
 test("a reserved or unsafe slug is never swept", () => {
-  const dir = fixture({ slug: "feeds", page: null, agent: null });
-  mkdirSync(join(dir, "feeds"));
-  writeFileSync(join(dir, "feeds/x.json"), "{}");
-  assert.equal(run(dir).code, 0);
-  assert.ok(existsSync(join(dir, "feeds/x.json")));
+  for (const slug of ["feeds", "diffs", "assets", "../x", "Bad_Slug"]) {
+    const dir = fixture({ slug, page: `${slug}/index.html`, agent: `${slug}/agent.md` });
+    for (const f of ["feeds/x.json", "feeds/index.html", "diffs/x.patch", "diffs/index.html", "x/keep.txt"]) {
+      mkdirSync(join(dir, f, ".."), { recursive: true });
+      writeFileSync(join(dir, f), "keep");
+    }
+    mkdirSync(join(dir, "Bad_Slug"));
+    writeFileSync(join(dir, "Bad_Slug/index.html"), "keep");
+    assert.equal(run(dir).code, 0, slug);
+    for (const f of ["feeds/x.json", "feeds/index.html", "diffs/x.patch", "diffs/index.html", "x/keep.txt", "Bad_Slug/index.html"]) assert.ok(existsSync(join(dir, f)), `${slug}: ${f}`);
+  }
+});
+
+test("a parseable but invalid site.toml writes nothing", () => {
+  const dir = fixture();
+  mkdirSync(join(dir, "how"));
+  writeFileSync(join(dir, "how/old.html"), "old");
+  const toml = mkdtempSync(join(tmpdir(), "web-toml-")) + "/site.toml";
+  writeFileSync(toml, readFileSync(SITE_TOML, "utf8").replace('accent = "#1d5fd6"', 'accent = "red"'));
+  const before = snapshot(dir);
+  const r = run(dir, toml);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /^web: site\.toml: /);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test("challenges without an array, and a bad --base-url, fail with the web: prefix", () => {
+  const dir = mkdtempSync(join(tmpdir(), "web-build-"));
+  writeFileSync(join(dir, "challenges.json"), JSON.stringify({ site_schema_version: 2, challenges: {} }));
+  let r = run(dir);
+  assert.equal(r.code, 1);
+  assert.equal(r.err.trim(), "web: challenges.json has no challenges array");
+  const s = spawnSync("node", [BUILD, "--data", fixture(), "--site-toml", SITE_TOML, "--base-url", "ftp://x"], { encoding: "utf8" });
+  assert.equal(s.status, 1);
+  assert.match(s.stderr, /^web: --base-url "ftp:\/\/x"/);
+});
+
+test("a failure or an escaping path after rendering starts writes and deletes nothing", () => {
+  const cfg = loadSiteConfig(SITE_TOML);
+  const stale = (): string => {
+    const dir = fixture();
+    mkdirSync(join(dir, "how"));
+    writeFileSync(join(dir, "how/old.html"), "old");
+    return dir;
+  };
+  try {
+    const d1 = stale();
+    const b1 = snapshot(d1);
+    pages.push(() => {
+      throw new Error("boom");
+    });
+    assert.throws(() => build(d1, cfg, "https://improve.blue"), /boom/);
+    assert.deepEqual(snapshot(d1), b1);
+    pages.pop();
+
+    const d2 = stale();
+    const b2 = snapshot(d2);
+    const esc = `../escape-${process.pid}-${Date.now()}.html`;
+    pages.push(() => [{ path: "ok.html", body: "x" }, { path: esc, body: "x" }]);
+    assert.throws(() => build(d2, cfg, "https://improve.blue"), /not a path under the output/);
+    assert.deepEqual(snapshot(d2), b2);
+    assert.ok(!existsSync(join(d2, esc)));
+  } finally {
+    pages.length = 0;
+  }
 });

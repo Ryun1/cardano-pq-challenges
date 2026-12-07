@@ -46,7 +46,8 @@ export function owned(data: Json): string[] {
 
 /** The page functions Tasks 6-12 add to. */
 export const render: Renderer = (data, cfg, base, patches) => pages.flatMap((p) => p(data, cfg, base, patches));
-const pages: Renderer[] = [];
+/** The registry: each page function adds its pages here. */
+export const pages: Renderer[] = [];
 
 const ASSETS = ["style.css", "research.js", "lib.js", "enhance.js", "aero.css", "aero-wall.svg", "instrument-sans.woff2"];
 const ASSET_DIR = new URL("../assets/", import.meta.url);
@@ -94,6 +95,7 @@ export function check(dataDir: string): Json {
   } catch (e) {
     throw new Error(`${join(dataDir, "challenges.json")}: ${(e as Error).message}`);
   }
+  if (!Array.isArray(get(data, "challenges"))) throw new Error("challenges.json has no challenges array");
   const v = get(data, "site_schema_version");
   if (v !== SCHEMA) throw new Error(`site_schema_version ${JSON.stringify(v)} is not supported (web/ renders ${SCHEMA})`);
   for (const c of arr(get(data, "challenges"))) {
