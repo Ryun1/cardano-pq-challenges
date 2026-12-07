@@ -15,10 +15,20 @@ function run(dir: string, toml = SITE_TOML) {
   return { code: r.status, err: r.stderr };
 }
 
+/** The least challenge that has the shape `checkShape` wants (a pending one: no baseline or record). */
+const SHAPED = {
+  slug: "demo-one", title: null, summary: null, state: "pending", family: "resource", direction: "maximise", metric: "m",
+  min_improvement_bips: 100, submission_mode: "patch", editable: [], max_bytes: 1, max_patch_bytes: 1, rules_file: false,
+  page: "demo-one/index.html", agent: "demo-one/agent.md", feed: null, prompt: null, submit_steps: [], baseline: null,
+  record: null, to_beat: null, to_beat_strict: null,
+  judging: { statistic: "s", runner: "r", salted_inputs: true }, targets: [], context: null,
+  display: { name: "demo-one", title: "demo-one" }, cost: null, budget: [], attempts: [], board: [], patches: [],
+};
+
 function fixture(over: Record<string, unknown> = {}, schema = 2): string {
   const dir = mkdtempSync(join(tmpdir(), "web-build-"));
-  const c = { slug: "demo-one", family: "resource", submission_mode: "patch", status: "open", page: "demo-one/index.html", agent: "demo-one/agent.md", ...over };
-  writeFileSync(join(dir, "challenges.json"), JSON.stringify({ site_schema_version: schema, challenges: [c] }));
+  const c = { ...SHAPED, ...over };
+  writeFileSync(join(dir, "challenges.json"), JSON.stringify({ site_schema_version: schema, generated_at: "2026-12-07T00:00:00Z", upcoming: [], challenges: [c] }));
   return dir;
 }
 

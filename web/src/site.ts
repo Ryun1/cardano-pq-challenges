@@ -18,6 +18,7 @@ import type { Html } from "./html.ts";
 import type { Json } from "./json.ts";
 import { arr, get, strOf } from "./json.ts";
 import { isSlug, pageSlugs } from "./slugs.ts";
+import { checkShape } from "./shape.ts";
 
 export { isSlug, pageSlugs };
 
@@ -124,6 +125,10 @@ export function check(dataDir: string): Json {
     const mode = get(c, "submission_mode");
     if (mode !== "patch") throw no(`submission_mode ${JSON.stringify(mode)}`);
   }
+  // cb changes page data without bumping the schema version, and the renderer reads leniently:
+  // refuse a challenges.json that is not the shape it was written against.
+  const problems = checkShape(data);
+  if (problems.length > 0) throw new Error(`challenges.json is not the shape web/ renders:\n${problems.join("\n")}`);
   return data;
 }
 
