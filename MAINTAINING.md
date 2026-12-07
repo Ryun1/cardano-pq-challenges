@@ -5,7 +5,7 @@ into `main`, like any other maintainer change (`CONTRIBUTING.md`); the
 commands use the GitHub CLI (`gh`) from a full clone of this repository.
 How the workflows fit together is in the README ("How judging works") and
 in the builder's
-[pipeline documentation](https://github.com/Ryun1/auto-research-challenge-builder/blob/cb-v0.6.2/docs/pipeline.md).
+[pipeline documentation](https://github.com/Ryun1/auto-research-challenge-builder/blob/cb-v0.6.3/docs/pipeline.md).
 
 ## Launching a challenge
 
