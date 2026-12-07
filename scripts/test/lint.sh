@@ -163,15 +163,20 @@ pin_check() {
 pin_check
 
 # 6. web/ (Node 24 or newer: the tests use the built-in TypeScript support).
+# Locally a missing or old node skips web/; in CI (CI set) it fails, so a broken setup-node
+# cannot pass the job green.
+web_skip() {
+  if [ -n "${CI:-}" ]; then failed "web: $1"; else echo "lint.sh: skip web/ checks: $1"; fi
+}
 web_check() {
   local major
   if ! command -v node >/dev/null 2>&1; then
-    echo 'lint.sh: skip web/ checks: node not found (needs node 24 or newer)'
+    web_skip 'node not found (needs node 24 or newer)'
     return
   fi
   major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
   if [ "$major" -lt 24 ]; then
-    echo "lint.sh: skip web/ checks: node $(node --version) is older than 24"
+    web_skip "node $(node --version) is older than 24"
     return
   fi
   echo '--- web/'
