@@ -143,14 +143,44 @@ test("a join path outside scripts is refused", () => {
   assert.doesNotThrow(() => parseSiteToml('[site]\ntitle = "T"\njoin = "scripts/join_pq-2.sh"\n'));
 });
 
-test("this repo's site.toml parses", async () => {
-  const { readFileSync } = await import("node:fs");
-  const c = parseSiteToml(readFileSync(new URL("../../site.toml", import.meta.url), "utf8"));
+// A fixed copy of the shape of this repo's site.toml, so renaming the repository or editing
+// upcoming[] does not touch these assertions.
+const LIKE_THIS_REPO = `[site]
+title = "Example"
+intro = "Example runs open research challenges."
+repo = "example/example"
+accent = "#1d5fd6"
+accent_dark = "#7fb0ff"
+theme = "aero"
+setup = ["scripts/get-cb.sh", 'export PATH="$PWD/.cb/bin:$PATH"']
+headline = "A headline."
+join = "scripts/join.sh"
+wordmark = """
+█▀▀ ▀▄▀
+██▄ █ █"""
+
+[[upcoming]]
+slug = "later-one"
+title = "A later one"
+one_line = "One line."
+when = "Later"
+link = "https://github.com/example/example/issues/1"
+`;
+
+test("a site.toml shaped like this repo's parses", () => {
+  const c = parseSiteToml(LIKE_THIS_REPO);
   assert.equal(c.theme, "aero");
-  assert.equal(c.repo, "Ryun1/cardano-pq-challenges");
+  assert.equal(c.repo, "example/example");
   assert.equal(c.wordmark!.split("\n").length, 2);
   assert.equal(c.upcoming.length, 1);
-  assert.equal(c.upcoming[0]!.slug, "zkposp-guest-cycles");
+  assert.equal(c.upcoming[0]!.slug, "later-one");
+  assert.equal(c.upcoming[0]!.when, "Later");
+});
+
+test("this repo's site.toml loads", () => {
+  // Nothing name-specific: the live file changes with the repository.
+  const c = loadSiteConfig(new URL("../../site.toml", import.meta.url).pathname);
+  assert.equal(c.theme, "aero");
 });
 
 test("theme", () => {

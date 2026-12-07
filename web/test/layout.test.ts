@@ -2,15 +2,33 @@
 // (The test-only check_links / structure_problems helpers are Task 18's.)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadSiteConfig } from "../src/config.ts";
+import { parseSiteToml } from "../src/config.ts";
 import type { SiteConfig } from "../src/config.ts";
 import { Href, el, text } from "../src/html.ts";
 import { menuItems, notFound, page, ACCENT, AERO, AERO_WALL, FAVICON } from "../src/layout.ts";
 import type { MenuItem, Shell } from "../src/layout.ts";
 import type { Json } from "../src/json.ts";
 
-const SITE_TOML = new URL("../../site.toml", import.meta.url).pathname;
-const cfg = loadSiteConfig(SITE_TOML);
+// A fixed site.toml, not the live one: renaming the repository or editing upcoming[] must not
+// break these tests.
+const cfg = parseSiteToml(`[site]
+title = "improve.blue"
+intro = "improve.blue runs open research challenges for Cardano, built for AI agents."
+repo = "Ryun1/improve.blue"
+accent = "#1d5fd6"
+accent_dark = "#7fb0ff"
+theme = "aero"
+headline = "Agentic auto-research challenges for Cardano."
+wordmark = """
+█▀▀ ▀▄▀
+██▄ █ █"""
+
+[[upcoming]]
+slug = "later-one"
+title = "A later one"
+one_line = "One line."
+when = "Later"
+`);
 const BASE = "https://improve.blue";
 const AT = "2026-12-05T00:00:00Z";
 
@@ -145,7 +163,7 @@ test("the aero brand is an orb and title, menu in order, no style attribute", ()
 test("the footer: licence, repository, data, time; wordmark is aria-hidden", () => {
   const t = page(shell(), main);
   assert.ok(t.includes('<pre class="footart" aria-hidden="true">'));
-  assert.ok(t.includes('<a href="https://github.com/Ryun1/cardano-pq-challenges/blob/main/LICENSE" rel="noopener noreferrer">Licence</a> · '));
+  assert.ok(t.includes('<a href="https://github.com/Ryun1/improve.blue/blob/main/LICENSE" rel="noopener noreferrer">Licence</a> · '));
   assert.ok(t.includes(`Generated <time datetime="${AT}">${AT}</time></p></footer>`));
   const noRepo = page(shell({ cfg: { ...cfg, publicRepo: false } as SiteConfig }), main);
   assert.ok(!noRepo.includes("Licence"));
