@@ -108,6 +108,9 @@ test("in place and research have no generated prompt", () => {
   }
 });
 
+// Not ported: by_hand_commands_are_true_of_this_cb (parses each `cb` line against the real clap
+// CLI, via shell_words) and by_hand_parses_in_bash_and_zsh (`bash -n`/`zsh -n`). Only the
+// `#`/`<`/`>` check survives here.
 test("by-hand lines are safe to paste into bash and zsh", () => {
   for (const join of [null, "scripts/join.sh"]) {
     const c = cfg();

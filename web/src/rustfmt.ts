@@ -50,15 +50,37 @@ export function rustFixed(v: number, d: number): string {
   return sign + (d > 0 ? `${digits.slice(0, digits.length - d)}.${digits.slice(digits.length - d)}` : digits);
 }
 
+/** Shortest round-trip digits of finite |v| > 0 as Rust's flt2dec picks them: JS's digits, except
+ * when the exact value is the midpoint of two equally short candidates, where JS picks the even one
+ * and Rust the upper one. Returns the digit string and the decimal exponent of its first digit. */
+function shortest(v: number): { digits: string; exp: number } {
+  const a = Math.abs(v);
+  const [m, ex] = a.toExponential().split("e") as [string, string];
+  let digits = m.replace(".", "");
+  let exp = Number(ex);
+  const e10 = exp - (digits.length - 1); // a is about digits * 10^e10
+  const { n, k } = exact(a);
+  const s = e10 + k;
+  const d2 = 2n * BigInt(digits) + 1n; // the midpoint above, times 2, in units of 10^e10
+  const tie = s >= 0 ? 2n * n === d2 * 10n ** BigInt(s) : 2n * n * 10n ** BigInt(-s) === d2;
+  if (tie) {
+    const up = (BigInt(digits) + 1n).toString();
+    if (Number(`${up}e${e10}`) === a) {
+      exp += up.length - digits.length;
+      digits = up.replace(/0+$/, "") || "0";
+    }
+  }
+  return { digits, exp };
+}
+
 /** Rust `format!("{:e}", v)` (`d` null: shortest digits) or `format!("{:.de}", v)`. */
 export function rustExp(v: number, d: number | null = null): string {
   const sp = special(v);
   if (sp !== null) return sp;
   const sign = negative(v) ? "-" : "";
   if (d === null) {
-    // JS's shortest round-trip digits; only the `+` of the exponent differs.
-    const s = Math.abs(v).toExponential();
-    return sign + s.replace("e+", "e");
+    const { digits, exp } = shortest(v);
+    return `${sign}${digits[0]}${digits.length > 1 ? "." + digits.slice(1) : ""}e${exp}`;
   }
   if (v === 0) return `${sign}0${d > 0 ? "." + "0".repeat(d) : ""}e0`;
   const { n, k } = exact(v);
@@ -78,9 +100,7 @@ export function rustDisplay(v: number): string {
   if (sp !== null) return sp;
   if (v === 0) return Object.is(v, -0) ? "-0" : "0";
   const sign = v < 0 ? "-" : "";
-  const [m, ex] = Math.abs(v).toExponential().split("e") as [string, string];
-  const digits = m.replace(".", "");
-  const e = Number(ex);
+  const { digits, exp: e } = shortest(v);
   let out: string;
   if (e >= digits.length - 1) out = digits + "0".repeat(e - (digits.length - 1));
   else if (e >= 0) out = `${digits.slice(0, e + 1)}.${digits.slice(e + 1)}`;

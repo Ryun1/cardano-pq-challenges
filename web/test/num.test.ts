@@ -48,6 +48,19 @@ test("rustFixed: Rust {:.N}, exact value, ties to even", () => {
   assert.equal(rustFixed(0.00005, 4), "0.0001");
 });
 
+test("shortest digits: an exact tie between two shortest candidates picks the upper one, as Rust does", () => {
+  // JS picks the even digit; Rust's flt2dec the upper one (checked with rustc 1.96).
+  for (const [v, d, e] of [
+    [1000000000000000.25, "1000000000000000.3", "1.0000000000000003e15"],
+    [1000000000000001.25, "1000000000000001.3", "1.0000000000000013e15"],
+    [0.00016260147094726562, "0.00016260147094726563", "1.6260147094726563e-4"],
+    [15.363479614257812, "15.363479614257813", "1.5363479614257813e1"],
+  ] as const) {
+    assert.equal(rustDisplay(v), d);
+    assert.equal(rustExp(v), e);
+  }
+});
+
 test("rustExp: Rust {:e} and {:.Ne}", () => {
   assert.equal(rustExp(1e300, 3), "1.000e300");
   assert.equal(rustExp(-2.5e-12, 3), "-2.500e-12");
@@ -141,7 +154,7 @@ test("a value is never printed across the bar", () => {
   const v = ulpBelow(0.001);
   const s = valueByBar(c, v);
   assert.equal(Number(s), v, s);
-  assert.equal(s, rustExp(v));
+  assert.equal(s, "9.999999999999998e-4"); // Rust `{:e}` of the float below 0.001
 });
 
 const ch = (dir: string, metric: string, t: number): Json =>
