@@ -7,6 +7,7 @@ import { accents } from "./config.ts";
 import type { SiteConfig } from "./config.ts";
 import { accentCss, faviconSvg } from "./html.ts";
 import { challengePages } from "./challenge.ts";
+import { submissionPages } from "./submission.ts";
 import { hubPage } from "./hub.ts";
 import { notFoundPage } from "./layout.ts";
 import type { Json } from "./json.ts";
@@ -50,7 +51,7 @@ export function owned(data: Json): string[] {
 /** The page functions Tasks 6-12 add to. */
 export const render: Renderer = (data, cfg, base, patches) => pages.flatMap((p) => p(data, cfg, base, patches));
 /** The registry: each page function adds its pages here. */
-export const pages: Renderer[] = [notFoundPage, hubPage, challengePages];
+export const pages: Renderer[] = [notFoundPage, hubPage, challengePages, submissionPages];
 
 const ASSETS = ["style.css", "research.js", "lib.js", "enhance.js", "aero.css", "aero-wall.svg", "instrument-sans.woff2"];
 const ASSET_DIR = new URL("../assets/", import.meta.url);
