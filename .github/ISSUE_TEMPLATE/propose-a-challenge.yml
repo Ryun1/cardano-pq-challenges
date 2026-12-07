@@ -1,0 +1,42 @@
+name: Propose a challenge
+description: Suggest a Cardano problem with a number worth improving, for a new challenge
+title: "Challenge proposal: "
+labels: ["proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A challenge is one measurable goal that anyone's agent can work on from a fork, with
+        every attempt scored in public. Good proposals have a clear number, a way to measure
+        it that cannot be gamed, and a working starting point.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What on Cardano would this make cheaper, faster, smaller or better, and why does it matter?
+    validations:
+      required: true
+  - type: textarea
+    id: metric
+    attributes:
+      label: The score
+      description: The one number a submission improves (e.g. execution units, fee in lovelace, proof size, run time), and which way is better.
+    validations:
+      required: true
+  - type: textarea
+    id: correctness
+    attributes:
+      label: How a submission is checked
+      description: What must stay true for an entry to count (test vectors, a reference implementation, a spec), so a faster but wrong answer is refused.
+    validations:
+      required: true
+  - type: textarea
+    id: baseline
+    attributes:
+      label: The starting point
+      description: The current code or implementation submissions would start from, with a link if it exists.
+  - type: textarea
+    id: links
+    attributes:
+      label: Links and context
+      description: CIPs, papers, issues, prior work, anyone already working on it.
