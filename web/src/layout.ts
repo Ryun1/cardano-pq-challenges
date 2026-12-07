@@ -8,7 +8,7 @@ import { adaCost, ada, displayName } from "./data.ts";
 import {
   EMPTY, Href, Repo, a, aAttrs, blankIcon, concat, cspMeta, el, link, lit, script, text, untrustedPlain,
 } from "./html.ts";
-import type { Html, LinkRel } from "./html.ts";
+import type { Html, Mime } from "./html.ts";
 import type { Json } from "./json.ts";
 import { arr, get, strOf } from "./json.ts";
 import { rustTrim } from "./text.ts";
@@ -39,9 +39,8 @@ export type Shell = {
   description: string | null;
   /** Scripts cb ships (`Href.asset(..)`), loaded with `defer` after `lib.js` and `enhance.js`. */
   scripts: Href[];
-  /** Other forms of this page's data: a `<link rel="alternate">` each (`.md` is markdown,
-   * anything else JSON). */
-  alternates: Href[];
+  /** Other forms of this page's data: a `<link rel="alternate">` each. */
+  alternates: [Mime, Href][];
   /** The hub (`index.html`): the Aero theme gives its body `aero-home`. */
   home: boolean;
   generatedAt: string;
@@ -306,9 +305,8 @@ export function page(shell: Shell, main: Html): string {
   ];
   const aero = shell.cfg.theme === "aero";
   if (aero) extra.push(link("stylesheet", Href.asset(AERO, d)));
-  for (const h of shell.alternates) {
-    const rel: LinkRel = h.url.endsWith(".md") ? "alternate-markdown" : "alternate-json";
-    extra.push(link(rel, h));
+  for (const [mime, h] of shell.alternates) {
+    extra.push(link(mime === "json" ? "alternate-json" : "alternate-markdown", h));
   }
   // lib.js (the shared pure functions) before enhance.js, then the page's own scripts.
   extra.push(script(Href.asset(LIB_JS, d)), script(Href.asset(ENHANCE_JS, d)));

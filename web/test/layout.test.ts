@@ -58,7 +58,7 @@ test("page: alternates and page scripts", () => {
   const t = page(
     shell({
       depth: 1,
-      alternates: [Href.internal("x/agent.md", 1)!, Href.internal("challenges.json", 1)!],
+      alternates: [["markdown", Href.internal("x/agent.md", 1)!], ["json", Href.internal("challenges.json", 1)!]],
       scripts: [Href.asset("assets/research.js", 1)],
     }),
     main,
@@ -73,6 +73,18 @@ test("a menu group with no items has no label", () => {
   assert.ok(onlyOpen.includes(">Open now<") && !onlyOpen.includes(">Coming up<"));
   const onlySoon = page(shell({ menu: [item(null, "Later")] }), main);
   assert.ok(!onlySoon.includes(">Open now<") && onlySoon.includes(">Coming up<"));
+});
+
+test("menu items render cost, headline and when", () => {
+  const open: MenuItem = { name: "A", headline: "Make A cheap.", cost: "0.002 ₳", href: Href.internal("a/index.html", 0), when: null };
+  const soon: MenuItem = { name: "B", headline: "Head", cost: null, href: null, when: "Later" };
+  const soonNoWhen: MenuItem = { ...soon, name: "C", when: null };
+  const blank: MenuItem = { ...soon, name: "D", headline: " ", when: null };
+  const t = page(shell({ menu: [open, soon, soonNoWhen, blank] }), main);
+  assert.ok(t.includes('<b>A</b><small>Make A cheap.</small></span><span class="mval">0.002 ₳</span>'));
+  assert.ok(t.includes("<b>B</b><small>Later</small>"));
+  assert.ok(t.includes("<b>C</b><small>Head</small>"));
+  assert.ok(t.includes("<b>D</b></span>"));
 });
 
 test("menuItems lists open then upcoming at their depth", () => {
