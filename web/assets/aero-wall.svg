@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="a" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="b" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#7FE7FF" stop-opacity="0"/><stop offset=".55" stop-color="#7FE7FF" stop-opacity=".55"/><stop offset="1" stop-color="#7FE7FF" stop-opacity="0"/></linearGradient>
+<radialGradient id="g"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<radialGradient id="h"><stop offset="0" stop-color="#7FE7FF" stop-opacity=".4"/><stop offset="1" stop-color="#7FE7FF" stop-opacity="0"/></radialGradient>
+</defs>
+<circle cx="1180" cy="170" r="380" fill="url(#g)"/>
+<circle cx="260" cy="820" r="340" fill="url(#h)"/>
+<g fill="none" stroke-linecap="round">
+<path d="M-100 900C300 700 700 420 1250 -60" stroke="url(#a)" stroke-width="150" opacity=".35"/>
+<path d="M200 1100C600 800 1000 560 1700 180" stroke="url(#b)" stroke-width="110" opacity=".3"/>
+<path d="M-200 600C200 460 640 240 1000 -100" stroke="url(#b)" stroke-width="70" opacity=".35"/>
+<path d="M500 1100C900 900 1300 700 1750 560" stroke="url(#a)" stroke-width="90" opacity=".3"/>
+<path d="M-150 1000C250 880 800 640 1300 300" stroke="url(#a)" stroke-width="26" opacity=".5"/>
+<path d="M300 1050C700 860 1150 600 1650 420" stroke="url(#b)" stroke-width="18" opacity=".5"/>
+</g>
+</svg>
