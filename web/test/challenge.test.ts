@@ -93,3 +93,120 @@ test("challengePages writes the page the challenge names", () => {
   assert.equal(p!.path, "lms/index.html");
   assert.ok(p!.body.includes("<title>LMS: ") && p!.body.includes('href="../index.html"'));
 });
+
+// Ports of only_a_baseline_is_not_a_held_record, negative_numbers_carry_a_real_minus, the patch
+// half of enter_in_every_state_and_mode, hostile_rows_are_text (patch mode) and the pending and
+// fallback checks, which render a bare challenge with a default config.
+import { NO_ONE_YET } from "../src/hub.ts";
+
+const bare = { ...cfg, repo: null, publicRepo: true, join: null, setup: [] } as typeof cfg;
+const renderBare = (c: Json, k = bare): string => {
+  droppedAttrs();
+  const s = htmlStr(challengePage(c, {}, k, "2026-12-05T00:00:00Z", "https://x"));
+  assert.equal(droppedAttrs(), 0);
+  for (const b of ["NaN", "undefined", ">null<", "inf<", "Infinity", "inf ₳"]) assert.ok(!s.includes(b), b);
+  return s;
+};
+const MINUS = "−";
+
+test("only a baseline is not a held record", () => {
+  const b = { at: "2026-12-01T10:00:00Z", stage: "baseline", status: "baseline", by: "maint", submission: "baseline", commit: "", value: 1.0 };
+  for (const record of [null, { value: 1.0, by: "maint", at: "2026-12-01T10:00:00Z", status: "baseline" }]) {
+    const c: Json = {
+      slug: "x", title: "X", state: "open", direction: "maximise", metric: "fee_ratio", submission_mode: "patch", min_improvement_bips: 100,
+      baseline: { value: 1.0, at: "2026-12-01T10:00:00Z" }, record, to_beat: 1.01, board: [], attempts: [b], patches: [],
+      context: { cost: { baseline: 643118.0, unit: "lovelace", per: "signature check" } },
+      cost: { unit: "lovelace", per: "signature check", was: 643118.0, now: 643118.0 },
+    };
+    let s = renderBare(c);
+    assert.ok(s.includes(`${NO_ONE_YET}. One signature check costs 0.643 ₳.`));
+    assert.ok(s.includes('<span class="big-n">0.643 ₳</span> <span class="big-u">per signature check</span>'));
+    assert.ok(s.includes('<dd class="v-holder">No one yet</dd>'));
+    assert.ok(s.includes('<dd class="v-take">≥ 1.0100</dd><dd class="s">1% past the baseline</dd>'));
+    assert.ok(!s.includes("♛") && !s.includes("maint"));
+    assert.ok(s.includes("The starting program still holds. The first valid entry that beats it by 1% takes the crown."));
+    assert.ok(s.includes("0 people · 0 records"));
+    s = renderBare({ ...(c as object), state: "closed" } as Json);
+    assert.ok(s.includes("Closed. No record was set; the baseline was 1.0000.") && !s.includes("To take the crown") && s.includes("No record was set.</p>"));
+  }
+});
+
+test("negative numbers carry a real minus", () => {
+  const c: Json = {
+    slug: "x", title: "X", state: "open", direction: "minimise", metric: "m", submission_mode: "patch", min_improvement_bips: 0,
+    baseline: { value: -2.0, at: "2026-12-01T10:00:00Z" },
+    record: { value: -3.5, by: "a", at: "2026-12-02T10:00:00Z", submission: "a-x", status: "promoted" }, to_beat: -3.6,
+    attempts: [
+      { at: "2026-12-02T10:00:00Z", stage: "promotion", status: "promoted", by: "a", submission: "a-x", value: -3.5 },
+      { at: "2026-12-01T10:00:00Z", stage: "baseline", status: "baseline", value: -2.0 },
+    ],
+  };
+  const s = renderBare(c);
+  assert.ok(s.includes(`The record is ${MINUS}3.5000, +75.00% on the starting program&#39;s ${MINUS}2.0000.`));
+  assert.ok(s.includes(`<span class="big-n">${MINUS}3.5000</span>`));
+  assert.ok(s.includes(`<dd class="v-take">&lt; ${MINUS}3.6000</dd>`));
+  assert.ok(s.includes(`>${MINUS}3.5000<`));
+  for (const a of [">-2", ">-3", " -2", " -3"]) assert.ok(!s.includes(a), a);
+});
+
+test("enter in every state (patch half)", () => {
+  const c: Json = {
+    slug: "z", title: "Z", state: "closed", direction: "maximise", metric: "m", submission_mode: "patch", min_improvement_bips: 100, editable: ["a/"],
+    max_bytes: 64, max_patch_bytes: 32, baseline: { value: 1.0, at: "2026-12-01T00:00:00Z" }, record: null, to_beat: 1.01, attempts: [], prompt: "Go.",
+    agent: "z/agent.md", submit_steps: ["Fork it. Then edit."], judging: { statistic: "s", pairing: "p", runner: "r", salted_inputs: false },
+  };
+  let s = renderBare(c);
+  const e = s.slice(s.indexOf('id="enter"'));
+  assert.ok(e.includes("This challenge is closed to new submissions.") && !e.includes("cb work") && !e.includes("Limits"));
+  const p: Json = { ...(c as object), state: "pending", baseline: null };
+  s = renderBare(p);
+  assert.ok(s.includes("No baseline has been scored yet") && s.includes("cb work z"));
+  assert.ok(s.includes('<pre class="code" id="prompt-z" tabindex="0">Join the '));
+  assert.ok(!s.includes("agent-prompt") && !s.includes("follow it.") && !s.includes("step-head"));
+  assert.equal(s.split('<button type="button" class="copy"').length - 1, 2);
+  assert.ok(!s.includes("The rules, briefly") && s.includes("<dt>Patch file</dt>") && s.includes("at most 32 bytes"));
+  const pub = { ...bare, repo: "o/r" } as typeof cfg;
+  assert.ok(!renderBare(p, pub).includes("RULES.md"));
+  assert.ok(renderBare({ ...(p as object), rules_file: true } as Json, pub).includes('https://github.com/o/r/blob/main/challenges/z/RULES.md"'));
+  const never = renderBare({ ...(c as object), baseline: null, record: null } as Json);
+  assert.ok(never.includes("Closed without a result.") && !never.includes("Final record"));
+});
+
+test("a private repository gets its note and an unmarked pull-request mount", () => {
+  const c: Json = { slug: "z", title: "Z", state: "open", direction: "maximise", metric: "m", submission_mode: "patch", min_improvement_bips: 0, baseline: { value: 1, at: "2026-12-01T00:00:00Z" }, record: null, attempts: [] };
+  const s = renderBare(c, { ...bare, repo: "o/r", publicRepo: false } as typeof cfg);
+  // Once in the note under the prompt (when the prompt lacks it) and once in "By hand".
+  assert.ok(s.includes("The repository is private"));
+  assert.equal(s.match(/<div id="open-prs"[^>]*>/)![0], '<div id="open-prs">');
+});
+
+test("a pending challenge shows no chart, stats or crown", () => {
+  const s = renderBare({ ...(lms as object), state: "pending", baseline: null, record: null, attempts: [] } as Json);
+  const main = s;
+  assert.ok(s.includes("No records yet: the bar is set by the first run on main."));
+  assert.ok(!main.includes('class="chart') && !main.includes('class="stats"') && !main.includes("♛"));
+});
+
+test("hostile text in every field is text", () => {
+  const evil = "\"><script>alert(1)</script>\u202e";
+  const c: Json = {
+    slug: "h", title: "T", state: "open", direction: "maximise", metric: evil, submission_mode: "patch", min_improvement_bips: 250, baseline: { value: 2.0, at: "t0" },
+    record: { value: 3.0, by: evil, at: evil, submission: "javascript:alert(1)", status: "promoted" }, to_beat: 3.075,
+    // The title goes into the generated prompt as repository text (context.toml refuses invisible characters there).
+    display: { name: evil, title: "T", headline: evil, params: evil, plain: [evil], diagram: "a\nb", diagram_title: evil, diagram_caption: evil },
+    cost: { unit: "lovelace", per: evil, was: 100.0, now: 50.0 }, budget: [{ key: "k", label: evil, limit: 10.0, started: 4.0, now: 2.0 }],
+    attempts: [{ at: evil, status: "promoted", stage: "promotion", value: 3.0, by: evil, model: evil, summary: evil, pr: 7, submission: "javascript:alert(1)", diff: "javascript:alert(1)" }],
+  };
+  const s = renderBare(c);
+  assert.ok(!s.includes("<script>alert") && !s.includes("\u202e"));
+  assert.ok(s.includes("2.5% past the record") && s.includes("♛ <bdi>"));
+  for (const h of s.split('href="').slice(1).map((r) => r.slice(0, r.indexOf('"')))) assert.ok(!h.startsWith("javascript"), h);
+});
+
+test("challengePages writes nothing for a null page or a reserved slug", () => {
+  const mk = (slug: string, page: Json): Json => ({ ...(lms as object), slug, page });
+  const d = (c: Json): Json => ({ challenges: [c], upcoming: [], generated_at: "t" });
+  assert.deepEqual(challengePages(d(mk("lms", null)), cfg, "https://x"), []);
+  assert.deepEqual(challengePages(d(mk("feeds", "feeds/index.html")), cfg, "https://x"), []);
+  assert.deepEqual(challengePages(d(mk("lms", "other/index.html")), cfg, "https://x"), []);
+});

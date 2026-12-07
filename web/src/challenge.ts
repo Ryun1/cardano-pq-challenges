@@ -124,8 +124,7 @@ function hero(c: Json, generatedAt: string): Html {
   ]);
   copy.push(el("p", [["class", "buttons"]], buttons));
   const parts: Html[] = [el("div", [], concat(copy))];
-  const b = board(c);
-  if (b !== null) parts.push(b);
+  parts.push(board(c));
   const p = progress(c, generatedAt);
   if (p !== null) parts.push(p);
   return el("section", [["id", "hero"], ["class", "hero"]], concat(parts));
@@ -177,8 +176,8 @@ export function person(login: string, crowned: boolean): Html {
   return concat(parts);
 }
 
-/** The board beside the hero's words (`#stands`). null never: Rust returns Some in every case. */
-function board(c: Json): Html | null {
+/** The board beside the hero's words (`#stands`). */
+function board(c: Json): Html {
   const state = strOf(get(c, "state"));
   const base = finite(get(c, "baseline", "value"));
   const attrs: [string, string][] = [["id", "stands"], ["class", "board"]];
