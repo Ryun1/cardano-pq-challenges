@@ -434,6 +434,14 @@ site_node() {
 run_site() {
   mkdir -p repo/scripts/ci
   cp "$CI"/*.sh repo/scripts/ci/
+  # web/build.ts stands in for the real generator (web/test checks that): it records its
+  # arguments, and fails when ./web/fail exists.
+  mkdir -p repo/web
+  cat >repo/web/build.ts <<'JS'
+import { existsSync, writeFileSync } from "node:fs";
+writeFileSync("web/build.args", process.argv.slice(2).join(" ") + "\n");
+if (existsSync("web/fail")) process.exit(1);
+JS
   (cd repo && SITE_URL=http://localhost/ REPO=o/r GH_TOKEN=x scripts/ci/site.sh) >log 2>&1
 }
 
@@ -448,6 +456,8 @@ test_site_builds_state_from_one_query() {
   } >stub/graphql-pulls.json
   expect "exit 0" run_site
   local st=repo/site/state.json
+  expect "web/build.ts ran with the data, site.toml and the base URL (got $(cat repo/web/build.args))" \
+    test "$(cat repo/web/build.args)" = '--data site --site-toml site.toml --base-url http://localhost/'
   expect "one gh call, the GraphQL query (got $(grep -c '^gh ' stub/gh.log))" test "$(grep -c '^gh ' stub/gh.log)" = 1
   expect "it is the paginated graphql call" has stub/gh.log '^gh api graphql --paginate -f owner=o -f name=r -f query='
   expect "only generated_at and pulls" test "$(jq -c keys "$st")" = '["generated_at","pulls"]'
@@ -458,6 +468,34 @@ test_site_builds_state_from_one_query() {
   expect "only slug-shaped challenges (got $(jq -c '.pulls[1].challenges' "$st"))" test "$(jq -c '.pulls[1].challenges' "$st")" = '["aiken-lms"]'
   expect "login stripped of U+200B" test "$(jq -r '.pulls[2].author' "$st")" = bob
   expect "a newline in the slug segment is no slug (got $(jq -c '.pulls[2].challenges' "$st"))" test "$(jq -c '.pulls[2].challenges' "$st")" = '[]'
+}
+
+test_site_fails_when_web_build_fails_or_node_is_missing() {
+  stub_dir
+  fake_dir
+  site_page false c "$(site_node 3 t u challenges/aiken-lms/x)" >stub/graphql-pulls.json
+  mkdir -p repo/web
+  : >repo/web/fail
+  if run_site; then
+    echo "a failed web build did not fail site.sh"
+    return 1
+  fi
+  expect "says so" has log 'web/build.ts failed'
+  expect "no state.json after a failed build" test ! -e repo/site/state.json
+  unlink repo/web/fail
+  # A PATH with the tools site.sh needs, and no node.
+  mkdir -p nonode
+  local t
+  for t in bash env jq mktemp date rm mkdir dirname cat grep sed tr awk cut sort head uname; do ln -sf "$(command -v "$t")" "nonode/$t"; done
+  ln -sf "$STUB/gh" nonode/gh
+  ln -sf "$FAKE_CB" nonode/cb
+  mkdir -p repo/scripts/ci
+  cp "$CI"/*.sh repo/scripts/ci/
+  local rc=0
+  (cd repo && PATH=$PWD/../nonode SITE_URL=http://localhost/ REPO=o/r GH_TOKEN=x scripts/ci/site.sh) >log 2>&1 || rc=$?
+  expect "no node: exit 1 (got $rc: $(tail -n 3 log | tr '\n' ' '))" test "$rc" = 1
+  expect "no node: says what to do" has log 'node not found: Site needs Node 24'
+  expect "no node: no state.json" test ! -e repo/site/state.json
 }
 
 test_site_fails_on_a_failed_or_malformed_query() {

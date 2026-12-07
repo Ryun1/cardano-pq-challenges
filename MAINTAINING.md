@@ -141,6 +141,19 @@ uses the `cb` it fetched. Participants with the old binary must fetch the
 new one (`CONTRIBUTING.md`: use the pinned `cb`). Dispatch Preflight for
 each open challenge after the merge.
 
+## The site
+
+The pages of improve.blue are built by `web/`, not by cb. `scripts/ci/site.sh`
+runs `cb feed` for the feeds and the data, then `node web/build.ts`, which
+writes the pages over them. A change to a page is a pull request here: edit
+`web/`, run `node --test "web/test/*.test.*"`, and open it.
+
+`scripts/test/web-parity.sh` checks that `web/` writes the same bytes as the
+pinned cb. It must stay green until the retirement of that check. When you
+bump cb, run `scripts/test/web-parity.sh --all` and the shape check after
+`scripts/dev/bump-cb.sh` prints its reminder, and fix `web/` for whatever
+cb changed.
+
 ## More than one challenge
 
 The repository has two challenges, aiken-lms and plutus-slh-dsa, and every

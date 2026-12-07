@@ -7,6 +7,11 @@
 #
 #   1. cb feed --out site --base-url SITE_URL --at <now>: the feeds and the pages. Every text a
 #      submission wrote reaches the pages only through cb feed, which escapes it (docs/site.md).
+#   1b. node web/build.ts --data site --site-toml site.toml --base-url SITE_URL: the pages, built
+#      by web/ over the files cb feed just wrote (challenges.json and diffs/). It replaces
+#      cb's pages and keeps its feeds, and it reads nothing a stranger wrote except through
+#      those files. It needs Node 24 (setup-node) and runs no npm. A missing node or a failed
+#      build fails the script.
 #   2. site/state.json: {"generated_at", "pulls": [{number, title, author, created_at, draft,
 #      challenges}]}, the repository's open pull requests and the challenges whose files each
 #      touches. Nothing else: no workflow runs, no URL and no repository name (the page builds
@@ -39,6 +44,10 @@ cd "$root"
 
 cb feed --out site --base-url "$SITE_URL" --at "$(date -u +%FT%TZ)"
 [ -f site/index.html ] || die "cb feed wrote no site/index.html"
+
+command -v node >/dev/null || die "node not found: Site needs Node 24 (setup-node)"
+node web/build.ts --data site --site-toml site.toml --base-url "$SITE_URL" ||
+  die "web/build.ts failed to build the pages"
 
 tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/site.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
