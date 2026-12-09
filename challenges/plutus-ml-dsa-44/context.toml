@@ -1,65 +1,80 @@
 # Why this challenge matters, shown on the public site. The site is
 # public: write to be published.
 
-one_line = "Verify SLH-DSA-SHA2-128s (FIPS 205) signatures in a Plutus V3 script as cheaply as possible; the secondary goal is a program that fits one transaction."
+one_line = "Verify ML-DSA-44 (FIPS 204) signatures in a Plutus V3 script as cheaply as possible; the secondary goal is a program that fits one transaction."
 
-stakes = "SLH-DSA is NIST's stateless hash-based signature scheme (FIPS 205), built on SHA-256 alone, and `sha2_256` is a Plutus builtin: a Plutus V3 script can check an SLH-DSA signature on Cardano mainnet today, with no hard fork. Unlike LMS (the aiken-lms challenge), the key holder tracks no state. CIP-0206 proposes a native builtin instead, which needs a hard fork and a calibrated cost model. A plain verifier costs about 7.6 ADA a signature and is about 4.9 times over one transaction's budget, so the challenge has a secondary goal beside the ranked score: a program that fits one transaction (`fits_tx` true; reported, never ranked). The best result also tells CIP-0206 what a builtin would save."
+stakes = "ML-DSA is NIST's lattice-based post-quantum signature scheme (FIPS 204), the one CIP-0206 lists first, the leaf of the post-quantum KES proposed in CIPs PR #1341, and the scheme Ethereum (EIP-8355) and others are standardising on. CIP-0206 proposes native ML-DSA and SLH-DSA builtins, which need a hard fork and a calibrated cost model; until then a script is the only way to check an ML-DSA signature on Cardano. ML-DSA hashes with SHAKE128 and SHAKE256, and Plutus has no SHAKE builtin, so a verifier builds Keccak-f[1600] from the bitwise builtins: the problem CPS-0027 calls difficult, inefficient and risky. A plain verifier costs about 114 ADA a signature and about 85 times one transaction's memory, so the challenge has a secondary goal beside the ranked score: a program that fits one transaction (`fits_tx` true; reported, never ranked). The best result tells CIP-0206 what an ML-DSA builtin would save, next to the SLH-DSA figure from plutus-slh-dsa."
 
-why_this_instance = "One parameter set, SLH-DSA-SHA2-128s (n 16, h 63, d 7, h′ 9, a 12, k 14, w 16): a 32-byte key and a 7,856-byte signature, the smallest signature of the SHA-2 sets (128f's 17,088 bytes do not fit a transaction). Pure mode with an empty context, M′ = `0x00 ‖ 0x00 ‖ msg`, as in CIP-0206. The score is the mean fee of verifying 64 fresh signatures under a fresh key (messages of 32 bytes, or 0 to 1,024 bytes); it says nothing about other parameter sets, pre-hash mode or contexts. For scale: `verifyEd25519Signature` costs about 53 million steps (Ryun1/auto-research-challenge-builder#121); CIP-0206 quotes 0.84 ms for ML-DSA-44 and 0.92 ms for this set natively; ML-DSA cannot be built from today's builtins (there is no SHAKE)."
+why_this_instance = "One parameter set, ML-DSA-44 (q 8,380,417, n 256, k = l = 4, τ 39, γ1 2^17, β 78, ω 80): a 1,312-byte key and a 2,420-byte signature, the smallest set, both small enough for a transaction (SLH-DSA-SHA2-128s needs 7,856 bytes of signature). Raw FIPS 204 encodings, without CIP-0206's 4-byte envelope; pure mode with an empty context, M′ = `0x00 ‖ 0x00 ‖ msg`, as in CIP-0206. The score is the mean fee of verifying 32 fresh hedged signatures under a fresh key (messages of 32 bytes, or 0 to 1,024 bytes); it says nothing about ML-DSA-65 or -87, pre-hash mode, contexts, or a verifier given a pre-expanded key. For scale: `verifyEd25519Signature` costs about 53 million steps; CIP-0206 quotes 0.84 ms for ML-DSA-44 natively."
 
 cautions = [
-  "The record may not fit one transaction: `fits_tx` is on every row, and nothing requires a record to fit.",
+  "The record may not fit one transaction: `fits_tx` is on every row, and nothing requires a record to fit. The judge evaluates each case under 100 times one transaction's budget (1,000,000,000,000 steps and 1,650,000,000 memory), not the kit's 10 times, because the plain baseline needs at least 87 times (its costliest signature uses about 86.5 times one transaction's memory); 100 times leaves about 15% room.",
+  "The judge refuses the array builtins (`lengthOfArray`, `listToArray`, `indexArray`, flat tags 89–91), which mainnet runs at protocol version 11, because its evaluator cannot run them. For this verifier they matter little: on an NTT layer, a list walked with protocol-version-11 `case` cost 1.45 million steps and 5,571 memory a butterfly against 2.38 million and 6,940 with `indexArray`, about 25% less by fee, and arrays win only on random access, which ML-DSA verification barely does.",
+  "The score is the fee of running the verifier alone (execution plus its reference-script bytes). The transaction's size fee is never ranked and in no metric: at 44 lovelace a byte, the signature's 2,420 bytes cost about 0.11 ADA and the key's 1,312 bytes about 0.06 ADA if the transaction carries it.",
+  "Two shortcuts are left to review, because no per-run case can catch them: comparing three or more but fewer than all 32 bytes of c̃ (one- and two-byte prefixes are trapped every run), and squeezing a fixed amount of SHAKE output (5 SHAKE128 blocks per ExpandA polynomial, 1 SHAKE256 block for SampleInBall), which is wrong only on keys and signatures too rare to generate. The maintainer reads every promotion for both.",
   "A program over about 16,000 bytes could not be published as a reference script (the transaction that publishes it is itself capped at 16,384 bytes), though the judge accepts programs up to 16,384 bytes.",
-  "The score is the fee of running the verifier alone (execution plus its reference-script bytes). The signature's 8,104 bytes on the wire (7,856 inside Data, in 64-byte chunks) cost about 0.36 ADA of size fee at 44 lovelace a byte, which no metric includes.",
   "The judge does not check the node's run-time limits on oversized integers and bytestrings passed to builtins (THREAT_MODEL.md, Known judge limits).",
-  "The case generator is RustCrypto `slh-dsa` 0.2.0, first released 2026-12-03; it is checked against NIST's known-answer vectors, an independent Python verifier and OpenSSL.",
+  "The case generator is RustCrypto `ml-dsa` 0.1.2, released 2026-10-31; it is checked against a second ML-DSA-44 written from FIPS 204, an independent Python verifier (which also passes NIST's 60 ML-DSA-44 sigVer vectors) and OpenSSL.",
+  "Records are not audited: the judge checks a program's answers on its test cases, not its design. Treat a record as a fast starting point for a proper review, not a contract to deploy as it is.",
 ]
 
 sources = [
-  "https://doi.org/10.6028/NIST.FIPS.205",
+  "https://doi.org/10.6028/NIST.FIPS.204",
   "https://github.com/cardano-foundation/CIPs/pull/1300",
+  "https://github.com/cardano-foundation/CIPs/pull/1341",
   "https://github.com/cardano-foundation/CIPs/tree/master/CPS-0027",
+  "https://cips.cardano.org/cps/CPS-0030",
   "https://github.com/usnistgov/ACVP-Server/tree/c719d09ba78c58c8a2083f0967c23fafb2e088bc",
-  "https://ethresear.ch/t/sphincs-minus-efficient-stateless-post-quantum-signature-verification-on-the-evm/25165",
-  "https://github.com/Ryun1/auto-research-challenge-builder/issues/121",
+  "https://crates.io/crates/ml-dsa",
+  "EIP-8355, ML-DSA precompiles (Ethereum Improvement Proposals)",
+  "ZKNOX, ETHDILITHIUM: an ML-DSA verifier in Solidity",
 ]
 
-# Display fields for the redesigned site (cb >= 0.3.0; docs/site.md, "Display fields in
+# Display fields for the redesigned site (cb >= 0.4.0 for links; docs/site.md, "Display fields in
 # context.toml"). Published: write to be read by anyone.
 
-name = "SLH-DSA"
-title = "SLH-DSA signatures in Plutus V3"
-headline = "Reduce the cost of verifying SLH-DSA signatures on Cardano."
-params = "FIPS 205 · SHA2-128s · SHA-256"
+name = "ML-DSA-44"
+title = "ML-DSA-44 signatures in Plutus V3"
+headline = "Reduce the cost of verifying ML-DSA-44 signatures on Cardano."
+params = "FIPS 204 · ML-DSA-44 · SHAKE128/256"
 plain = [
   "Every Cardano wallet today proves ownership with a signature (Ed25519) that a large enough quantum computer could forge.",
-  "SLH-DSA is NIST's standard hash-based signature, built only from hash functions, which quantum computers are not expected to break. Unlike LMS, the signer keeps no state, so a key can sign safely any number of times. Cardano smart contracts can already check one, but it's very expensive: the starting program costs about 7.65 ₳ per check and nearly five times the compute one transaction allows.",
-  "Your job: make that check cheaper, without ever accepting a bad signature. A program cheap enough to fit in one transaction would make stateless quantum-safe wallets on Cardano possible today.",
+  "ML-DSA is NIST's main standard for quantum-safe signatures, built on lattice problems that quantum computers are not expected to solve. Its keys and signatures are small enough for a Cardano transaction, but Plutus has no SHAKE hash, so a smart contract must build one from bit operations. The starting program costs about 114 ₳ per check and about 85 times the memory one transaction allows.",
+  "Your job: make that check cheaper, without ever accepting a bad signature. Every saving measures how far a script is from the native builtin Cardano is considering, and a program cheap enough to fit one transaction would make ML-DSA wallets on Cardano possible without a hard fork.",
 ]
 diagram = """
-           public key (root)
-                  ▲
-     hypertree: 7 layers of trees,
-            9 levels each
-                  ▲
-    14 FORS trees sign the message
+  public key = ρ ‖ t1        signature = c̃ ‖ z ‖ h
+       │                            │
+  ExpandA(ρ) → A        SampleInBall(c̃) → c
+       └──────── w′ = A·z − c·t1·2^d ─────┘
+                       │  UseHint(h)
+                       ▼
+        c̃′ = H(μ ‖ w1)   accept iff c̃′ = c̃
+                          and ‖z‖ is small
 
- signature = 7,856 bytes, ~2,100 hashes"""
-diagram_title = "slh-dsa-key.txt"
-diagram_caption = "How an SLH-DSA signature is checked: hash from the message up through the FORS trees, then up seven layers of trees to the public key."
+  ~100 Keccak permutations, 13 NTTs"""
+diagram_title = "ml-dsa-verify.txt"
+diagram_caption = "How an ML-DSA-44 signature is checked: rebuild the commitment from the key, the response z and the hint, hash it with the message, and compare with the challenge in the signature."
 rules = [
-  "Change only the program (program.flat.hex) and its source.",
-  "Never accept a bad signature. It's tested on 135 fresh cases, valid and broken.",
-  "Beat the record by 2.5%, measured on 64 fresh signatures.",
+  "Change only the program (program.flat.hex) and its source; the program may be hand-written UPLC.",
+  "Never accept a bad signature. It's tested on 94 fresh cases, valid and broken.",
+  "Beat the record by {{FILL:min_improvement_percent}}%, measured on 32 fresh signatures.",
   "One entry per pull request, up to 10 a day.",
   "Be honest about which AI model helped, or leave it out.",
 ]
-judge_note = "It's a faithful re-implementation with extra safety checks. Every new record is also run on the real node's evaluator (Haskell uplc), and the two must agree before it counts. THREAT_MODEL.md lists the known differences."
+links = [
+  { label = "FIPS 204: Module-Lattice-Based Digital Signature Standard", url = "https://doi.org/10.6028/NIST.FIPS.204", note = "The ML-DSA standard. The verifier here is its Algorithm 3 (ML-DSA.Verify) for the ML-DSA-44 parameter set." },
+  { label = "CIP-0206 (proposed): ML-DSA and SLH-DSA builtins", url = "https://github.com/cardano-foundation/CIPs/pull/1300", note = "Native post-quantum builtins need a hard fork. This challenge measures what a script costs until then." },
+  { label = "CPS-0027: Approaches to post-quantum signatures", url = "https://github.com/cardano-foundation/CIPs/tree/master/CPS-0027", note = "The Cardano problem statement this challenge works on: how Plutus scripts can check quantum-safe signatures." },
+  { label = "The reference implementation (Aiken)", url = "https://github.com/Ryun1/improve.blue/blob/main/challenges/plutus-ml-dsa-44/baseline/src/lib/mldsa.ak", note = "The starting program's source: the verifier every entry is measured against." },
+]
+judge_note = "It's a faithful re-implementation with extra safety checks. Every new record is also run on the real node's evaluator (Haskell uplc), and the two must agree before it counts. THREAT_MODEL.md lists the known differences, including that it refuses the array builtins and evaluates under 100 times one transaction's budget."
 
-# The README's baseline fee: 7,646,339.42 lovelace per run (7,615,184.42 to execute, 31,155
-# for the reference-script bytes). Cost now = baseline ÷ the record's fee_ratio.
+# The README's baseline fee on the workload of seed 1000: {{FILL:baseline fee per run in
+# lovelace (execution, plus 147,405 for the 9,827 charged bytes)}}. Cost now = baseline ÷ the
+# record's fee_ratio. {{FILL:baseline_fee_lovelace — replace the 0 below with that fee, rounded to an integer}}
 [cost]
-baseline = 7646339
+baseline = 0
 unit = "lovelace"
 per = "signature check"
 
@@ -82,18 +97,23 @@ limit = 16384
 [scoring]
 formula = "fee = memory × 0.0577 + compute × 0.0000721 + bytes × 15  (lovelace)"
 explain = [
-  "Size is paid every time the program runs, so a smaller program and a faster program both help. Trading one for the other is most of the game.",
-  "Your score is the starting program's fee divided by yours, so higher wins. The starting program costs about 7.65 ₳ per check; a score of 4× means about 1.91 ₳.",
-  "The starting program does not fit in one transaction, so programs that don't fit can still score and hold the record. A score of about 4.49× is roughly where a program could fit; whether its costliest signature really fits is shown separately and never changes the ranking.",
-  "Each run makes a new key and 64 new signatures from a fresh seed, so there is no fixed test to memorise. Before it is scored, your program must answer all 135 correctness cases.",
+  "Size is paid every time the program runs, so a smaller program and a faster program both help. Here the starting program's size is a small part of its fee, so at first it is mostly about running cheaper.",
+  "Your score is the starting program's fee divided by yours, so higher wins. The starting program costs about 114 ₳ per check; a score of 10× means about 11.4 ₳.",
+  "The starting program is far from fitting in one transaction, so programs that don't fit can still score and hold the record. Whether a program's costliest signature fits is shown separately and never changes the ranking.",
+  "Each run makes a new key and 32 new signatures from a fresh seed, so there is no fixed test to memorise. Before it is scored, your program must answer all 94 correctness cases.",
 ]
 
-# The verify classes of README.md (salted, length, edge, shape, foreign, mutation, trap),
-# 135 cases in all.
+# The verify classes of README.md (official, salted, length, edge, shape, foreign, norm, hint,
+# ctilde, mutation, trap), 94 cases in all.
+[[checks]]
+group = "Published vectors"
+cases = 5
+catches = "NIST and CIP-0206 test vectors"
+
 [[checks]]
 group = "Valid signatures"
 cases = 16
-catches = "fresh keys, messages of 0 to 1,024 bytes"
+catches = "fresh keys, deterministic and hedged signing, messages of 0 to 1,024 bytes"
 
 [[checks]]
 group = "Message lengths"
@@ -101,9 +121,9 @@ cases = 3
 catches = "empty, 1-byte and 4,096-byte messages"
 
 [[checks]]
-group = "Edge positions"
-cases = 7
-catches = "first and last leaves and trees; unused index bits set"
+group = "Edge values"
+cases = 5
+catches = "response values at their limits; the heaviest and lightest hints; a rounding wrap"
 
 [[checks]]
 group = "Wrong sizes"
@@ -116,13 +136,28 @@ cases = 4
 catches = "a context, pre-hash, raw message, another key"
 
 [[checks]]
+group = "Out of bounds"
+cases = 4
+catches = "a response just over its norm bound"
+
+[[checks]]
+group = "Malformed hints"
+cases = 6
+catches = "hint bytes out of order, repeated, with a non-zero tail, or over the count limit"
+
+[[checks]]
+group = "Partial comparisons"
+cases = 2
+catches = "a challenge that matches only in its first one or two bytes"
+
+[[checks]]
 group = "Flipped bits"
-cases = 67
-catches = "one bit changed in every part of the signature, or in the message"
+cases = 36
+catches = "one bit changed in each part of the scored signatures, or in the message"
 
 [[checks]]
 group = "Tampered keys"
-cases = 32
+cases = 7
 catches = "one byte of the public key changed"
 
 # What bench measures, named for the site (cb >= 0.2.0). The keys are the ones bench writes
