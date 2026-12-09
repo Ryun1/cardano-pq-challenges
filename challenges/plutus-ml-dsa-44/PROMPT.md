@@ -130,7 +130,7 @@ workload` gives the 32 scored ones), and
 runs your program on them and prints each result, its cpu and mem, and the
 fee. `eval` uses the kit's default time limits (60 s + 0.8 s a case), so
 give it a few cases at a time while the program costs as much as the
-baseline (about 4 s a case); the full verify set trips them, so run it
+baseline (about 3.2 s a case); the full verify set trips them, so run it
 with `cb score`, which uses the challenge's limits.
 
 ## The fee
@@ -171,7 +171,10 @@ on the site.
   about 25%); array or BLS12-381 constants; free variables.
 - More than 1,000,000,000,000 cpu or 1,650,000,000 mem in one case (100
   times one transaction), or 90 s of wall
-  time in one case; a verify run over 966 s (120 s + 9 s a case)
+  time in one case. The workload's worst case uses 86.5% of the memory cap,
+  but the fixed `official.0` verify case (an 8 KiB message) uses 95.7%: a
+  correct verifier that needs about 4.5% more memory than the baseline on
+  long messages fails verify; a verify run over 966 s (120 s + 9 s a case)
   or, when scoring, your program over 408 s (32 cases).
 - Out-of-range arguments to `sliceByteString` (`node-rejects`), and the
   other inputs where the judge's evaluator differs from the node

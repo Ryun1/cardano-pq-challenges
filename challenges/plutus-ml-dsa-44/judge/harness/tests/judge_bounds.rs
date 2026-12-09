@@ -560,7 +560,8 @@ fn a_looping_wrapper_cases_trips_before_the_first_wrapper_case() {
 
 /// Review Focus 2: the evaluation cap is 100 times a transaction's, so 32 runs charged the whole cap
 /// have fees near 5.4e16 in 1e-7 lovelace; the sums are exact integers (no overflow, no rounding) and
-/// the fee ratio of two such sums is exactly 1.
+/// the fee ratio of two such sums is exactly 1. This checks the arithmetic only: it re-sums with
+/// `checked_add` and does not go through `Totals::of` (private, and it needs a checked program).
 #[test]
 fn fee_sum_of_32_cap_runs() {
     let c = mainnet().unwrap();

@@ -34,7 +34,7 @@ scored, the program must pass all 94 correctness cases of the same seed
 ([SAFETY.md](SAFETY.md)).
 
 The workload is 32 signatures, not 64 as in plutus-slh-dsa, because each
-case is expensive to evaluate: about 4 s for one baseline case on a laptop.
+case is expensive to evaluate: about 3.2 s for one baseline case on a laptop.
 
 ## The evaluation budget
 

@@ -1,1 +1,1 @@
-uplc kit from cb 0.2.0; EVAL_CAP_FACTOR 100 for this challenge
+uplc kit from cb 0.2.0; EVAL_CAP_FACTOR 100 for this challenge; guarded-twin budget 100 × ExBudget::max (eval.rs twin_budget)
