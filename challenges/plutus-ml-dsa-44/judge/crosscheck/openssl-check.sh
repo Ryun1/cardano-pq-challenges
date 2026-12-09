@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Cross-checks the judge's SLH-DSA-SHA2-128s generator (harness::slh, over RustCrypto slh-dsa) against
+# Cross-checks the judge's ML-DSA-44 generator (harness::mldsa, over RustCrypto ml-dsa) against
 # OpenSSL, a third implementation. Local only: it needs OpenSSL 3.5 or later, which CI does not have.
 #
 # usage: [OPENSSL=/path/to/openssl] crosscheck/openssl-check.sh
 #
 # 20 keys and deterministic signatures from the ignored harness test write_openssl_inputs (seed 7). For
-# each: OpenSSL must accept the signature, must reject it with one byte, (i*389) % 7856, xored by 1, and,
-# signing the message deterministically with the same secret key, must produce the same bytes.
+# each: OpenSSL must accept the signature, must reject it with one byte, (i*389) % 2420, xored by 1, and,
+# signing the message deterministically with the same key (loaded from its 32-byte seed xi), must produce
+# the same bytes. Pure mode, empty context: `pkeyutl -rawin` with ML-DSA's defaults.
 # Prints one JSON line: {"openssl": "<version>", "accepted": "a/20", "rejected": "r/20", "identical": "d/20"}.
 # Exit 0 when all three are 20/20, 1 otherwise, 2 on usage or a failed step, 3 when $OPENSSL has no
-# SLH-DSA-SHA2-128s (OpenSSL 3.4 or earlier, or LibreSSL, which macOS installs as /usr/bin/openssl).
+# ML-DSA-44 (OpenSSL 3.4 or earlier, or LibreSSL, which macOS installs as /usr/bin/openssl).
 set -euo pipefail
 
 if [ "$#" -ne 0 ]; then
@@ -26,9 +27,9 @@ version=$("$OPENSSL" version 2>/dev/null || true)
 version=${version:-$OPENSSL}
 algs=$("$OPENSSL" list -signature-algorithms 2>/dev/null || true)
 case "$algs" in
-    *SLH-DSA-SHA2-128s*) ;;
+    *ML-DSA-44*) ;;
     *)
-        echo "openssl-check.sh: $version has no SLH-DSA-SHA2-128s (needs OpenSSL 3.5 or later)" >&2
+        echo "openssl-check.sh: $version has no ML-DSA-44 (needs OpenSSL 3.5 or later)" >&2
         exit 3
         ;;
 esac
@@ -37,8 +38,8 @@ dir=$(mktemp -d "${TMPDIR:-/tmp}/openssl-check.XXXXXX")
 trap 'rm -r "$dir"' EXIT
 
 # The judge's rust-toolchain.toml applies from inside $J.
-if ! (cd "$J" && SLH_OPENSSL_OUT="$dir/cases.json" cargo test --locked --release \
-        --manifest-path "$J/Cargo.toml" -p harness --test slh_gen -- --ignored --exact write_openssl_inputs) \
+if ! (cd "$J" && MLDSA_OPENSSL_OUT="$dir/cases.json" cargo test --locked --release \
+        --manifest-path "$J/Cargo.toml" -p harness --test mldsa_gen -- --ignored --exact write_openssl_inputs) \
         >"$dir/cargo.log" 2>&1; then
     cat "$dir/cargo.log" >&2
     echo "openssl-check.sh: the harness test write_openssl_inputs failed" >&2
@@ -47,8 +48,8 @@ fi
 
 if ! python3 -I - "$dir/cases.json" "$dir" "$N" <<'PY'
 import json, sys
-spki = bytes.fromhex("3030300b0609608648016503040314032100")         # SubjectPublicKeyInfo, id-slh-dsa-sha2-128s
-pkcs8 = bytes.fromhex("3052020100300b06096086480165030403140440")    # PKCS#8 OneAsymmetricKey, the same OID
+spki = bytes.fromhex("30820532300b060960864801650304031103820521" "00")  # SubjectPublicKeyInfo, id-ml-dsa-44
+pkcs8 = bytes.fromhex("3034020100300b0609608648016503040311" "0422" "8020")  # PKCS#8, id-ml-dsa-44, seed-only [0] xi
 with open(sys.argv[1], encoding="ascii") as f:
     cases = json.load(f)["cases"]
 d, n = sys.argv[2], int(sys.argv[3])
@@ -57,10 +58,10 @@ def put(name, b):
     with open("%s/%s" % (d, name), "wb") as f:
         f.write(b)
 for i, c in enumerate(cases):
-    pk, sk, msg, sig = (bytes.fromhex(c[k]) for k in ("pk", "sk", "msg", "sig"))
-    assert len(pk) == 32 and len(sk) == 64 and len(sig) == 7856 and sk[32:] == pk, i
+    pk, xi, msg, sig = (bytes.fromhex(c[k]) for k in ("pk", "xi", "msg", "sig"))
+    assert len(pk) == 1312 and len(xi) == 32 and len(sig) == 2420, i
     put("pk%d.der" % i, spki + pk)
-    put("sk%d.der" % i, pkcs8 + sk)
+    put("sk%d.der" % i, pkcs8 + xi)
     put("m%d" % i, msg)
     put("s%d" % i, sig)
     bad = bytearray(sig)
