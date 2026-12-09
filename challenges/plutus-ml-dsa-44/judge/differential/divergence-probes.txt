@@ -1,0 +1,176 @@
+# Divergence probes: run-ci.sh runs them in this order, before the
+# agreement runs. Each probe is the program divergence/<label>.uplc, a row
+# of THREAT_MODEL.md "Known divergences from the node" (or a control beside
+# it, label ending "-control"), run through both evaluators with no
+# arguments.
+#
+# Columns, separated by spaces: <row> <label> <expect>
+#   row     1-19, the THREAT_MODEL row; the label starts with "<row>-".
+#           Rows 1-6 are the divergences found by reading the sources; rows
+#           7-14 probe each builtin argument the node bounds (Int, Word8,
+#           NumBytesCostedAsNumWords, IntegerCostedLiterally...) on both
+#           sides of each bound; rows 15-19 the Value builtins' bounds
+#           (128-bit quantities, 32-byte keys, canonical form).
+#   expect  unknown | agree | rust-stricter
+#
+# What run-ci.sh observes for a probe:
+#   agree          both evaluators fail, or both return the same value with the
+#                  same budget (ours out of budget where Haskell's cost is
+#                  above the cap also counts: the node fails too);
+#   rust-stricter  ours (the judge) fails, Haskell returns a value;
+#   rust-laxer     ours returns a value, Haskell fails;
+#   mismatch       both return a value, but the values or budgets differ;
+#   not-compared   no answer: not run, infra failure, or Haskell output that
+#                  could not be read (the log shows its raw output).
+# Note for rows 4 and 5: ours fails there with an ACCEPTED error code, so
+# "rust-stricter" in those rows means the judge is LAXER than the node for a
+# case that expects an error (THREAT_MODEL's closing paragraph).
+#
+# "rust-laxer" is never an expectation: it means the judge ranks a program
+# the node would reject, and the answer is a guard (the GUARDS table in
+# kit/src/eval.rs: a guarded twin run turns such a call into node-rejects),
+# not a recorded outcome. run-ci.sh exits 1 if this file contains it, and an
+# OBSERVED rust-laxer fails the run (exit 1, with an ::error::) whatever the
+# probe's expectation, "unknown" included.
+#
+# "unknown" fails the run only on an observed rust-laxer; any other observed
+# outcome prints a ::warning::. Any other expectation is a regression check:
+# an observed outcome that differs fails the run (exit 1; exit 2 when it was
+# not-compared).
+#
+# Every expectation is recorded from what a run observed, all 124 "agree":
+# run 47491754405 of PR #125 of Ryun1/auto-research-challenge-builder
+# (commit 48689f3, Haskell uplc 1.65.0.0) observed "agree" on all 122 probes
+# it ran, the guard in place for row 3's controls and row 7. The two
+# scale-empty probes of row 16 (scaleValue by 2^127 and by 2^127 - 1 on an
+# empty value, where the pinned crate returns the empty value without
+# checking the scalar) came later; run 47496212959 of the same PR observed
+# "agree" on both (each side returns the empty value).
+#
+# Not probed: valueContains with a negative quantity in either value (what
+# the node and the pinned crate each do there is not compared), and the
+# builtins THREAT_MODEL.md names as not probed.
+4 4-shift-2p63                                  agree
+4 4-shift-minus-2p63-minus-1                    agree
+4 4-shift-2p63-minus-1-control                  agree
+4 4-shift-minus-2p63-control                    agree
+4 4-rotate-2p63                                 agree
+4 4-rotate-minus-2p63-minus-1                   agree
+4 4-rotate-2p63-minus-1-control                 agree
+4 4-rotate-minus-2p63-control                   agree
+5 5-expmod-modulus-2p8191                       agree
+5 5-expmod-modulus-2p8191-minus-1-control       agree
+1 1-constrdata-tag-minus-1                      agree
+1 1-constrdata-tag-2p64                         agree
+1 1-constrdata-tag-0-control                    agree
+1 1-constrdata-tag-2p64-minus-1-control         agree
+2 2-expmod-base-2p8191                          agree
+2 2-expmod-base-minus-2p8191-minus-1            agree
+2 2-expmod-exponent-2p8191                      agree
+2 2-expmod-exponent-minus-2p8191-minus-1        agree
+2 2-expmod-base-2p8191-minus-1-control          agree
+2 2-expmod-exponent-minus-2p8191-control        agree
+3 3-slice-start-2p64                            agree
+3 3-slice-length-2p64                           agree
+3 3-slice-start-2p64-minus-1-control            agree
+3 3-slice-length-2p64-minus-1-control           agree
+3 3-slice-start-minus-2p64-control              agree
+3 3-slice-length-minus-2p64-control             agree
+6 6-index-2p127                                 agree
+6 6-index-minus-2p127-minus-1                   agree
+6 6-index-2p127-minus-1-control                 agree
+6 6-index-minus-2p127-control                   agree
+2 2-expmod-base-minus-2p8191-control            agree
+2 2-expmod-exponent-2p8191-minus-1-control      agree
+7 7-slice-start-2p63-minus-1-control            agree
+7 7-slice-start-2p63                            agree
+7 7-slice-start-minus-2p63-control              agree
+7 7-slice-start-minus-2p63-minus-1              agree
+7 7-slice-length-2p63-minus-1-control           agree
+7 7-slice-length-2p63                           agree
+7 7-slice-length-minus-2p63-control             agree
+7 7-slice-length-minus-2p63-minus-1             agree
+8 8-index-0-control                             agree
+8 8-index-2p63-minus-1                          agree
+8 8-index-2p63                                  agree
+8 8-index-minus-2p63                            agree
+8 8-index-minus-2p63-minus-1                    agree
+9 9-cons-255-control                            agree
+9 9-cons-256                                    agree
+9 9-cons-0-control                              agree
+9 9-cons-minus-1                                agree
+10 10-readbit-0-control                          agree
+10 10-readbit-7-control                          agree
+10 10-readbit-8                                  agree
+10 10-readbit-2p63-minus-1                       agree
+10 10-readbit-2p63                               agree
+10 10-readbit-minus-1                            agree
+10 10-readbit-minus-2p63                         agree
+10 10-readbit-minus-2p63-minus-1                 agree
+11 11-writebits-7-control                        agree
+11 11-writebits-8                                agree
+11 11-writebits-2p63                             agree
+11 11-writebits-minus-1                          agree
+12 12-replicate-size-8192-control                agree
+12 12-replicate-size-8193                        agree
+12 12-replicate-size-0-control                   agree
+12 12-replicate-size-minus-1                     agree
+12 12-replicate-size-2p63                        agree
+12 12-replicate-byte-255-control                 agree
+12 12-replicate-byte-256                         agree
+12 12-replicate-byte-minus-1                     agree
+13 13-i2b-size-8192-control                      agree
+13 13-i2b-size-8193                              agree
+13 13-i2b-size-0-control                         agree
+13 13-i2b-size-minus-1                           agree
+13 13-i2b-size-2p63                              agree
+14 14-droplist-1-control                         agree
+14 14-droplist-minus-1-control                   agree
+14 14-droplist-2p63-minus-1                      agree
+14 14-droplist-2p63                              agree
+14 14-droplist-minus-2p63-minus-1                agree
+14 14-droplist-2p64                              agree
+15 15-insert-amount-2p127-minus-1-control        agree
+15 15-insert-amount-2p127                        agree
+15 15-insert-amount-minus-2p127-control          agree
+15 15-insert-amount-minus-2p127-minus-1          agree
+15 15-insert-currency-32-control                 agree
+15 15-insert-currency-33                         agree
+15 15-insert-token-32-control                    agree
+15 15-insert-token-33                            agree
+15 15-insert-zero-amount-key-33-control          agree
+16 16-scale-2p126-by-2                           agree
+16 16-scale-2p126-by-minus-2-control             agree
+16 16-scale-minus-2p126-by-2-control             agree
+16 16-scale-minus-2p126-by-minus-2               agree
+16 16-scale-1-by-2p127-minus-1-control           agree
+16 16-scale-1-by-2p127                           agree
+16 16-scale-1-by-minus-2p127-control             agree
+16 16-scale-1-by-minus-2p127-minus-1             agree
+16 16-scale-5-by-0-control                       agree
+16 16-scale-empty-by-2p127                       agree
+16 16-scale-empty-by-2p127-minus-1-control       agree
+17 17-union-2p127-minus-2-plus-1-control         agree
+17 17-union-2p127-minus-1-plus-1                 agree
+17 17-union-minus-2p127-plus-1-minus-1-control   agree
+17 17-union-minus-2p127-minus-1                  agree
+17 17-union-1-minus-1-control                    agree
+18 18-unvalue-canonical-control                  agree
+18 18-unvalue-empty-control                      agree
+18 18-unvalue-zero-quantity                      agree
+18 18-unvalue-currencies-descending              agree
+18 18-unvalue-tokens-descending                  agree
+18 18-unvalue-duplicate-currency                 agree
+18 18-unvalue-duplicate-token                    agree
+18 18-unvalue-empty-inner-map                    agree
+18 18-unvalue-quantity-2p127-minus-1-control     agree
+18 18-unvalue-quantity-2p127                     agree
+18 18-unvalue-quantity-minus-2p127-control       agree
+18 18-unvalue-quantity-minus-2p127-minus-1       agree
+18 18-unvalue-currency-32-control                agree
+18 18-unvalue-currency-33                        agree
+18 18-unvalue-token-32-control                   agree
+18 18-unvalue-token-33                           agree
+19 19-lookup-currency-32-control                 agree
+19 19-lookup-currency-33                         agree
+19 19-lookup-token-33                            agree

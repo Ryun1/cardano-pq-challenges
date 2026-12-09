@@ -1,0 +1,6 @@
+version=1.65.0.0
+asset=uplc-x86_64-linux-ghc96
+url=https://github.com/IntersectMBO/plutus/releases/download/1.65.0.0/uplc-x86_64-linux-ghc96
+size=9299444
+sha256=8a994a18a0b270ff03d01fa1c55421eba798174cd7cdc9d76089e97949f66633
+source=GitHub release API digest, read 2026-12-05

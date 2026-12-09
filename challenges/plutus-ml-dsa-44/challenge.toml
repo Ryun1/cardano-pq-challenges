@@ -1,0 +1,26 @@
+[challenge]
+slug      = "plutus-ml-dsa-44"
+family    = "resource"
+direction = "maximise"
+status    = "draft"          # draft | open | closed
+kit       = "uplc"
+runner    = "ubuntu-24.04"   # pinned image
+
+[submissions]
+mode            = "patch"
+base            = "baseline"
+editable        = ["program.flat.hex", "src/"]   # the scored program; src/ is kept for review, never built
+max_patch_bytes = 262144
+max_tree_bytes  = 1048576
+
+[commands]
+setup  = "./setup.sh"        # builds judge/ (trusted); there is no build step: a submission is data
+verify = "./verifier/run"    # exit 0 + JSON {ok, detail}
+score  = "./bench/run"       # JSON {metrics: {...}}
+
+[objective]
+expr                 = "fee_ratio"   # reference fee / candidate fee on the same salted workload
+min_improvement_bips = 250           # placeholder: set in Task 7
+
+[inputs]
+salted = true

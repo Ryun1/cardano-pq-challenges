@@ -1,0 +1,195 @@
+# Why this challenge matters, shown on the public site. The site is
+# public: write to be published.
+
+one_line = "Verify SLH-DSA-SHA2-128s (FIPS 205) signatures in a Plutus V3 script as cheaply as possible; the secondary goal is a program that fits one transaction."
+
+stakes = "SLH-DSA is NIST's stateless hash-based signature scheme (FIPS 205), built on SHA-256 alone, and `sha2_256` is a Plutus builtin: a Plutus V3 script can check an SLH-DSA signature on Cardano mainnet today, with no hard fork. Unlike LMS (the aiken-lms challenge), the key holder tracks no state. CIP-0206 proposes a native builtin instead, which needs a hard fork and a calibrated cost model. A plain verifier costs about 7.6 ADA a signature and is about 4.9 times over one transaction's budget, so the challenge has a secondary goal beside the ranked score: a program that fits one transaction (`fits_tx` true; reported, never ranked). The best result also tells CIP-0206 what a builtin would save."
+
+why_this_instance = "One parameter set, SLH-DSA-SHA2-128s (n 16, h 63, d 7, h′ 9, a 12, k 14, w 16): a 32-byte key and a 7,856-byte signature, the smallest signature of the SHA-2 sets (128f's 17,088 bytes do not fit a transaction). Pure mode with an empty context, M′ = `0x00 ‖ 0x00 ‖ msg`, as in CIP-0206. The score is the mean fee of verifying 64 fresh signatures under a fresh key (messages of 32 bytes, or 0 to 1,024 bytes); it says nothing about other parameter sets, pre-hash mode or contexts. For scale: `verifyEd25519Signature` costs about 53 million steps (Ryun1/auto-research-challenge-builder#121); CIP-0206 quotes 0.84 ms for ML-DSA-44 and 0.92 ms for this set natively; ML-DSA cannot be built from today's builtins (there is no SHAKE)."
+
+cautions = [
+  "The record may not fit one transaction: `fits_tx` is on every row, and nothing requires a record to fit.",
+  "A program over about 16,000 bytes could not be published as a reference script (the transaction that publishes it is itself capped at 16,384 bytes), though the judge accepts programs up to 16,384 bytes.",
+  "The score is the fee of running the verifier alone (execution plus its reference-script bytes). The signature's 8,104 bytes on the wire (7,856 inside Data, in 64-byte chunks) cost about 0.36 ADA of size fee at 44 lovelace a byte, which no metric includes.",
+  "The judge does not check the node's run-time limits on oversized integers and bytestrings passed to builtins (THREAT_MODEL.md, Known judge limits).",
+  "The case generator is RustCrypto `slh-dsa` 0.2.0, first released 2026-12-03; it is checked against NIST's known-answer vectors, an independent Python verifier and OpenSSL.",
+]
+
+sources = [
+  "https://doi.org/10.6028/NIST.FIPS.205",
+  "https://github.com/cardano-foundation/CIPs/pull/1300",
+  "https://github.com/cardano-foundation/CIPs/tree/master/CPS-0027",
+  "https://github.com/usnistgov/ACVP-Server/tree/c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+  "https://ethresear.ch/t/sphincs-minus-efficient-stateless-post-quantum-signature-verification-on-the-evm/25165",
+  "https://github.com/Ryun1/auto-research-challenge-builder/issues/121",
+]
+
+# Display fields for the redesigned site (cb >= 0.3.0; docs/site.md, "Display fields in
+# context.toml"). Published: write to be read by anyone.
+
+name = "SLH-DSA"
+title = "SLH-DSA signatures in Plutus V3"
+headline = "Reduce the cost of verifying SLH-DSA signatures on Cardano."
+params = "FIPS 205 · SHA2-128s · SHA-256"
+plain = [
+  "Every Cardano wallet today proves ownership with a signature (Ed25519) that a large enough quantum computer could forge.",
+  "SLH-DSA is NIST's standard hash-based signature, built only from hash functions, which quantum computers are not expected to break. Unlike LMS, the signer keeps no state, so a key can sign safely any number of times. Cardano smart contracts can already check one, but it's very expensive: the starting program costs about 7.65 ₳ per check and nearly five times the compute one transaction allows.",
+  "Your job: make that check cheaper, without ever accepting a bad signature. A program cheap enough to fit in one transaction would make stateless quantum-safe wallets on Cardano possible today.",
+]
+diagram = """
+           public key (root)
+                  ▲
+     hypertree: 7 layers of trees,
+            9 levels each
+                  ▲
+    14 FORS trees sign the message
+
+ signature = 7,856 bytes, ~2,100 hashes"""
+diagram_title = "slh-dsa-key.txt"
+diagram_caption = "How an SLH-DSA signature is checked: hash from the message up through the FORS trees, then up seven layers of trees to the public key."
+rules = [
+  "Change only the program (program.flat.hex) and its source.",
+  "Never accept a bad signature. It's tested on 135 fresh cases, valid and broken.",
+  "Beat the record by 2.5%, measured on 64 fresh signatures.",
+  "One entry per pull request, up to 10 a day.",
+  "Be honest about which AI model helped, or leave it out.",
+]
+judge_note = "It's a faithful re-implementation with extra safety checks. Every new record is also run on the real node's evaluator (Haskell uplc), and the two must agree before it counts. THREAT_MODEL.md lists the known differences."
+
+# The README's baseline fee: 7,646,339.42 lovelace per run (7,615,184.42 to execute, 31,155
+# for the reference-script bytes). Cost now = baseline ÷ the record's fee_ratio.
+[cost]
+baseline = 7646339
+unit = "lovelace"
+per = "signature check"
+
+# Limits from judge/cost-model/mainnet.json (max_tx_cpu, max_tx_mem, max_script_bytes).
+[[budget]]
+key = "cpu_max"
+label = "Compute"
+limit = 10000000000
+
+[[budget]]
+key = "mem_max"
+label = "Memory"
+limit = 16500000
+
+[[budget]]
+key = "script_bytes"
+label = "Program size"
+limit = 16384
+
+[scoring]
+formula = "fee = memory × 0.0577 + compute × 0.0000721 + bytes × 15  (lovelace)"
+explain = [
+  "Size is paid every time the program runs, so a smaller program and a faster program both help. Trading one for the other is most of the game.",
+  "Your score is the starting program's fee divided by yours, so higher wins. The starting program costs about 7.65 ₳ per check; a score of 4× means about 1.91 ₳.",
+  "The starting program does not fit in one transaction, so programs that don't fit can still score and hold the record. A score of about 4.49× is roughly where a program could fit; whether its costliest signature really fits is shown separately and never changes the ranking.",
+  "Each run makes a new key and 64 new signatures from a fresh seed, so there is no fixed test to memorise. Before it is scored, your program must answer all 135 correctness cases.",
+]
+
+# The verify classes of README.md (salted, length, edge, shape, foreign, mutation, trap),
+# 135 cases in all.
+[[checks]]
+group = "Valid signatures"
+cases = 16
+catches = "fresh keys, messages of 0 to 1,024 bytes"
+
+[[checks]]
+group = "Message lengths"
+cases = 3
+catches = "empty, 1-byte and 4,096-byte messages"
+
+[[checks]]
+group = "Edge positions"
+cases = 7
+catches = "first and last leaves and trees; unused index bits set"
+
+[[checks]]
+group = "Wrong sizes"
+cases = 6
+catches = "key or signature too short, too long, empty"
+
+[[checks]]
+group = "Wrong mode or key"
+cases = 4
+catches = "a context, pre-hash, raw message, another key"
+
+[[checks]]
+group = "Flipped bits"
+cases = 67
+catches = "one bit changed in every part of the signature, or in the message"
+
+[[checks]]
+group = "Tampered keys"
+cases = 32
+catches = "one byte of the public key changed"
+
+# What bench measures, named for the site (cb >= 0.2.0). The keys are the ones bench writes
+# in a run's `metrics`; fee_ratio is the score.
+[[metrics]]
+key = "fee_ratio"
+label = "Fee ratio vs the reference"
+unit = "×"
+better = "higher"
+
+[[metrics]]
+key = "exec_fee_ratio"
+label = "Execution-fee ratio vs the reference"
+unit = "×"
+better = "higher"
+
+[[metrics]]
+key = "ref_script_fee_lovelace"
+label = "Reference-script fee"
+unit = "lovelace"
+better = "lower"
+
+[[metrics]]
+key = "script_bytes"
+label = "Script size"
+unit = "bytes"
+better = "lower"
+
+[[metrics]]
+key = "cpu_mean"
+label = "CPU per signature (mean)"
+unit = "steps"
+better = "lower"
+
+[[metrics]]
+key = "mem_mean"
+label = "Memory per signature (mean)"
+unit = "units"
+better = "lower"
+
+[[metrics]]
+key = "cpu_max"
+label = "CPU, worst signature"
+unit = "steps"
+better = "lower"
+
+[[metrics]]
+key = "mem_max"
+label = "Memory, worst signature"
+unit = "units"
+better = "lower"
+
+[[metrics]]
+key = "fits_tx"
+label = "Fits one transaction"
+unit = ""
+better = ""
+
+[[metrics]]
+key = "fidelity_wrapper_fee"
+label = "Fee inside the example validator (mean)"
+unit = "lovelace"
+better = "lower"
+note = "Reported, never ranked: the candidate run inside judge/wrapper/ (a stateless-lock Plutus V3 validator), execution plus the reference-script fee of both scripts; not the transaction's size fee."
+
+[[metrics]]
+key = "fidelity_wrapper_exec_fee"
+label = "Execution fee inside the example validator (mean)"
+unit = "lovelace"
+better = "lower"

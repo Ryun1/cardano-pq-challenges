@@ -1,0 +1,1 @@
+(program 1.1.0 [(builtin valueData) [[[[(builtin insertCoin) (con bytestring #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)] (con bytestring #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)] (con integer 0)] [(builtin unValueData) (con data (Map []))]]])
