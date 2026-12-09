@@ -10,8 +10,8 @@ Each takes lax=... : a set of relaxations used only to show that a trap class is
   "norm"  no ‖z‖∞ < γ1−β check
   "prefix1" / "prefix2"  compare only the first 1 / 2 bytes of c~
 usage:
-  python3 -I mldsa_ref.py --check cases.jsonl [--lax hint,norm,prefix1,prefix2]
-      cases.jsonl: one {"name", "pk", "msg", "sig", "expect"} per line (hex; pure mode, empty context). Prints one
+  python3 -I mldsa_ref.py --check cases.jsonl|- [--lax hint,norm,prefix1,prefix2]
+      cases.jsonl (or - for stdin): the kit's `cases --raw` document {"cases": [{"id", ...}]}, or one {"name", "pk", "msg", "sig", "expect"} per line (hex; pure mode, empty context). Prints one
       JSON line per case ({name, ref, expect}) and a summary ({summary, n, mismatches, lax}); exit 1 when a case
       disagrees with its "expect" (never with --lax: that shows which cases a broken verifier would accept).
   python3 -I mldsa_ref.py --acvp [acvp-sigver-ml-dsa-44.json]
@@ -192,15 +192,28 @@ def hash_verify(pk, msg, sig, ctx=b"", ph="SHA2-512", lax=()):  # Alg 5
     if len(ctx) > 255: return False
     return verify_internal(pk, hash_mprime(msg, ctx, ph), sig, lax)
 
+def _cases(path):
+    """--check input, FILE or - for stdin: the kit's `cases --raw` document
+    {"cases": [{"id", "pk", "msg", "sig", "expect"}, ...]}, or one {"name", ...} per line."""
+    text = sys.stdin.read() if path == "-" else open(path).read()
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        doc = None
+    if isinstance(doc, dict) and "cases" in doc:
+        return [dict(c, name=c.get("id", c.get("name"))) for c in doc["cases"]]
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
 def check(path, lax):
     n = bad = 0
-    with open(path) as f:
-        for line in f:
-            c = json.loads(line)
-            ok = verify(*(bytes.fromhex(c[k]) for k in ("pk", "msg", "sig")), lax=lax)
-            exp = c.get("expect")
-            n += 1; bad += exp is not None and ok != exp
-            print(json.dumps({"name": c["name"], "ref": ok, "expect": exp}))
+    for c in _cases(path):
+        ok = verify(*(bytes.fromhex(c[k]) for k in ("pk", "msg", "sig")), lax=lax)
+        exp = c.get("expect")
+        # The kit writes "false|error" for cases a verifier may refuse either way; the reference
+        # answers False there, which that allows.
+        agrees = (("true" if ok else "false") in exp.split("|")) if isinstance(exp, str) else ok == exp
+        n += 1; bad += exp is not None and not agrees
+        print(json.dumps({"name": c["name"], "ref": ok, "expect": exp}))
     print(json.dumps({"summary": True, "n": n, "mismatches": bad, "lax": list(lax)}))
     return 1 if bad and not lax else 0
 

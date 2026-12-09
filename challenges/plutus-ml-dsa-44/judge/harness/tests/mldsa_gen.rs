@@ -543,3 +543,44 @@ fn write_openssl_inputs() {
     }
     std::fs::write(out, json!({ "cases": cases }).to_string()).unwrap();
 }
+
+/// Preflight's cross-check step, as `scripts/ci/preflight.sh` runs it:
+/// `cases --seed 7 --set verify --raw | python3 -I mldsa_ref.py --check -`. The reference reads the kit's
+/// `{"cases": [...]}` document from stdin, allows the `"false|error"` expectations, agrees on all 94, and
+/// fails (exit 1) on a flipped expectation.
+#[test]
+fn preflight_crosscheck_pipe() {
+    let raw = Command::new(env!("CARGO_BIN_EXE_cases"))
+        .args(["--seed", "7", "--set", "verify", "--raw"])
+        .output()
+        .expect("cases runs");
+    assert!(raw.status.success(), "cases --raw failed");
+    let run = |input: &[u8]| {
+        use std::io::Write as _;
+        let mut child = Command::new("python3")
+            .args(["-I", "-B"])
+            .arg(mldsa_ref())
+            .args(["--check", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("python3 runs");
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code(),
+            last_json(&String::from_utf8(out.stdout).unwrap()),
+        )
+    };
+    let (code, summary) = run(&raw.stdout);
+    assert_eq!(code, Some(0), "{summary}");
+    assert_eq!(summary["n"], 94);
+    assert_eq!(summary["mismatches"], 0);
+    let flipped =
+        String::from_utf8(raw.stdout)
+            .unwrap()
+            .replacen("\"expect\":true", "\"expect\":false", 1);
+    let (code, summary) = run(flipped.as_bytes());
+    assert_eq!(code, Some(1), "{summary}");
+    assert_eq!(summary["mismatches"], 1);
+}
