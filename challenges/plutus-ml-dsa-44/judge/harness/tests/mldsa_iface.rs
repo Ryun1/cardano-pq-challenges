@@ -2,7 +2,7 @@
 //! counts in order and are built as the module doc says; every expectation agrees with the crate, with
 //! the FIPS 204 module and with the independent Python reference; the workload is 32 valid signatures
 //! of mixed lengths; the sets are functions of the seed; the baseline is the spike's program; the
-//! `cases` binary prints the kit's format; and (ignored, about 7 minutes) the baseline passes every
+//! `cases` binary prints the kit's format; and (ignored, about 5 minutes) the baseline passes every
 //! case of seed 1.
 
 use harness::iface::{self, MlDsaCase, CLASSES, CONTRACT, WORKLOAD_CASES};
@@ -585,7 +585,7 @@ fn cases_bin_prints_the_kit_format() {
     );
 }
 
-/// Slow (about 94 × 4.3 s): the baseline gives every case of seed 1 its expected value, including the
+/// Slow (about 94 × 3.2 s): the baseline gives every case of seed 1 its expected value, including the
 /// `length` class's 0-, 1- and 4,096-byte messages (Review Focus 3). Prints each class's cpu and mem means.
 #[test]
 #[ignore]
@@ -627,5 +627,40 @@ fn baseline_passes_verify() {
             mem / *n as i128
         );
     }
+    let cap = costs.eval_cap();
+    let (cpu_max, mem_max) = evs.iter().fold((0, 0), |(c, m), e| (c.max(e.used.cpu), m.max(e.used.mem)));
+    eprintln!(
+        "  max per case: cpu {cpu_max} ({:.1}% of the cap), mem {mem_max} ({:.1}% of the cap)",
+        100.0 * cpu_max as f64 / cap.cpu as f64,
+        100.0 * mem_max as f64 / cap.mem as f64
+    );
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Slow (about 2 × 32 × 3.2 s): the baseline on the workloads of seeds 1 and 1000; prints the largest
+/// cpu and mem of a case and how near the cap that is (`iface::TIME_LIMITS` quotes them).
+#[test]
+#[ignore]
+fn baseline_workload_units() {
+    use uplc_kit::eval::evaluate_cases;
+    use uplc_kit::program::read_program;
+    let costs = mainnet().unwrap();
+    let program = read_program(BASE, &costs).unwrap();
+    let cap = costs.eval_cap();
+    for seed in [1, 1000] {
+        let cases = iface::workload(seed);
+        let args: Vec<_> = cases.iter().map(|c| c.args.clone()).collect();
+        let t = std::time::Instant::now();
+        let evs = evaluate_cases(&program, None, &args, &costs, cap).unwrap();
+        let secs = t.elapsed().as_secs_f64();
+        let (cpu_max, mem_max) = evs
+            .iter()
+            .fold((0, 0), |(c, m), e| (c.max(e.used.cpu), m.max(e.used.mem)));
+        eprintln!(
+            "workload seed {seed}: {} cases in {secs:.1} s; max cpu {cpu_max} ({:.1}% of the cap), max mem {mem_max} ({:.1}% of the cap)",
+            evs.len(),
+            100.0 * cpu_max as f64 / cap.cpu as f64,
+            100.0 * mem_max as f64 / cap.mem as f64
+        );
+    }
 }

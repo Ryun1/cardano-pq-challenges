@@ -53,21 +53,55 @@ use pallas_primitives::conway::PlutusData;
 use rand_chacha::ChaCha20Rng;
 use rand_core::{RngCore, SeedableRng};
 use std::time::Duration;
-use uplc_kit::context::{serialise_data, SpendContext};
+use uplc_kit::context::{
+    out_ref_data, serialise_data, tx_out_data, Address, Credential, OutDatum, OutRef, SpendContext,
+    TxOut,
+};
 use uplc_kit::data;
 use uplc_kit::watchdog::TimeLimits;
 
 /// The wall-clock limits of `verify` and `bench`: 90 s per case, and in
-/// total 120 s + 4 s per case (`uplc_kit::watchdog`), for `verify`'s run and
-/// for each of `bench`'s two phases (reference, then candidate).
+/// total 120 s + 9 s per case (`uplc_kit::watchdog`), for `verify`'s run and
+/// for each of `bench`'s phases (reference, candidate, then the wrapper's).
 ///
-/// PLACEHOLDER, copied from plutus-slh-dsa: Task 4 sets these from this
-/// challenge's measurements (the baseline takes about 4.3 s a case, so
-/// 4 s a case is too little).
+/// For plutus-ml-dsa-44: verify (94 cases) has 120 + 94 x 9 = 966 s, each
+/// bench scoring phase (32 cases) 120 + 32 x 9 = 408 s, and the wrapper's
+/// phase (4 cases) 156 s: 966 s for verify and 972 s for bench, both inside
+/// `cb`'s hour.
+///
+/// Measured on the maker's laptop (Apple M2, the release binaries `setup.sh`
+/// builds), the baseline as the candidate. A valid case takes t = 3.16 s on
+/// an idle machine. The evaluation cap is 100 x a transaction's (1e12 steps,
+/// 1.65e9 memory). Per case, the largest over the 94 verify cases of seed 1
+/// is 5.255e11 steps (52.6% of the cap) and 1.579e9 memory (95.7%, a
+/// `length` or `official` case); over the 32 workload cases of seeds 1 and
+/// 1000 it is 4.69e11 steps (46.9%) and 1.428e9 memory (86.5%), the mean
+/// 1.402e9 (85%). Memory binds, so a correct program of the baseline's kind
+/// at the cap takes t_cap = 3.16 x 1.65 / 1.402 = 3.72 s a case (3.75 s;
+/// `tests/time_limits.rs`
+/// pins it). The loops that run to the cap (`tests/time_limits.rs`) take at
+/// most 1.2 s: verification work is the slow kind. The exception is a loop
+/// consing onto a list, which uplc copies on every cons, so n conses take
+/// n^2 time: 17.5 s at a tenth of the cap, about 29 minutes at the cap. Only
+/// the per-case limit stops it, and a verifier that conses a million-element
+/// list is not an honest one.
+///
+/// The rule: the total is at least 2.5 x (cases x t_cap) on this laptop, a
+/// 2-vCPU GitHub runner being taken as 2 x slower with the rest as slack:
+/// verify 2.5 x 94 x 3.75 = 881 s <= 966 s, a bench phase 2.5 x 32 x 3.75
+/// = 300 s <= 408 s, and the per-case limit is at least 3 x t_cap and is 90 s.
+/// On a runner a run of 94 cases at the cap takes about 2 x 94 x 3.75 = 705 s
+/// (73% of 966 s), 32 about 240 s (59% of 408 s). A correct program near the
+/// cap gets a verdict, not a time-limit kill.
+///
+/// Runs of the baseline: `verifier/run` with CB_SEED=1 took 319.7 s of wall
+/// time, `bench/run` with CB_SEED=1000 461.7 s (368 s of cpu), both while
+/// other jobs kept the laptop's load average near 10 (an idle machine: about
+/// 300 s for 94 verify cases and 3.16 s x 68 evaluations for bench).
 pub const TIME_LIMITS: TimeLimits = TimeLimits {
     case: Duration::from_secs(90),
     base: Duration::from_secs(120),
-    per_case: Duration::from_secs(4),
+    per_case: Duration::from_secs(9),
 };
 
 /// The contract in one sentence (see the module doc), for messages and the
@@ -568,15 +602,12 @@ pub fn workload(seed: u64) -> Vec<Case> {
 pub const WRAPPER: &str = "judge/wrapper/wrapper.flat.hex";
 
 /// Mixed into the seed of the wrapper cases ("WRAP").
-#[allow(dead_code)] // used by lock_spends (Task 4)
 const WRAPPER_SALT: u64 = 0x5752_4150;
 
 /// The lock's ada, in each case's spent input.
-#[allow(dead_code)] // used by lock_spends (Task 4)
 const LOCKED_LOVELACE: u64 = 5_000_000;
 
 /// Each case's fee, and so the payee's output (the lock's ada less it).
-#[allow(dead_code)] // used by lock_spends (Task 4)
 const SPEND_FEE: u64 = 300_000;
 
 /// What the lock's spender signs, as the wrapper computes it (its step 3):
@@ -598,10 +629,53 @@ pub fn lock_message(own_ref: &PlutusData, outputs: &[PlutusData]) -> [u8; 32] {
 /// (5 ada, inline datum `B pk`), at `own_ref` index 0, to one output, the
 /// payee's 4.7 ada with no datum; fee 0.3 ada; no signatories; the
 /// redeemer is `B sig`, `Key::sign` over [`lock_message`].
-///
-/// STUB: Task 4 writes it (with the wrapper).
-pub fn lock_spends(_seed: u64) -> (Key, Vec<SpendContext>) {
-    todo!("Task 4: lock spends signed with ML-DSA-44")
+pub fn lock_spends(seed: u64) -> (Key, Vec<SpendContext>) {
+    let mut rng = ChaCha20Rng::seed_from_u64(seed ^ WRAPPER_SALT);
+    let key = Key::generate(&mut rng);
+    let spends = (0..WRAPPER_CASES)
+        .map(|_| {
+            let tx_id = drawn_array::<32>(&mut rng);
+            let own_ref = OutRef {
+                tx_id: drawn_array::<32>(&mut rng),
+                index: 0,
+            };
+            let lock = Address {
+                payment: Credential::Script(drawn_array::<28>(&mut rng)),
+                stake: None,
+            };
+            let payee = Address {
+                payment: Credential::PubKey(drawn_array::<28>(&mut rng)),
+                stake: None,
+            };
+            let datum = data::bytes(&key.pk);
+            let input = TxOut {
+                address: lock,
+                lovelace: LOCKED_LOVELACE,
+                datum: OutDatum::Inline(datum.clone()),
+            };
+            let outputs = vec![TxOut {
+                address: payee,
+                lovelace: LOCKED_LOVELACE - SPEND_FEE,
+                datum: OutDatum::None,
+            }];
+            let msg = lock_message(
+                &out_ref_data(&own_ref),
+                &outputs.iter().map(tx_out_data).collect::<Vec<_>>(),
+            );
+            let sig = key.sign(&msg);
+            SpendContext {
+                tx_id,
+                inputs: vec![(own_ref.clone(), input)],
+                outputs,
+                fee: SPEND_FEE,
+                signatories: vec![],
+                own_ref,
+                datum: Some(datum),
+                redeemer: data::bytes(&sig),
+            }
+        })
+        .collect();
+    (key, spends)
 }
 
 /// The mock ScriptContexts `bench` runs `[[wrapper candidate] context]` on

@@ -557,3 +557,29 @@ fn a_looping_wrapper_cases_trips_before_the_first_wrapper_case() {
         )
     );
 }
+
+/// Review Focus 2: the evaluation cap is 100 times a transaction's, so 32 runs charged the whole cap
+/// have fees near 5.4e16 in 1e-7 lovelace; the sums are exact integers (no overflow, no rounding) and
+/// the fee ratio of two such sums is exactly 1.
+#[test]
+fn fee_sum_of_32_cap_runs() {
+    let c = mainnet().unwrap();
+    let cap = c.eval_cap();
+    assert_eq!((cap.cpu, cap.mem), (1_000_000_000_000, 1_650_000_000));
+    let one = c.fee_e7(cap);
+    assert_eq!(one, 1_673_050_000_000_000);
+    let sum = |n: usize| {
+        (0..n)
+            .try_fold(0u128, |s, _| s.checked_add(c.fee_e7(cap)))
+            .expect("the sum of cap-charged fees overflowed")
+    };
+    let (a, b) = (sum(32), sum(32));
+    assert_eq!(a, 32 * one);
+    assert_eq!(a, 53_537_600_000_000_000);
+    // Plus the reference-script fee of a 9,824-byte program (n × it, as `Totals` adds it), still exact.
+    let total = |bytes: usize| a + 32 * c.ref_script_fee_e7(bytes);
+    assert_eq!(total(9_824) as f64 / total(9_824) as f64, 1.0);
+    assert_eq!(a as f64 / b as f64, 1.0);
+    // Far below u128 and below 2^63 even summed over a hundred times more cases.
+    assert!(a < (1u128 << 63));
+}
