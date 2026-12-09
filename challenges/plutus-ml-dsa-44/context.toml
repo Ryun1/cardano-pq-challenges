@@ -8,7 +8,7 @@ stakes = "ML-DSA is NIST's lattice-based post-quantum signature scheme (FIPS 204
 why_this_instance = "One parameter set, ML-DSA-44 (q 8,380,417, n 256, k = l = 4, τ 39, γ1 2^17, β 78, ω 80): a 1,312-byte key and a 2,420-byte signature, the smallest set, both small enough for a transaction (SLH-DSA-SHA2-128s needs 7,856 bytes of signature). Raw FIPS 204 encodings, without CIP-0206's 4-byte envelope; pure mode with an empty context, M′ = `0x00 ‖ 0x00 ‖ msg`, as in CIP-0206. The score is the mean fee of verifying 32 fresh hedged signatures under a fresh key (messages of 32 bytes, or 0 to 1,024 bytes); it says nothing about ML-DSA-65 or -87, pre-hash mode, contexts, or a verifier given a pre-expanded key. For scale: `verifyEd25519Signature` costs about 53 million steps; CIP-0206 quotes 0.84 ms for ML-DSA-44 natively."
 
 cautions = [
-  "The record may not fit one transaction: `fits_tx` is on every row, and nothing requires a record to fit. The judge evaluates each case under 100 times one transaction's budget (1,000,000,000,000 steps and 1,650,000,000 memory), not the kit's 10 times, because the plain baseline needs at least 87 times (its costliest signature uses about 86.5 times one transaction's memory); 100 times leaves about 15% room.",
+  "The record may not fit one transaction: `fits_tx` is on every row, and nothing requires a record to fit. The judge evaluates each case under 100 times one transaction's budget (1,000,000,000,000 steps and 1,650,000,000 memory), not the kit's 10 times, because the plain baseline needs at least 87 times (its costliest signature uses about 86.5 times one transaction's memory). The workload's worst case uses 86.5% of the cap, but the fixed `official.0` verify case (an 8 KiB message) uses 95.7%: a correct verifier that needs about 4.5% more memory than the baseline on long messages fails verify.",
   "The judge refuses the array builtins (`lengthOfArray`, `listToArray`, `indexArray`, flat tags 89–91), which mainnet runs at protocol version 11, because its evaluator cannot run them. For this verifier they matter little: on an NTT layer, a list walked with protocol-version-11 `case` cost 1.45 million steps and 5,571 memory a butterfly against 2.38 million and 6,940 with `indexArray`, about 25% less by fee, and arrays win only on random access, which ML-DSA verification barely does.",
   "The score is the fee of running the verifier alone (execution plus its reference-script bytes). The transaction's size fee is never ranked and in no metric: at 44 lovelace a byte, the signature's 2,420 bytes cost about 0.11 ADA and the key's 1,312 bytes about 0.06 ADA if the transaction carries it.",
   "Three shortcuts are left to review, because no per-run case can catch them: comparing three or more but fewer than all 32 bytes of c̃ (one- and two-byte prefixes are trapped every run); squeezing a fixed amount of SHAKE output (5 SHAKE128 blocks per ExpandA polynomial, 1 SHAKE256 block for SampleInBall), which is wrong only on keys and signatures too rare to generate; and dropping the hint decoder's count-min check, which gives a rare signature with an empty hint polynomial a second valid encoding. The maintainer reads every promotion for all three.",
@@ -138,7 +138,7 @@ catches = "a context, pre-hash, raw message, another key"
 [[checks]]
 group = "Out of bounds"
 cases = 4
-catches = "a response just over its norm bound"
+catches = "a response at or far over its norm bound"
 
 [[checks]]
 group = "Malformed hints"

@@ -186,6 +186,7 @@ shared, or still written for one challenge:
   instead of the `join.sh` lines; aiken-lms's agent-first docs
   (`join.sh`, `cb submit`, `RULES.md`, `SCORING.md`, `SAFETY.md`, the
   site's display fields in `context.toml`) have no plutus-slh-dsa
-  counterpart yet.
+  counterpart yet; plutus-ml-dsa-44 now has `RULES.md`, `SCORING.md` and
+  `SAFETY.md` in that style.
 - The daily limit counts an account's Submission runs across all
   challenges.
