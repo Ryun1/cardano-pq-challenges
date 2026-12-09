@@ -67,8 +67,8 @@ use uplc_kit::watchdog::TimeLimits;
 /// For plutus-ml-dsa-44: verify (94 cases) has 120 + 94 x 9 = 966 s, each
 /// bench scoring phase (32 cases) 120 + 32 x 9 = 408 s, and the wrapper's
 /// phase (4 cases) 156 s: 966 s for verify and 972 s for bench. The binding
-/// limit is the 45-minute Submission/Accept job (worst case about 1,938 s of
-/// limits plus the build), not `cb`'s hour.
+/// limit is the 45-minute Submission score job (Accept's score job has 75
+/// minutes; worst case about 1,938 s of limits plus the build), not `cb`'s hour.
 ///
 /// Measured on the maker's laptop (Apple M2, the release binaries `setup.sh`
 /// builds), the baseline as the candidate. A valid case takes t = 3.16 s on
