@@ -66,20 +66,28 @@ use uplc_kit::watchdog::TimeLimits;
 ///
 /// For plutus-ml-dsa-44: verify (94 cases) has 120 + 94 x 9 = 966 s, each
 /// bench scoring phase (32 cases) 120 + 32 x 9 = 408 s, and the wrapper's
-/// phase (4 cases) 156 s: 966 s for verify and 972 s for bench, both inside
-/// `cb`'s hour.
+/// phase (4 cases) 156 s: 966 s for verify and 972 s for bench. The binding
+/// limit is the 45-minute Submission/Accept job (worst case about 1,938 s of
+/// limits plus the build), not `cb`'s hour.
 ///
 /// Measured on the maker's laptop (Apple M2, the release binaries `setup.sh`
 /// builds), the baseline as the candidate. A valid case takes t = 3.16 s on
 /// an idle machine. The evaluation cap is 100 x a transaction's (1e12 steps,
 /// 1.65e9 memory). Per case, the largest over the 94 verify cases of seed 1
-/// is 5.255e11 steps (52.6% of the cap) and 1.579e9 memory (95.7%, a
-/// `length` or `official` case); over the 32 workload cases of seeds 1 and
+/// is 5.255e11 steps (52.6% of the cap) and 1.579e9 memory (95.7%, the
+/// `official.0` case: acvp2, an 8,192-byte message, expected `False`, the
+/// same for every seed). The seed-dependent maxima are lower: `length.2` at
+/// most 90.7% (memory 1.4844e9 to 1.4976e9 over seeds 1 to 21), `edge` at
+/// most 85.4% (1.3848e9 to 1.4083e9 over seeds 2 to 16); `official.1`, a
+/// 6,142-byte message, is 93.25%. Over the 32 workload cases of seeds 1 and
 /// 1000 it is 4.69e11 steps (46.9%) and 1.428e9 memory (86.5%), the mean
-/// 1.402e9 (85%). Memory binds, so a correct program of the baseline's kind
-/// at the cap takes t_cap = 3.16 x 1.65 / 1.402 = 3.72 s a case (3.75 s;
+/// 1.402e9 (85%). Memory binds for the baseline, so a correct program of its
+/// kind at the cap takes t_cap = 3.16 x 1.65 / 1.402 = 3.72 s a case (3.75 s;
 /// `tests/time_limits.rs`
-/// pins it). The loops that run to the cap (`tests/time_limits.rs`) take at
+/// pins it). That scaling assumes a candidate spends its budget the way the
+/// baseline does: scaling by cpu instead gives 6.8 s a case, which the
+/// 45-minute job cannot accommodate, so a correct candidate that uses mostly
+/// cpu near the cpu cap is not covered. The loops that run to the cap (`tests/time_limits.rs`) take at
 /// most 1.2 s: verification work is the slow kind. The exception is a loop
 /// consing onto a list, which uplc copies on every cons, so n conses take
 /// n^2 time: 17.5 s at a tenth of the cap, about 29 minutes at the cap. Only
