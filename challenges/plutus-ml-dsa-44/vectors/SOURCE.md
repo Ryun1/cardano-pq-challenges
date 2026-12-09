@@ -3,17 +3,17 @@
 `official.json` holds five published ML-DSA-44 cases (FIPS 204, pure mode, empty context) as `{"vectors": [{"name", "source", "pk", "msg", "sig", "valid"}, ...]}`, lowercase hex, in this order: `acvp2`, `acvp6`, `cip0206.v0`, `cip0206.v1`, `cip0206.v2`, with `valid` `false, false, true, false, false`. Keys are 1,312 B (ρ ‖ t1), signatures 2,420 B (c̃ ‖ z ‖ h).
 
 - `official.json` sha256 `9f348c2d60cf1169d37d324012ffabcd32cc627e4f3de822bf4761555d1340bc` (the harness test `official_vectors` checks it).
-- The two upstream source files are kept next to it, byte for byte as published: `acvp-sigver-internalProjection.json` and `cip0206-test-vectors.json`. To re-extract, run `python3 -I extract.py` (it takes the two files, or their paths as arguments). It refuses a file whose sha256 is not the one listed here, and rewrites `official.json`, which must come out byte-identical.
+- The upstream files are large, so the repository keeps trimmed copies: `acvp-sigver-ml-dsa-44.json` (the four ML-DSA-44 groups of the ACVP file, 60 cases) and `cip0206-ml-dsa-44.json` (the ML-DSA-44 verification vectors of the CIP file). `python3 -I extract.py` checks their sha256 (below) and rewrites `official.json` from them, offline, byte-identically. `python3 -I extract.py trim ACVP CIP` takes the two upstream files (fetched from the URLs below), checks their upstream sha256, writes the trimmed files deterministically and then re-extracts.
 
 ## Sources
 
 **NIST ACVP-Server**, commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc` (2026-12-01, `RELEASE/v1.1.0.44`; `https://github.com/usnistgov/ACVP-Server`):
 
-- `acvp-sigver-internalProjection.json` is `gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json`, sha256 `4854f7925098fab1a5d934ad9d18c7173588257fded326749977630d5fe9173a`. The directory was last changed in `a7f283cdc87d2d6dd93c1bac59e5622c5f9f8324` (2026-07-31). `https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json`.
+- Upstream `gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json`, sha256 `4854f7925098fab1a5d934ad9d18c7173588257fded326749977630d5fe9173a`; trimmed `acvp-sigver-ml-dsa-44.json` sha256 `e285affeb3f8901be959feab702016d21f58c1f86921a2a378e63533d947eb81`. The directory was last changed in `a7f283cdc87d2d6dd93c1bac59e5622c5f9f8324` (2026-07-31). `https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json`.
 
 **CIP-0206**, `cardano-foundation/CIPs` PR #1300 (merged 2026-12-08), head `5e7cbd7e8adeb9435bd584040b93a4905fd9acaf`, merge commit `09adeffd14c0d57c9fd6ce0944e9f24be421e634`:
 
-- `cip0206-test-vectors.json` is `CIP-0206/test-vectors.json`, sha256 `3239cfef5469e1c8420dcaf8a2e383ae54215c02b776ed4ce4a3093999ce629d` (master's copy is byte-identical). `https://raw.githubusercontent.com/cardano-foundation/CIPs/5e7cbd7e8adeb9435bd584040b93a4905fd9acaf/CIP-0206/test-vectors.json`.
+- Upstream `CIP-0206/test-vectors.json`, sha256 `3239cfef5469e1c8420dcaf8a2e383ae54215c02b776ed4ce4a3093999ce629d`; trimmed `cip0206-ml-dsa-44.json` sha256 `628064e8d844162a357d561c17913c8083befa944aca8957015b3e9451771aef` (master's copy is byte-identical). `https://raw.githubusercontent.com/cardano-foundation/CIPs/5e7cbd7e8adeb9435bd584040b93a4905fd9acaf/CIP-0206/test-vectors.json`.
 
 ## The five cases
 

@@ -14,9 +14,9 @@ usage:
       cases.jsonl: one {"name", "pk", "msg", "sig", "expect"} per line (hex; pure mode, empty context). Prints one
       JSON line per case ({name, ref, expect}) and a summary ({summary, n, mismatches, lax}); exit 1 when a case
       disagrees with its "expect" (never with --lax: that shows which cases a broken verifier would accept).
-  python3 -I mldsa_ref.py --acvp [internalProjection.json]
+  python3 -I mldsa_ref.py --acvp [acvp-sigver-ml-dsa-44.json]
       every ML-DSA-44 case of ACVP-Server's ML-DSA-sigVer-FIPS204 (default: ../../vectors/
-      acvp-sigver-internalProjection.json), each through its own interface: external/pure -> verify(ctx),
+      acvp-sigver-ml-dsa-44.json), each through its own interface: external/pure -> verify(ctx),
       external/preHash -> hash_verify, internal -> verify_internal(M'), internal externalMu -> verify_mu.
       Prints a summary with python_ref_agrees "60/60" and the cases that fit the raw pure, empty-context
       interface; exit 1 when any case disagrees."""
@@ -233,10 +233,18 @@ def acvp(path):
 def main(argv):
     lax = ()
     if "--lax" in argv:
-        lax = tuple(argv[argv.index("--lax") + 1].split(","))
+        i = argv.index("--lax")
+        if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
+            sys.stderr.write("mldsa_ref.py: --lax needs a value (hint,norm,prefix1,prefix2)\n" + __doc__ + "\n")
+            return 2
+        lax = tuple(argv[i + 1].split(","))
+        unknown = set(lax) - {"hint", "norm", "prefix1", "prefix2"}
+        if unknown:
+            sys.stderr.write("mldsa_ref.py: unknown --lax value %s\n" % ",".join(sorted(unknown)))
+            return 2
     if "--acvp" in argv:
         i = argv.index("--acvp")
-        default = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "vectors", "acvp-sigver-internalProjection.json")
+        default = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "vectors", "acvp-sigver-ml-dsa-44.json")
         path = argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else default
         return acvp(path)
     if "--check" in argv:

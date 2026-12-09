@@ -494,8 +494,8 @@ pub fn mu_of(tr: &[u8], mp: &[&[u8]]) -> Vec<u8> {
 }
 
 /// Alg 7 ML-DSA.Sign_internal, with the ‖z‖∞ < γ1−β test made optional (`z_check`) and with a visitor that
-/// sees every candidate passing the remaining checks; it returns true to stop. Also stops when the
-/// candidate is honest and `visit` is None. Returns the number of loop iterations used, or None if κ ran out.
+/// sees every candidate passing the remaining checks; it returns true to stop (so it must be given: an honest
+/// signer is `|_| true`). Returns the number of loop iterations used, or None if κ ran out.
 pub fn sign_loop(
     sk: &Sk,
     mu: &[u8],

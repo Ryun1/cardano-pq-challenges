@@ -247,7 +247,8 @@ pub fn maul_hint(sig: &[u8], kind: HintMaul) -> Vec<u8> {
 
 // ---------------------------------------------------------------- c̃ prefix grinder
 /// A signature whose c̃ and c̃′ (the hash a verifier recomputes) agree in exactly the first `prefix_bytes`
-/// bytes (1 or 2: the 2-byte grind takes about 65,536 tries of 16 µs, with a long tail), so a verifier that compares
+/// bytes (1 or 2; anything else panics). The 2-byte grind takes about 65,536 tries of 16 µs on average, with a
+/// long geometric tail: about 1.4 s on average and about 4.6 s at the worst of 20 runs measured. So a verifier that compares
 /// only a prefix of c̃ accepts it and a correct one rejects it. A random 32-byte message, a random z with
 /// ‖z‖∞ ≤ γ1−β−1 and a random valid hint of 8 ones a polynomial are fixed; c̃ is redrawn.
 /// Returns (msg, sig).
@@ -256,7 +257,10 @@ pub fn grind_ctilde_prefix(
     prefix_bytes: usize,
     rng: &mut ChaCha20Rng,
 ) -> (Vec<u8>, Vec<u8>) {
-    assert!((1..=3).contains(&prefix_bytes), "grind 1 to 3 bytes");
+    assert!(
+        (1..=2).contains(&prefix_bytes),
+        "grind_ctilde_prefix grinds 1 or 2 prefix bytes, not {prefix_bytes}"
+    );
     const ZB: i64 = (GAMMA1 - BETA) as i64;
     let below = |rng: &mut ChaCha20Rng, n: usize| (rng.next_u64() % n as u64) as usize;
     let mut msg = vec![0u8; 32];
