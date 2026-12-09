@@ -31,7 +31,7 @@ Every expectation is checked three ways: by the generator (RustCrypto
 `ml-dsa`), by a second ML-DSA-44 written from FIPS 204, and by an
 independent Python verifier, which also passes all 60 of NIST's ML-DSA-44
 `sigVer` vectors. As evidence that the classes bite,
-six real broken programs (the baseline with one shortcut each, in
+seven real broken programs (the baseline with one shortcut each, in
 `preflight/broken/`) must each fail verify, and of 32 wrong verifiers
 modelled in Python, 25 fail a case on every seed from 1 to 8; the other
 seven are listed as not caught or not wrong, with the reason for each

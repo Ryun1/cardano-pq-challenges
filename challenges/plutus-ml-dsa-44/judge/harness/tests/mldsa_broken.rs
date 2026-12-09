@@ -1,11 +1,13 @@
-//! The six broken programs in `preflight/broken/` are wrong, and verify says
+//! The seven broken programs in `preflight/broken/` are wrong, and verify says
 //! where: each patch's `program.flat.hex` hunks are applied to the baseline
 //! here, and verify's `detail` is pinned for seed 1. Each is the baseline
 //! with one shortcut, in the source the patch also carries:
 //! - `no-norm-check` drops ‖z‖∞ < γ1−β: `norm[0]`.
 //! - `lax-hint` drops HintBitUnpack's three malformed-encoding checks:
 //!   `hint[0]`.
-//! - `ctilde-prefix2` compares only c̃'s first two bytes: `ctilde[1]`
+//! - `off-by-one` accepts ‖z‖∞ = γ1−β (`<=` for `<`): `norm[0]`, the case
+//!   exactly at the bound.
+//! - `partial` compares only c̃'s first two bytes: `ctilde[1]`
 //!   (`ctilde[0]` agrees in one byte only).
 //! - `tr-of-rho` hashes ρ for tr: the first valid case, `official[2]`
 //!   (cip0206.v0; the official vectors come before `salted`).
@@ -14,7 +16,7 @@
 //! - `constant` returns True: the first case expecting False, `official[0]`.
 //!
 //! `crosscheck/mldsa_mutants.py` models the same shortcuts (`skip_norm`,
-//! `hint_lax`, `ctilde_prefix2`, `tr_of_rho`, `msg_first_32`,
+//! `hint_lax`, `norm_le`, `ctilde_prefix2`, `tr_of_rho`, `msg_first_32`,
 //! `constant_true`) and stops first at the same cases on seed 1.
 //!
 //! The verify run is slow (each valid case takes seconds; `no-norm-check` and
@@ -28,7 +30,7 @@ const BASE: &str = include_str!("../../../baseline/program.flat.hex");
 
 /// (name, patch, the program `differential/programs/<name>.flat.hex`,
 /// verify's detail on seed 1)
-const BROKEN: [(&str, &str, &str, &str); 6] = [
+const BROKEN: [(&str, &str, &str, &str); 7] = [
     (
         "no-norm-check",
         include_str!("../../../preflight/broken/no-norm-check.patch"),
@@ -42,9 +44,15 @@ const BROKEN: [(&str, &str, &str, &str); 6] = [
         "hint[0]: expected false, got true",
     ),
     (
-        "ctilde-prefix2",
-        include_str!("../../../preflight/broken/ctilde-prefix2.patch"),
-        include_str!("../../differential/programs/ctilde-prefix2.flat.hex"),
+        "off-by-one",
+        include_str!("../../../preflight/broken/off-by-one.patch"),
+        include_str!("../../differential/programs/off-by-one.flat.hex"),
+        "norm[0]: expected false, got true",
+    ),
+    (
+        "partial",
+        include_str!("../../../preflight/broken/partial.patch"),
+        include_str!("../../differential/programs/partial.flat.hex"),
         "ctilde[1]: expected false, got true",
     ),
     (

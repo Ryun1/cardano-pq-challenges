@@ -3,8 +3,8 @@
 //! run-ci.sh and the kit's tests read them:
 //! - `differential/programs/`: `baseline.flat.hex` (= baseline/program.flat.hex)
 //!   and one program per `preflight/broken/<name>.patch`, that patch's
-//!   program.flat.hex (six: constant, ctilde-prefix2, lax-hint, msg-prefix32,
-//!   no-norm-check, tr-of-rho).
+//!   program.flat.hex (seven: constant, lax-hint, msg-prefix32, no-norm-check,
+//!   off-by-one, partial, tr-of-rho).
 //! - `differential/toy-cases.json`: five cases of `cases --seed 1 --set
 //!   verify`, byte for byte: salted.0 (a valid signature), length.0 (an empty
 //!   message), shape.1 (a signature one byte longer, 2,421 B), foreign.0

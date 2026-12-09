@@ -189,7 +189,8 @@ verify refuses each on seed 1 (its ignored slow test, about 10 minutes):
 |---|---|---|
 | `no-norm-check` | never checks ‖z‖∞ < γ1 − β | `norm[0]`: expected false, got true |
 | `lax-hint` | decodes the hint without FIPS 204's three checks (count bounds, order, zero tail) | `hint[0]`: expected false, got true |
-| `ctilde-prefix2` | compares only the first 2 bytes of `c̃` and `c̃′` | `ctilde[1]`: expected false, got true |
+| `off-by-one` | checks ‖z‖∞ ≤ γ1 − β, accepting a z exactly at the bound | `norm[0]`: expected false, got true |
+| `partial` | compares only the first 2 bytes of `c̃` and `c̃′` | `ctilde[1]`: expected false, got true |
 | `tr-of-rho` | tr = H(ρ) instead of H(pk) | `official[2]`: expected true, got false |
 | `msg-prefix32` | μ over only the first 32 bytes of the message | `official[2]`: expected true, got false |
 | `constant` | always returns `True` | `official[0]`: expected false, got true |
@@ -534,7 +535,7 @@ The reference, the cost model and the cases are the maintainer's. A
 submission changes only `program.flat.hex` and `src/`.
 
 No file describes the kit's toy any more. The Haskell differential's fixed
-inputs are plutus-ml-dsa-44's own: `programs/` holds `baseline.flat.hex` (the baseline) and the six broken
+inputs are plutus-ml-dsa-44's own: `programs/` holds `baseline.flat.hex` (the baseline) and the seven broken
 programs, one per `preflight/broken/<name>.patch`, each that patch's
 `program.flat.hex`; `toy-cases.json` holds five verify cases of seed 1,
 byte for byte: `salted.0` (a valid signature), `length.0` (an empty
@@ -564,7 +565,7 @@ brackets), which `cb preflight` (from `cb` 0.2.0) reports as a placeholder.
 | `baseline/program.flat.hex` | The tree every patch applies to: the program participants start from | the maker |
 | `baseline/src/` | Its source, kept for review and never built: an Aiken v1.1.21 project (`lib/mldsa.ak`, `keccak.ak`, `ntt.ak`, `encode.ak`, `util.ak`, the tests `keccak_tests.ak` and `ntt_tests.ak`, `README.md`) | the maker |
 | `reference/program.flat.hex` | The program whose fee is the ratio's numerator; never edited by a submission | the maker |
-| `preflight/broken/` | Six patches (`no-norm-check`, `lax-hint`, `ctilde-prefix2`, `tr-of-rho`, `msg-prefix32`, `constant`, each a `.patch`): patches that must each fail verify, each a wrong verifier (source change and rebuilt hex) | the maker |
+| `preflight/broken/` | Seven patches (`no-norm-check`, `lax-hint`, `off-by-one`, `partial`, `tr-of-rho`, `msg-prefix32`, `constant`, each a `.patch`; `cb preflight` requires `constant`, `off-by-one` and `partial`): patches that must each fail verify, each a wrong verifier (source change and rebuilt hex) | the maker |
 | `vectors/` | The five official vectors (ACVP `sigVer` tcId 2 and 6, and three CIP-0206 cases) in `official.json`, trimmed copies of the upstream files (all 60 ML-DSA-44 ACVP `sigVer` cases), `extract.py` and `SOURCE.md`: the `official` class, and self-tests of the judge | the maker |
 | `judge/Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` | The judge workspace (`kit`, `harness`), Rust 1.97.1, `uplc =1.1.24` | only to add a harness dependency |
 | `judge/kit/` | `uplc-kit`, the generic judge, and the `uplc-judge` command | never |
@@ -620,8 +621,9 @@ brackets), which `cb preflight` (from `cb` 0.2.0) reports as a placeholder.
    saved alone in a file).
 5. `reference/program.flat.hex`: usually the baseline; `fee_ratio` is the
    reference's fee divided by the candidate's.
-6. `preflight/broken/*.patch`: three patches against the new baseline, each
-   a wrong program that verify must refuse, named for what is wrong with it.
+6. `preflight/broken/*.patch`: at least three patches against the new
+   baseline, each a wrong program that verify must refuse; `cb preflight`
+   requires `constant.patch`, `off-by-one.patch` and `partial.patch`.
    Make each with `cb work <slug>` and `cb patch <slug> --id <id> --summary
    "broken: …"` (see `SUBMITTING.md`), which write its `Challenge:` line, then
    move it from `submissions/<id>.patch` to `preflight/broken/<name>.patch`.

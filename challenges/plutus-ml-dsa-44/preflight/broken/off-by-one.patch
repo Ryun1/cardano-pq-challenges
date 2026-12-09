@@ -1,0 +1,28 @@
+Challenge: plutus-ml-dsa-44
+Builds-on: baseline
+Summary: broken: the norm check is off by one, accepting ||z||inf = gamma1 - beta
+
+diff --git a/program.flat.hex b/program.flat.hex
+--- a/program.flat.hex
++++ b/program.flat.hex
+@@ -179,7 +179,7 @@ bd702098304f0013371c6eb8c13cc14000520003300f00148009047488dd71824982519805180400
+ 1a0010170e0081051a0074b6d700200c912cc0040062910100899b8a300932323300100137586096
+ 00644b30010018a5eb8226607e6603c6eb4c13000400ccc008008c13400504a180ba40ac66004004
+ 6094002823a6eb8c11c00a6090003375c608e002911111114c004c0200226eb0c13c00a609e60a00
+-049112cc004c10cc138dd5000c52844cc896600266e20cc05805801120e4fe0f899b8f0063300b33
++049112cc004c10cc138dd5000c52844cc896600266e24cc05805801120e4fe0f899b8f0063300b33
+ 7146601666e28cc02c1392080013371491010200000004d4820004cc02402660026eb0c150c144dd
+ 5001e600264660020029000112cc004c0e8006297ae089982a9ba732330010014800089660026078
+ 00314bd7044cc15cdd3998049981119b8a3371401930014a14800a002bc94c0052852002801af249
+diff --git a/src/lib/mldsa.ak b/src/lib/mldsa.ak
+--- a/src/lib/mldsa.ak
++++ b/src/lib/mldsa.ak
+@@ -241,7 +241,7 @@ pub fn verify_internal(
+       // 12: c_tilde' <- H(mu || w1Encode(w1'), lambda / 4)
+       let c_tilde_prime = shake256(cat(mu, w1_encode(w1)), 32)
+       // 13: return ||z||_inf < gamma1 - beta and c_tilde = c_tilde'
+-      inf_norm(z) < gamma1 - beta && c_tilde == c_tilde_prime
++      inf_norm(z) <= gamma1 - beta && c_tilde == c_tilde_prime
+     }
+   }
+ }
