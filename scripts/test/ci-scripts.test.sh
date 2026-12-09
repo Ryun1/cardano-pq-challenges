@@ -1843,8 +1843,9 @@ test_rehearsal_setup_from_an_already_pristine_main() {
   expect "open: origin is the commit itself" has log '^rehearsal: origin is .* (live: open)$'
 }
 
-# check-challenges.sh takes only `--skip-preflight SLUG` (CI's challenges job skips aiken-lms:
-# the rehearsal's R01 runs its cb preflight; every other challenge still runs it). Anything
+# check-challenges.sh takes only `--skip-preflight SLUG`, any number of times (CI's challenges
+# job skips aiken-lms, whose cb preflight the rehearsal's R01 runs, and plutus-ml-dsa-44, whose
+# cb preflight runs in the Preflight workflow; every other challenge still runs it). Anything
 # else is a usage error before any rustup or cargo runs.
 test_check_challenges_refuses_unknown_arguments() {
   mkdir bin
@@ -1854,14 +1855,15 @@ test_check_challenges_refuses_unknown_arguments() {
   done
   local args rc
   for args in --bogus --no-preflight --skip-preflight '--skip-preflight Bad/slug' \
-    '--skip-preflight aiken-lms extra'; do
+    '--skip-preflight aiken-lms extra' '--skip-preflight aiken-lms --skip-preflight' \
+    '--skip-preflight aiken-lms --skip-preflight Bad/slug' '--skip-preflight aiken-lms --bogus x'; do
     set +e
     # shellcheck disable=SC2086 # the words of $args are the arguments
     PATH=$PWD/bin:$PATH "$ROOT/scripts/ci/check-challenges.sh" $args >out 2>err
     rc=$?
     set -e
     expect "$args: exit 2 (got $rc)" test "$rc" = 2
-    expect "$args: usage on stderr" has err '^usage: scripts/ci/check-challenges.sh \[--skip-preflight SLUG\]$'
+    expect "$args: usage on stderr" has err '^usage: scripts/ci/check-challenges.sh \[--skip-preflight SLUG\]\.\.\.$'
   done
   # A slug with a newline: a line-wise check would accept its first line.
   set +e
@@ -1873,27 +1875,29 @@ test_check_challenges_refuses_unknown_arguments() {
 }
 
 # The judge checks run for every challenge either way; cb preflight is skipped for the named
-# slug only.
-test_check_challenges_skips_preflight_for_the_named_slug_only() {
+# slugs only.
+test_check_challenges_skips_preflight_for_the_named_slugs_only() {
   mkdir bin
   for tool in rustup cargo cb; do
     printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$tool" "$PWD" >"bin/$tool"
     chmod +x "bin/$tool"
   done
-  local args
-  for args in '' '--skip-preflight aiken-lms' '--skip-preflight another-slug'; do
+  local args slug
+  # CI's flags (ci.yml's challenges job) come second.
+  for args in '' '--skip-preflight aiken-lms --skip-preflight plutus-ml-dsa-44' \
+    '--skip-preflight aiken-lms' '--skip-preflight another-slug'; do
     : >calls
     # shellcheck disable=SC2086 # the words of $args are the arguments
     PATH=$PWD/bin:$PATH CB_BIN=$PWD/bin/cb "$ROOT/scripts/ci/check-challenges.sh" $args >out 2>&1
     expect "${args:-no flag}: the judge is built and tested" has calls '^cargo test --locked --release$'
-    if [ "$args" = '--skip-preflight aiken-lms' ]; then
-      expect "$args: no cb preflight aiken-lms" hasnt calls '^cb preflight aiken-lms'
-      expect "$args: says why" has out "aiken-lms: cb preflight skipped (the rehearsal's R01 runs it)"
-    else
-      expect "${args:-no flag}: cb preflight aiken-lms" has calls '^cb preflight aiken-lms --out preflight-out$'
-    fi
-    expect "${args:-no flag}: cb preflight plutus-ml-dsa-44" has calls '^cb preflight plutus-ml-dsa-44 --out preflight-out$'
-    expect "${args:-no flag}: cb preflight plutus-slh-dsa" has calls '^cb preflight plutus-slh-dsa --out preflight-out$'
+    for slug in aiken-lms plutus-ml-dsa-44 plutus-slh-dsa; do
+      if [[ " $args " == *" --skip-preflight $slug "* ]]; then
+        expect "$args: no cb preflight $slug" hasnt calls "^cb preflight $slug"
+        expect "$args: says $slug's is skipped" has out "^=== $slug: cb preflight skipped (--skip-preflight)$"
+      else
+        expect "${args:-no flag}: cb preflight $slug" has calls "^cb preflight $slug --out preflight-out$"
+      fi
+    done
   done
 }
 

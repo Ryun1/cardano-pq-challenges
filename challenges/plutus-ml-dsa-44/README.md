@@ -183,7 +183,7 @@ Two kinds of evidence show that the classes catch wrong verifiers. The
 programs in `preflight/broken/` are real programs, the baseline with one
 shortcut each, run through the real judge; each must fail verify
 (`cb preflight`), and `judge/harness/tests/mldsa_broken.rs` pins where
-verify refuses each on seed 1 (its ignored slow test, about 10 minutes):
+verify refuses each on seed 1 (its ignored slow test, about 11 minutes):
 
 | Patch | What is wrong | Refused at (seed 1) |
 |---|---|---|
@@ -747,8 +747,8 @@ baseline's `verifier/run` (CB_SEED=1) took 319.7 s and its `bench/run`
 (CB_SEED=1000, reference, candidate and wrapper) 461.7 s. They have not
 been measured on the ubuntu-24.04 runner; the runner figures above are
 estimates. In all, verify has 966 s and bench 408 + 408 + 156 = 972 s,
-inside `cb`'s 3,600 s; the binding limit is the 45-minute Submission and
-Accept job, whose worst case is about 1,938 s of limits plus the build.
+inside `cb`'s 3,600 s; the binding limit is the 45-minute Submission score
+job (Accept's score job has 75 minutes); the worst case is about 1,938 s of limits plus the build.
 
 What these limits do not cover:
 
@@ -766,7 +766,7 @@ What these limits do not cover:
   evaluator (it copies the list on every cons): about 29 minutes at the
   cap. The 90 s per-case limit stops it, as the candidate's failure.
 - In Accept, a claim that ends `infra_failed` is scored once more from
-  scratch inside the same 45-minute job (`scripts/ci/score.sh`), so the
+  scratch inside the same 75-minute job (`scripts/ci/score.sh`), so the
   second run gets only what the first left; a job that runs out of time
   leaves no claim, which is recorded as `infra_failed`.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks every challenge (CI's challenges job; run it locally before a PR that touches one).
 #
-#   scripts/ci/check-challenges.sh [--skip-preflight SLUG]
+#   scripts/ci/check-challenges.sh [--skip-preflight SLUG]...
 #
 # For each challenges/<slug>/, in judge/: `rustup toolchain install` (what rust-toolchain.toml
 # names), `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings`,
@@ -10,10 +10,12 @@
 # makes; the explicit build makes sure it exists before any test runs). Then, from the
 # repository root, `cb preflight <slug> --out preflight-out`.
 #
-# --skip-preflight SLUG skips the `cb preflight` step for that one challenge; every other
-# challenge still runs it. CI's challenges job skips aiken-lms, because the rehearsal
-# (scripts/dev/rehearse.sh, R01) runs the same `cb preflight aiken-lms` in the same CI run and
-# asserts more of its result; it rehearses aiken-lms only. Run it without the flag locally.
+# --skip-preflight SLUG skips the `cb preflight` step for that challenge; it may be given more
+# than once, and every challenge not named still runs it. CI's challenges job skips aiken-lms,
+# because the rehearsal (scripts/dev/rehearse.sh, R01) runs the same `cb preflight aiken-lms` in
+# the same CI run and asserts more of its result (it rehearses aiken-lms only), and
+# plutus-ml-dsa-44, whose preflight takes about 37 minutes on a laptop: it runs only in the
+# Preflight workflow (MAINTAINING.md, "More than one challenge"). Run it without flags locally.
 #
 # Stops at the first failure. Needs rustup, cargo and the pinned cb (CB_BIN, or cb on PATH:
 # scripts/get-cb.sh).
@@ -22,18 +24,16 @@ here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/ci/lib.sh
 . "$here/lib.sh"
 usage() {
-  echo "usage: scripts/ci/check-challenges.sh [--skip-preflight SLUG]" >&2
+  echo "usage: scripts/ci/check-challenges.sh [--skip-preflight SLUG]..." >&2
   exit 2
 }
-skip_preflight=''
-case $# in
-  0) ;;
-  2)
-    [ "$1" = --skip-preflight ] && valid "$2" "$RE_SLUG" || usage
-    skip_preflight=$2
-    ;;
-  *) usage ;;
-esac
+# The slugs to skip, each followed by a space (a valid slug holds none).
+skip_preflight=' '
+while [ "$#" -gt 0 ]; do
+  [ "$#" -ge 2 ] && [ "$1" = --skip-preflight ] && valid "$2" "$RE_SLUG" || usage
+  skip_preflight="$skip_preflight$2 "
+  shift 2
+done
 runner_hygiene
 
 root=$(CDPATH='' cd -- "$here/../.." && pwd)
@@ -63,8 +63,8 @@ for dir in challenges/*/; do
   in_judge cargo clippy --locked --all-targets -- -D warnings
   in_judge cargo build --locked --release
   in_judge cargo test --locked --release
-  if [ "$slug" = "$skip_preflight" ]; then
-    echo "=== $slug: cb preflight skipped (the rehearsal's R01 runs it)"
+  if [[ $skip_preflight == *" $slug "* ]]; then
+    echo "=== $slug: cb preflight skipped (--skip-preflight)"
     n=$((n + 1))
     continue
   fi
