@@ -20,7 +20,35 @@ score  = "./bench/run"       # JSON {metrics: {...}}
 
 [objective]
 expr                 = "fee_ratio"   # reference fee / candidate fee on the same salted workload
-min_improvement_bips = 250           # placeholder: set in Task 7
+min_improvement_bips = 250           # the maker's unpublished prototype (the spike): its variant spans about 18 bips over 10 seeds (1000-1009, 32 cases each; fee_ratio 1.4140 to 1.4157); five times that is 88, so the 250 floor binds
 
 [inputs]
 salted = true
+
+[[targets]]
+id         = "fits-one-tx"
+label      = "Lowest score of a program that fits one transaction"
+source     = "Mainnet limits and prices (judge/cost-model/mainnet.json) and the reference's mean fee on the seed-1000 workload"
+status     = "derived"
+comparable = "comparable"
+value      = 62.75
+note       = "A program whose worst case fits one transaction (10,000,000,000 steps, 16,500,000 memory) costs at most 1,673,050 lovelace to run, plus its script bytes. Against the reference's mean of 114,225,659 lovelace that is at least this ratio, for a program of the baseline's size (9,824 bytes); each extra 1,000 bytes lowers it by about 0.5. Necessary, not sufficient: a higher score does not mean the program fits; fits_tx says."
+
+[[targets]]
+id         = "keccak-floor"
+label      = "The Keccak-f permutations alone"
+source     = "About 100.8 Keccak-f[1600] permutations per verification (FIPS 204, ML-DSA-44; the spike's count) priced at the baseline's permutation, 1.068e9 steps and 3.00e6 memory under the judge's cost model (the issue's rows variant was not re-measured)"
+status     = "composite"
+comparable = "different"
+value      = 4.53
+note       = "About 25.2 million lovelace of permutations alone (100.8 x 250,103), about 4.5 times cheaper than the reference: no script bytes and none of the work around the hashes. Not a program; a ceiling no honest verifier reaches with the baseline's permutation, though a cheaper permutation would raise it."
+
+[[targets]]
+id         = "cip-0206-builtin"
+label      = "A native builtin at CIP-0206's quoted time"
+source     = "CIP-0206 (cardano-foundation/CIPs PR #1300), Sizes and cost: ML-DSA-44 reference verify about 0.84 ms"
+year       = 2026
+status     = "composite"
+comparable = "different"
+value      = 1886.0
+note       = "0.84 ms turned into 840,000,000 steps by the convention that one step is one picosecond, priced at 0.0000721 lovelace a step (60,564 lovelace), with no memory and no script bytes. The convention is not a costing: CIP-0206 says its times indicate relative cost only, and a real builtin's cost model would be calibrated from benchmarks."
