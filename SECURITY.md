@@ -99,4 +99,5 @@ Each challenge's threat model says what its judge defends against and
 what it does not:
 
 - aiken-lms: [`challenges/aiken-lms/THREAT_MODEL.md`](challenges/aiken-lms/THREAT_MODEL.md)
+- plutus-ml-dsa-44: [`challenges/plutus-ml-dsa-44/THREAT_MODEL.md`](challenges/plutus-ml-dsa-44/THREAT_MODEL.md)
 - plutus-slh-dsa: [`challenges/plutus-slh-dsa/THREAT_MODEL.md`](challenges/plutus-slh-dsa/THREAT_MODEL.md)

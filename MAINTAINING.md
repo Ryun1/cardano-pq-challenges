@@ -156,7 +156,8 @@ cb changed.
 
 ## More than one challenge
 
-The repository has two challenges, aiken-lms and plutus-slh-dsa, and every
+The repository has three challenges, aiken-lms, plutus-ml-dsa-44 and
+plutus-slh-dsa, and every
 workflow takes the slug from the pull request or the dispatch. What is
 shared, or still written for one challenge:
 
@@ -172,8 +173,8 @@ shared, or still written for one challenge:
 - CI's challenges job checks every challenge's judge in one job
   (`scripts/ci/check-challenges.sh --skip-preflight aiken-lms`, 90-minute
   timeout). It skips only aiken-lms's `cb preflight`, which the rehearsal's
-  R01 runs in the same CI run, so plutus-slh-dsa's preflight runs there;
-  that and plutus-slh-dsa's judge tests take most of the 90 minutes. Run
+  R01 runs in the same CI run, so the preflights of plutus-ml-dsa-44 and
+  plutus-slh-dsa run there; those and their judge tests take most of the 90 minutes. Run
   the script before any pull request that touches a judge.
 - `scripts/dev/rehearse.sh` rehearses aiken-lms only (its slug is fixed in
   the script). `scripts/test/docs.test.sh` checks every challenge's

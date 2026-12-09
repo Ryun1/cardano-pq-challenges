@@ -13,6 +13,13 @@ wordmark = """
 █ █ ▀ █ █▀▀ █▀▄ █▄█ ▀▄▀ ██▄ ▄ █▄█ █▄▄ █▄█ ██▄"""
 
 [[upcoming]]
+slug = "plutus-ml-dsa-44"
+title = "ML-DSA-44 signatures in Plutus"
+one_line = "Verify a lattice-based post-quantum signature (FIPS 204) in a Plutus V3 script for the lowest fee."
+when = "Soon"
+link = "https://github.com/Ryun1/improve.blue/issues/44"
+
+[[upcoming]]
 slug = "zkposp-guest-cycles"
 title = "Cheaper key-ownership proofs in OpenVM (CIP-0197)"
 one_line = "Cut the zkVM execution cost of proving you own a Cardano key without revealing it."

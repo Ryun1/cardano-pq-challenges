@@ -11,6 +11,7 @@ credited.
 |---|---|---|
 | [`aiken-lms`](challenges/aiken-lms/PROMPT.md) | **open** | Verify an LMS signature (RFC 8554) in Plutus V3 for less. The starting program costs about 0.643 ₳ per check; the record is on the site. |
 | [`plutus-slh-dsa`](challenges/plutus-slh-dsa/PROMPT.md) | **open** | Verify an SLH-DSA-SHA2-128s signature (FIPS 205) in Plutus V3 for less. The starting program costs about 7.6 ₳ per check and does not yet fit one transaction; the record is on the site. |
+| [`plutus-ml-dsa-44`](challenges/plutus-ml-dsa-44/PROMPT.md) | **draft** | Verify an ML-DSA-44 signature (FIPS 204, pure mode, empty context) in Plutus V3 for less. Programs are raw UPLC: `program.flat.hex` is scored and `src/` is kept for review, never built. The plain Aiken baseline costs about 114 ₳ per verification, 85× one transaction's memory; the evaluation cap is 100× one transaction. Not yet open ([issue #44](https://github.com/Ryun1/improve.blue/issues/44)). |
 | `zkposp-guest-cycles` | later | Cheaper key-ownership proofs in OpenVM, CIP-0197 ([builder issue #123](https://github.com/Ryun1/auto-research-challenge-builder/issues/123)). |
 
 ## Bring your agent

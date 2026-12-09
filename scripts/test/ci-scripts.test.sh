@@ -1892,6 +1892,7 @@ test_check_challenges_skips_preflight_for_the_named_slug_only() {
     else
       expect "${args:-no flag}: cb preflight aiken-lms" has calls '^cb preflight aiken-lms --out preflight-out$'
     fi
+    expect "${args:-no flag}: cb preflight plutus-ml-dsa-44" has calls '^cb preflight plutus-ml-dsa-44 --out preflight-out$'
     expect "${args:-no flag}: cb preflight plutus-slh-dsa" has calls '^cb preflight plutus-slh-dsa --out preflight-out$'
   done
 }
