@@ -1,6 +1,8 @@
-//! `cases`: prints the plutus-slh-dsa cases for a seed, for the Haskell
-//! differential (`uplc-judge differential --cases`) and for the Python
-//! cross-check (`crosscheck/slh_ref.py --check`).
+//! `cases`: prints the plutus-ml-dsa-44 cases for a seed, for the Haskell
+//! differential (`uplc-judge differential --cases`), and with `--raw` for
+//! the Python cross-check (`crosscheck/mldsa_ref.py --check` reads one
+//! `{name, pk, msg, sig, expect}` per line: one line per `--raw` case, with
+//! `id` as the name and `"false|error"` as false).
 //!
 //! usage: cases --seed N --set verify|workload [--raw] [--classes a,b,…]
 //!
@@ -15,13 +17,14 @@
 //!   evaluation error" (the `shape` class).
 //! - `--classes` keeps only the named classes (ids keep their index within
 //!   the class); an unknown name is an error, whose message lists the
-//!   set's classes (for `verify`: salted, length, edge, shape, foreign,
-//!   mutation, trap) and states the contract (`iface::CONTRACT`).
+//!   set's classes (for `verify`: official, salted, length, edge, shape,
+//!   foreign, norm, hint, ctilde, mutation, trap) and states the contract
+//!   (`iface::CONTRACT`).
 //!
 //! Exit 0 with one JSON line on stdout; a usage error is exit 2 with a
 //! message on stderr.
 
-use harness::iface::{self, SlhCase, CLASSES, CONTRACT, WORKLOAD_CLASS};
+use harness::iface::{self, MlDsaCase, CLASSES, CONTRACT, WORKLOAD_CLASS};
 use harness::Expect;
 use serde_json::{json, Value};
 use std::process::exit;
@@ -46,7 +49,7 @@ fn expect_json(e: &Expect) -> Value {
 }
 
 /// `<class>.<i>`, i counting within the class.
-fn ids(cases: &[SlhCase]) -> Vec<String> {
+fn ids(cases: &[MlDsaCase]) -> Vec<String> {
     let mut seen: Vec<(&str, usize)> = Vec::new();
     cases
         .iter()
@@ -116,9 +119,9 @@ fn main() {
         }
     }
     let all = if verify {
-        iface::verify_slh_cases(seed)
+        iface::verify_mldsa_cases(seed)
     } else {
-        iface::workload_slh_cases(seed)
+        iface::workload_mldsa_cases(seed)
     };
     let ids = ids(&all);
     let out: Vec<Value> = all

@@ -1,0 +1,6 @@
+name = "cardano-pq/plutus-ml-dsa-44"
+version = "0.0.0"
+compiler = "v1.1.21"
+plutus = "v3"
+license = "Apache-2.0"
+description = "The plutus-ml-dsa-44 baseline: a plain FIPS 204 ML-DSA-44 verifier"
