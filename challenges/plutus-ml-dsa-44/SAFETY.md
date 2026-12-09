@@ -31,13 +31,19 @@ Every expectation is checked three ways: by the generator (RustCrypto
 `ml-dsa`), by a second ML-DSA-44 written from FIPS 204, and by an
 independent Python verifier, which also passes all 60 of NIST's ML-DSA-44
 `sigVer` vectors. As evidence that the classes bite,
-{{FILL:broken patches and mutant model, in one or two plain sentences — how many real broken programs must each fail verify, and how many modelled wrong verifiers fail a case on every seed tried, with any listed as not caught}}.
+six real broken programs (the baseline with one shortcut each, in
+`preflight/broken/`) must each fail verify, and of 32 wrong verifiers
+modelled in Python, 25 fail a case on every seed from 1 to 8; the other
+seven are listed as not caught or not wrong, with the reason for each
+([THREAT_MODEL.md](THREAT_MODEL.md))
 
-Two shortcuts can't be caught by any case a run can afford, so a person
-checks them: comparing three or more but fewer than all 32 bytes of `c̃`,
-and squeezing a fixed number of SHAKE blocks in ExpandA or SampleInBall
-(wrong only on inputs too rare to generate). The maintainer reads every
-promotion, and a record that takes either is not a valid record; taking
+Three shortcuts can't be caught by any case a run can afford, so a person
+checks them: comparing three or more but fewer than all 32 bytes of `c̃`;
+squeezing a fixed number of SHAKE blocks in ExpandA or SampleInBall (wrong
+only on inputs too rare to generate); and dropping the hint decoder's
+count-min check (which lets a rare signature with an empty hint polynomial
+be re-encoded). The maintainer reads every promotion, and a record that
+takes any of them is not a valid record; taking
 one down is not automated yet ([THREAT_MODEL.md](THREAT_MODEL.md)).
 
 ## Can a pull request attack CI?
@@ -77,7 +83,7 @@ counts the same steps and memory, and running out is still a failure.
 
 - **No human review before promotion.** Large jumps are promoted
   automatically; the maintainer reads every promotion afterwards, and that
-  reading is where the two review items above are checked.
+  reading is where the three review items above are checked.
 - **The differential is not sandboxed.** Accept's differential job runs the
   landed program as the runner's own user, with network access. It holds no
   secret, has a read-only token and cannot push, but the verdict trusts its

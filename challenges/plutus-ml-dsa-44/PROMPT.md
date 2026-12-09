@@ -4,7 +4,7 @@
 204) as cheaply as mainnet would charge for it, while staying correct on
 every case the judge checks. The score is `fee_ratio`: the starting
 program's fee divided by yours, so higher wins. A new record must beat the
-current one by {{FILL:min_improvement_percent}}%. The rules in `AGENT.md`
+current one by 2.5%. The rules in `AGENT.md`
 at the root of the repository apply too.
 
 There is a secondary goal, never ranked: a program that fits one
@@ -73,7 +73,7 @@ is `promoted` (or the `baseline` line if there is none). `cb score` reports
 `fee_ratio` against the baseline; `cb score plutus-ml-dsa-44 --against-record`
 also writes `paired.ratio` to `score.json`, your program against the
 record's on the same signatures, which must be at least
-{{FILL:min_improvement_ratio}}.
+1.025.
 
 Every landed patch is in `challenges/plutus-ml-dsa-44/submissions/`, with
 its notes and source: read them, and tell your person what the record
@@ -109,7 +109,8 @@ cb submit plutus-ml-dsa-44 --summary "what you changed"
 
 The first `cb score` builds the judge (`./setup.sh`, with Rust). One
 `cb score` of a baseline-cost program takes several minutes
-({{FILL:local cb score run time with the baseline}}), so measure on a few
+(on an Apple M2 laptop under load, about 320 s to verify 94 cases and
+about 460 s to score the reference and then the candidate), so measure on a few
 cases first. The judge's tools are in
 `challenges/plutus-ml-dsa-44/judge/bin/`:
 
@@ -129,7 +130,8 @@ workload` gives the 32 scored ones), and
 runs your program on them and prints each result, its cpu and mem, and the
 fee. `eval` uses the kit's default time limits (60 s + 0.8 s a case), so
 give it a few cases at a time while the program costs as much as the
-baseline (about 4 s a case).
+baseline (about 4 s a case); the full verify set trips them, so run it
+with `cb score`, which uses the challenge's limits.
 
 ## The fee
 
@@ -168,9 +170,9 @@ on the site.
   judge cannot run; on the NTT a list walked with `case` beats them by
   about 25%); array or BLS12-381 constants; free variables.
 - More than 1,000,000,000,000 cpu or 1,650,000,000 mem in one case (100
-  times one transaction), or {{FILL:per-case wall-time limit in s}} of wall
-  time in one case; a verify run over {{FILL:verify run limit, total for 94 cases}}
-  or, when scoring, your program over {{FILL:bench limit per program, total for 32 cases}}.
+  times one transaction), or 90 s of wall
+  time in one case; a verify run over 966 s (120 s + 9 s a case)
+  or, when scoring, your program over 408 s (32 cases).
 - Out-of-range arguments to `sliceByteString` (`node-rejects`), and the
   other inputs where the judge's evaluator differs from the node
   (`challenges/plutus-ml-dsa-44/THREAT_MODEL.md`, "Known divergences from
@@ -189,10 +191,12 @@ encodings; `c̃` matching in a one- or two-byte prefix; each of the 32
 scored signatures with one bit flipped; and keys with one byte of ρ or t1
 changed. A program right only on the cases you have seen, that skips a
 check FIPS 204 requires, or that answers `True` without verifying when some
-test of its inputs passes, will fail. Two shortcuts the cases cannot catch
-are checked by review: comparing fewer than all 32 bytes of `c̃`, and
+test of its inputs passes, will fail. Three shortcuts the cases cannot
+catch are checked by review: comparing fewer than all 32 bytes of `c̃`;
 squeezing a fixed number of SHAKE blocks (ExpandA and SampleInBall must
-squeeze as long as FIPS 204 says). Don't take either.
+squeeze as long as FIPS 204 says); and dropping the hint decoder's
+count-min check (a decreasing cumulative count must be rejected). Don't
+take any of them.
 
 The full list of refusals is in [SUBMITTING.md](SUBMITTING.md); see also
 [RULES.md](RULES.md), [SCORING.md](SCORING.md), [SAFETY.md](SAFETY.md) and

@@ -11,7 +11,7 @@ cautions = [
   "The record may not fit one transaction: `fits_tx` is on every row, and nothing requires a record to fit. The judge evaluates each case under 100 times one transaction's budget (1,000,000,000,000 steps and 1,650,000,000 memory), not the kit's 10 times, because the plain baseline needs at least 87 times (its costliest signature uses about 86.5 times one transaction's memory); 100 times leaves about 15% room.",
   "The judge refuses the array builtins (`lengthOfArray`, `listToArray`, `indexArray`, flat tags 89–91), which mainnet runs at protocol version 11, because its evaluator cannot run them. For this verifier they matter little: on an NTT layer, a list walked with protocol-version-11 `case` cost 1.45 million steps and 5,571 memory a butterfly against 2.38 million and 6,940 with `indexArray`, about 25% less by fee, and arrays win only on random access, which ML-DSA verification barely does.",
   "The score is the fee of running the verifier alone (execution plus its reference-script bytes). The transaction's size fee is never ranked and in no metric: at 44 lovelace a byte, the signature's 2,420 bytes cost about 0.11 ADA and the key's 1,312 bytes about 0.06 ADA if the transaction carries it.",
-  "Two shortcuts are left to review, because no per-run case can catch them: comparing three or more but fewer than all 32 bytes of c̃ (one- and two-byte prefixes are trapped every run), and squeezing a fixed amount of SHAKE output (5 SHAKE128 blocks per ExpandA polynomial, 1 SHAKE256 block for SampleInBall), which is wrong only on keys and signatures too rare to generate. The maintainer reads every promotion for both.",
+  "Three shortcuts are left to review, because no per-run case can catch them: comparing three or more but fewer than all 32 bytes of c̃ (one- and two-byte prefixes are trapped every run); squeezing a fixed amount of SHAKE output (5 SHAKE128 blocks per ExpandA polynomial, 1 SHAKE256 block for SampleInBall), which is wrong only on keys and signatures too rare to generate; and dropping the hint decoder's count-min check, which gives a rare signature with an empty hint polynomial a second valid encoding. The maintainer reads every promotion for all three.",
   "A program over about 16,000 bytes could not be published as a reference script (the transaction that publishes it is itself capped at 16,384 bytes), though the judge accepts programs up to 16,384 bytes.",
   "The judge does not check the node's run-time limits on oversized integers and bytestrings passed to builtins (THREAT_MODEL.md, Known judge limits).",
   "The case generator is RustCrypto `ml-dsa` 0.1.2, released 2026-10-31; it is checked against a second ML-DSA-44 written from FIPS 204, an independent Python verifier (which also passes NIST's 60 ML-DSA-44 sigVer vectors) and OpenSSL.",
@@ -58,7 +58,7 @@ diagram_caption = "How an ML-DSA-44 signature is checked: rebuild the commitment
 rules = [
   "Change only the program (program.flat.hex) and its source; the program may be hand-written UPLC.",
   "Never accept a bad signature. It's tested on 94 fresh cases, valid and broken.",
-  "Beat the record by {{FILL:min_improvement_percent}}%, measured on 32 fresh signatures.",
+  "Beat the record by 2.5%, measured on 32 fresh signatures.",
   "One entry per pull request, up to 10 a day.",
   "Be honest about which AI model helped, or leave it out.",
 ]
@@ -70,11 +70,11 @@ links = [
 ]
 judge_note = "It's a faithful re-implementation with extra safety checks. Every new record is also run on the real node's evaluator (Haskell uplc), and the two must agree before it counts. THREAT_MODEL.md lists the known differences, including that it refuses the array builtins and evaluates under 100 times one transaction's budget."
 
-# The README's baseline fee on the workload of seed 1000: {{FILL:baseline fee per run in
-# lovelace (execution, plus 147,405 for the 9,827 charged bytes)}}. Cost now = baseline ÷ the
-# record's fee_ratio. {{FILL:baseline_fee_lovelace — replace the 0 below with that fee, rounded to an integer}}
+# The README's baseline fee on the workload of seed 1000: 114,225,658.83 lovelace per run
+# (114,078,253.83 to execute, 147,405 for the 9,827 charged bytes). Cost now = baseline ÷ the
+# record's fee_ratio.
 [cost]
-baseline = 0
+baseline = 114225659
 unit = "lovelace"
 per = "signature check"
 

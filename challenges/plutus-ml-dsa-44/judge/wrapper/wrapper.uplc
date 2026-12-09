@@ -1,13 +1,13 @@
--- The plutus-slh-dsa wrapper: a stateless lock, a Plutus V3 spending
+-- The plutus-ml-dsa-44 wrapper: a stateless lock, a Plutus V3 spending
 -- validator that calls the candidate the way a real one would. `bench`
 -- evaluates [[wrapper candidate] context] on the mock ScriptContexts of
 -- `harness::iface::wrapper_cases` and reports the mean fee as
 -- `fidelity_wrapper_fee` (never ranked). One example validator, not an
 -- audited contract.
 --
--- The lock holds `B pk`, an SLH-DSA-SHA2-128s public key, as its inline
+-- The lock holds `B pk`, a 1,312-byte ML-DSA-44 public key, as its inline
 -- datum. To spend it, the redeemer is `B sig`, a signature under pk over
--- blake2b_256(serialiseData(List [ownRef, List outputs])). SLH-DSA is
+-- blake2b_256(serialiseData(List [ownRef, List outputs])). ML-DSA is
 -- stateless, so nothing is carried on. Steps, innermost last:
 --   1. ctx's fields are [txInfo, redeemer, scriptInfo] (ctx's own tag is
 --      not checked); scriptInfo must have tag 1, Constr 1 [ownRef, md], and

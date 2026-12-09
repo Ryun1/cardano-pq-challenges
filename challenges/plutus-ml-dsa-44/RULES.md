@@ -31,9 +31,9 @@
   Later runs are refused and still count, and cancelled runs count too.
 - Per case: 1,000,000,000,000 cpu and 1,650,000,000 mem (100 times one
   transaction, not the kit's 10, because the plain baseline needs at least
-  87 times), and {{FILL:per-case wall-time limit in s}}. A verify run:
-  {{FILL:verify run limit — base + per case}}. Scoring:
-  {{FILL:bench limit per program — base + per case}}. The judge itself is
+  87 times), and 90 s of wall time. A verify run:
+  120 s + 9 s per case (966 s). Scoring: 120 s + 9 s per case for each
+  program (408 s). The judge itself is
   capped at 4 GiB; going over it, or crashing the judge, fails the
   submission.
 - The program may not use the array builtins (`lengthOfArray`,
@@ -50,8 +50,8 @@ The list in full, with its codes, is in [SUBMITTING.md](SUBMITTING.md),
 
 ## What review checks
 
-Two shortcuts no per-run case can catch are not allowed. The maintainer
-reads every promotion, and a record that takes either is not a valid
+Three shortcuts no per-run case can catch are not allowed. The maintainer
+reads every promotion, and a record that takes any of them is not a valid
 record ([THREAT_MODEL.md](THREAT_MODEL.md)):
 
 - comparing fewer than all 32 bytes of `c̃` with the recomputed `c̃′` (one-
@@ -59,12 +59,15 @@ record ([THREAT_MODEL.md](THREAT_MODEL.md)):
   be);
 - squeezing a fixed amount of SHAKE output: ExpandA must keep squeezing
   SHAKE128 past 5 blocks for a polynomial that needs it, and SampleInBall
-  SHAKE256 past 1 block.
+  SHAKE256 past 1 block;
+- dropping HintBitUnpack's count-min check (a cumulative hint count that
+  decreases must be rejected): without it, a signature with an empty hint
+  polynomial has a second valid encoding.
 
 ## Records
 
 - A record must beat the current one by at least
-  {{FILL:min_improvement_percent}}%, in both of two independent runs on
+  2.5%, in both of two independent runs on
   `main`, and the Haskell differential must have run and agreed
   ([SCORING.md](SCORING.md)).
 - Every valid patch lands on `main` with you as its author, record or not.

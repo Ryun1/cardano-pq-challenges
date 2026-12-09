@@ -33,4 +33,4 @@ ML-DSA-44 has 60 `sigVer` cases in ACVP-Server at the commit above, in four grou
 
 ## Use
 
-These are self-tests of the judge: the generator, the FIPS 204 module and the Python reference are checked against them by `cargo test` (`judge/harness/tests/mldsa_gen.rs`). They are not verify cases: a fixed input adds nothing against a program that can memorise it.
+These five are the `official` verify class (`judge/harness/src/iface.rs`), the same in every run, and also self-tests of the judge: the generator, the FIPS 204 module and the Python reference are checked against them by `cargo test` (`judge/harness/tests/mldsa_gen.rs`). As verify cases they catch only a misread of the standard, since a fixed input adds nothing against a program that can memorise it; the salted classes carry the weight.

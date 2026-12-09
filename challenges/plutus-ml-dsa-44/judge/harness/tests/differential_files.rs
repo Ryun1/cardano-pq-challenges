@@ -1,9 +1,10 @@
-//! The Haskell differential's programs and cases are plutus-slh-dsa's own
+//! The Haskell differential's programs and cases are plutus-ml-dsa-44's own
 //! (the kit README, "What to replace"). The kit's file names stay, because
 //! run-ci.sh and the kit's tests read them:
 //! - `differential/programs/`: `baseline.flat.hex` (= baseline/program.flat.hex)
 //!   and one program per `preflight/broken/<name>.patch`, that patch's
-//!   program.flat.hex (none yet: preflight/broken/ does not exist).
+//!   program.flat.hex (six: constant, ctilde-prefix2, lax-hint, msg-prefix32,
+//!   no-norm-check, tr-of-rho).
 //! - `differential/toy-cases.json`: five cases of `cases --seed 1 --set
 //!   verify`, byte for byte: salted.0 (a valid signature), length.0 (an empty
 //!   message), shape.1 (a signature one byte longer, 2,421 B), foreign.0
@@ -38,10 +39,8 @@ fn fixed_cases() -> Value {
 
 #[test]
 fn the_programs_are_the_baseline_and_the_broken_patches() {
-    // preflight/broken/ may not exist yet: then the baseline is the only program.
     let mut want: Vec<String> = std::fs::read_dir(BROKEN)
-        .into_iter()
-        .flatten()
+        .unwrap()
         .filter_map(|e| {
             let name = e.ok()?.file_name().into_string().ok()?;
             Some(format!("{}.flat.hex", name.strip_suffix(".patch")?))

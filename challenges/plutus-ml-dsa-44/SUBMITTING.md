@@ -109,8 +109,10 @@ the verify cases of seed 1 (`--set workload` the scored ones), and
 `uplc-judge eval --program` with a program file and `--cases` with a saved
 cases file runs it on them and prints each result, its budget and its fee.
 Keep cases files out of `work/`, or they land in your patch. `uplc-judge
-eval` always uses the kit's default time limits, not this challenge's, so
-a slow case it stops may still pass `cb score`.
+eval` always uses the kit's default time limits (60 s + 0.8 s per case),
+not this challenge's, so a slow case it stops may still pass `cb score`.
+The full verify set trips them with a program as costly as the baseline:
+run it with `cb score`.
 
 ## 3. Score it locally
 
@@ -128,7 +130,10 @@ A program it does not find `valid` will not be valid in CI. Whether your
 program fits one transaction is in `score.json` as `metrics.fits_tx`.
 
 Scoring is slow here, because every case is expensive to evaluate:
-{{FILL:local run time of cb score with the baseline — verify (94 cases) and score (the reference, then the candidate, 32 cases each), and on what machine}}.
+with the baseline as the candidate, on an Apple M2 laptop whose load
+average was near 10 from other jobs, verify (94 cases) took 319.7 s and
+scoring (the reference, then the candidate, 32 cases each, then the
+wrapper's 4) 461.7 s: about 13 minutes in all.
 A cheaper program is also a faster one to judge.
 
 ## 4. Submit
@@ -180,11 +185,11 @@ is `promoted` (or the `baseline` line if there is none), with its
 `submission` id, `by` and `value` (`fee_ratio` against the baseline).
 `jq -c 'select(.status == "promoted" or .status == "baseline") | {submission, by, value}' challenges/plutus-ml-dsa-44/results.jsonl | tail -n 1`
 prints it. A submission becomes the record only if Accept measures it at
-least {{FILL:min_improvement_ratio}} times the record on the same samples.
+least 1.025 times the record on the same samples.
 `cb score` reports `fee_ratio` against the baseline;
 `cb score plutus-ml-dsa-44 --against-record` also writes `paired.ratio` to
 `score.json`, your program against the record's on the same samples, which
-must be at least {{FILL:min_improvement_ratio}} (this needs the clone's
+must be at least 1.025 (this needs the clone's
 history, which an ordinary clone has). A valid patch below the bar still
 lands, as `valid_not_promoted`. Whether any submission has reached the
 secondary goal is in the same file: a valid row with `fits_tx` true.
@@ -217,10 +222,10 @@ the maintainer's measurements (README, "The array builtins").
 Each case runs with a budget of 1,000,000,000,000 cpu and 1,650,000,000 mem
 (100 times one transaction, not the kit's 10: the plain baseline needs at
 least 87 times; README, "The evaluation cap"), and at most
-{{FILL:per-case wall-time limit in s}} of wall time. A verify run may take
-at most {{FILL:verify run limit — base + per case, and the total for 94 cases}},
+90 s of wall time. A verify run may take
+at most 120 s + 9 s per case, 966 s for its 94 cases,
 and when scoring, your program gets its own
-{{FILL:bench limit per program — base + per case, and the total for 32 cases}}
+120 s + 9 s per case, 408 s for its 32 cases
 (the reference is timed separately). Running out of any of these fails the
 submission. A case whose program uses `sliceByteString` and returns a value
 is evaluated a second time with the node's argument checks added

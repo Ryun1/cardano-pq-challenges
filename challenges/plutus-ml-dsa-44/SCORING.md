@@ -20,7 +20,8 @@ fee_ratio = the baseline's total fee ÷ your total fee     (higher wins)
 ```
 
 The baseline costs about 114 ₳ per signature on the workload of seed 1000:
-{{FILL:baseline fee per run on seed 1000 — total, execution part, and 147,405 for its 9,827 charged bytes (9,824 of flat)}}.
+114,225,658.83 lovelace per run, of which 114,078,253.83 is execution and
+147,405 is for its 9,827 charged bytes (9,824 of flat).
 Memory is about 71% of that and steps about 29%. The site shows the cost
 now as about the baseline's fee divided by the record's `fee_ratio`.
 
@@ -46,11 +47,12 @@ be scored. Running out of the budget fails the case.
 ## The bar
 
 A new record must beat the current one by at least
-{{FILL:min_improvement_percent}}% (`min_improvement_bips =
-{{FILL:min_improvement_bips}}`): on `main`, your program is scored against
+2.5% (`min_improvement_bips =
+250`): on `main`, your program is scored against
 the record's on the same signatures, and that ratio must be at least
-{{FILL:min_improvement_ratio}}.
-{{FILL:why that bar — one sentence on the cross-seed spread it is set above}}
+1.025.
+An optimised variant's `fee_ratio` varied by 17.5 bips over ten seeds;
+five times that is 88, so the bar is the 250-bip floor.
 
 ## From pull request to record
 
@@ -79,7 +81,7 @@ Checked in this order:
   new seed). Its patch file is deleted from `main`, and its id can't be used
   again.
 - `promoted`: both runs beat the record by at least
-  {{FILL:min_improvement_percent}}%. It is the record.
+  2.5%. It is the record.
 - `valid_not_promoted`: valid, not past the record. It stays on `main`,
   credited.
 
@@ -91,7 +93,11 @@ Checked in this order:
   that does not fit is still scored and can hold the record.
 - `fidelity_wrapper_fee`: the cost inside an example stateless spending
   validator. Context only.
-- The site's reference points: {{FILL:targets — the three [[targets]] names and scores, one short line each}}.
+- The site's reference points: `fits-one-tx` at
+  62.75 (the most a program that fits one transaction can cost, against the
+  reference's fee; necessary, not sufficient), `keccak-floor` at 4.53 (the
+  Keccak permutations alone at the baseline's cost per permutation) and
+  `cip-0206-builtin` at 1886.0 (CIP-0206's quoted native time as steps).
 - The size fee of the transaction that carries the signature (2,420 bytes,
   about 0.11 ₳ at 44 lovelace a byte) and, if it carries it, the key (1,312
   bytes, about 0.06 ₳) is in no metric.

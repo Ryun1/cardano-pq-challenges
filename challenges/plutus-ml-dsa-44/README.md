@@ -159,7 +159,7 @@ prototype (the spike) drew them: the message is 32 bytes for even cases and
 32-byte `rnd` taken from the seed. Every one expects `True`. Seed 1000's
 workload is the spike's first 32 signatures, byte for byte
 (`judge/harness/tests/mldsa_iface.rs`). The workload is 32 signatures, not
-64 as in plutus-slh-dsa, because one baseline case takes about 4.3 s to
+64 as in plutus-slh-dsa, because one baseline case takes about 3.2 s to
 evaluate ("Time limits" below). `judge/bin/cases --seed N --set
 verify|workload [--raw]` prints either set as a cases file for
 `uplc-judge eval` and `differential`, each case's arguments the key, the
@@ -182,12 +182,39 @@ class that check is for, which shows each trap class tests what it claims.
 Two kinds of evidence show that the classes catch wrong verifiers. The
 programs in `preflight/broken/` are real programs, the baseline with one
 shortcut each, run through the real judge; each must fail verify
-(`cb preflight`), and {{FILL:broken-patch test file name}} pins where
-verify refuses each on seeds 1 and 2:
+(`cb preflight`), and `judge/harness/tests/mldsa_broken.rs` pins where
+verify refuses each on seed 1 (its ignored slow test, about 10 minutes):
 
-{{FILL:broken-patch table — Patch | What is wrong | Refused at, one row per preflight/broken/*.patch}}
+| Patch | What is wrong | Refused at (seed 1) |
+|---|---|---|
+| `no-norm-check` | never checks ‖z‖∞ < γ1 − β | `norm[0]`: expected false, got true |
+| `lax-hint` | decodes the hint without FIPS 204's three checks (count bounds, order, zero tail) | `hint[0]`: expected false, got true |
+| `ctilde-prefix2` | compares only the first 2 bytes of `c̃` and `c̃′` | `ctilde[1]`: expected false, got true |
+| `tr-of-rho` | tr = H(ρ) instead of H(pk) | `official[2]`: expected true, got false |
+| `msg-prefix32` | μ over only the first 32 bytes of the message | `official[2]`: expected true, got false |
+| `constant` | always returns `True` | `official[0]`: expected false, got true |
 
-And {{FILL:mutant model — the number of wrong verifiers modelled in Python, the file (judge/crosscheck/…), the test name and the seeds each must fail a case on; which modelled shortcuts are caught and which are listed as not caught}}.
+`tr-of-rho` and `msg-prefix32` fail at `official[2]` (CIP-0206's vector,
+the only valid official one, with a 47-byte message) because `official`
+comes first; `salted`, `length` and `edge` catch them too.
+
+And `judge/crosscheck/mldsa_mutants.py` is a second ML-DSA-44 verifier in
+Python, written apart from `mldsa_ref.py`, with 32 switches, each a
+shortcut a cheaper verifier might take. The test
+`every_shortcut_fails_a_case_on_every_seed` (`mldsa_mutants.rs`) requires
+the unmutated model to pass every case, and 25 of the switches to fail a
+verify case on every seed from 1 to 8: dropping or loosening the norm check,
+the fully lax hint decoder and dropping the hint's order or tail check, a
+one- or two-byte `c̃` prefix, tr over ρ, μ over the first 32 or 1,024
+bytes, no M′ prefix or also accepting a context, pre-hash or the internal
+interface, skipping Decompose's wrap, trailing key or signature bytes,
+a constant `True`, an error for `False`, memorising, and the `skip_if_*`
+shortcuts (answer `True` when one byte or the message length passes a
+cheap test). Six are listed as not caught and must survive every seed: a
+three- or four-byte `c̃` prefix, fixed 5-block ExpandA, fixed 1-block
+SampleInBall, and dropping only the hint's count-min or only its count-max
+check (THREAT_MODEL.md says why for each). One more, Decompose's wrap
+without the −1 on r0, is listed as not wrong: it changes no verdict.
 
 The five official vectors are also self-tests of the judge: the crate, the
 FIPS 204 module, the Python verifier and the baseline must each give the
@@ -199,7 +226,7 @@ cases, only tcId 2 and 6 are pure with an empty context.
 
 ### What the cases cannot catch
 
-Two shortcuts no per-run case can expose. Both are review items: the
+Three shortcuts no per-run case can expose. All are review items: the
 maintainer reads every promotion ("What does a large outlier (+100%)
 trigger?" in `THREAT_MODEL.md`, which also says what taking such a record
 down involves).
@@ -218,12 +245,23 @@ down involves).
   grind per run, so this is left to review too. It is a correctness bug of
   negligible probability rather than a forgery, but it is still wrong, and
   a record must squeeze as long as FIPS 204 says.
+- **Dropping HintBitUnpack's count-min check** (a cumulative count that
+  decreases). A verifier without it accepts a second encoding of a
+  signature whose hint polynomial i ≥ 1 is empty: about 2^-21 to 2^-22 of
+  honest signatures, and a malicious signer could grind one in about 25
+  minutes. That is a strong-unforgeability gap, not a forgery of a new
+  message. No per-run case traps it (it would need a pre-ground fixed
+  vector), so a record's verifier must keep the count-min check. Dropping
+  only the count-max check is harmless when the order and count-min checks
+  stay: the decoded weight is then over ω = 80, which no valid signature
+  has, and any other hint vector changes w1′, so `c̃` fails.
 
 Two classes the original plan had were dropped, because the spike showed
 they cannot be generated: an `edge` signature whose hint ones all sit in
 the last polynomial, and a `hint` case whose cumulative count decreases
-between polynomials. Both need a hint polynomial with no ones, and no
-honest signature has one: 0 of 480,000 polynomials (120,000 signatures) in
+between polynomials. Both need a hint polynomial with no ones, which
+honest signing almost never gives (about 2^-21 to 2^-22 of signatures for
+some polynomial i ≥ 1): 0 of 480,000 polynomials (120,000 signatures) in
 the spike had an empty hint polynomial, whose mean weight is about 15.7. A
 decreasing count still makes a strict decoder reject, but it gives a lax
 decoder a different hint vector, so it would not isolate the check.
@@ -234,8 +272,12 @@ decoder a different hint vector, so it would not isolate the check.
 candidate's (see "Scoring" below): per run, the execution fee plus 15
 lovelace per byte of the program wrapped once as a CBOR bytestring. The
 reference is the baseline. A submission must beat the record by at least
-{{FILL:min_improvement_percent}}% (`min_improvement_bips =
-{{FILL:min_improvement_bips}}`). {{FILL:why that bar — the cross-seed spread measured on an optimised variant, and the factor above it}}
+2.5% (`min_improvement_bips =
+250`). An optimised variant from the maker's spike (packed decoding and
+encoding, `fee_ratio` about 1.415) varied by 17.5 bips over ten seeds
+(1000 to 1009, 32 cases each: 1.41399 to 1.41574, standard deviation
+0.00059); five times that is 88 bips, below the 250-bip floor, so the
+floor is the bar.
 `fits_tx` is reported, never ranked.
 
 ### The evaluation cap
@@ -248,7 +290,9 @@ its costliest signature on seed 1000 used 1,427,996,983 memory, 86.5 times
 one transaction's 16,500,000 (and 46.9 times its steps). Under the kit's
 10× cap the reference itself would run out of budget on every full
 verification. 100×
-leaves about 15% room above the baseline's worst case. Running out of that
+leaves about 15% room above the baseline's worst workload case, but only
+4.3% above its heaviest verify case, the fixed `official.0` with an
+8,192-byte message ("Time limits" below). Running out of that
 budget is never an accepted answer, so a program must stay below the cap
 on every case, valid or not.
 
@@ -262,7 +306,12 @@ candidate that does not fit only when the reference fits
 (`exceeds-tx-limits`); here the reference does not, so a program that does
 not fit can score, land and hold the record.
 
-{{FILL:fits-one-tx target — the score the site marks for it, and how it is derived (1,673,050 lovelace of execution for one transaction's steps and memory, plus the baseline's script bytes, against the reference's mean fee)}}
+The site marks it at a score of 62.75 (target `fits-one-tx`). A program
+whose worst case fits one transaction costs at most 1,673,050 lovelace to
+run (0.0577 × 16,500,000 + 0.0000721 × 10,000,000,000), plus 147,360 for
+the baseline's 9,824 bytes at 15 lovelace a byte, 1,820,410 in all;
+the reference's mean fee on the seed-1000 workload, 114,225,659 lovelace,
+is 62.75 times that. Each extra 1,000 bytes lowers it by about 0.5.
 It is necessary, not sufficient: the score is a mean over the workload and
 fitting is about the worst case, so a program can score above it and still
 not fit; `fits_tx` decides.
@@ -346,7 +395,17 @@ lock, 5 ada, inline datum `B pk`) at `ownRef` index 0, one output paying
 key's signature over that spend's message. `judge/bin/wrapper-cases --seed
 <n>` prints them.
 
-{{FILL:wrapper measurements — the baseline inside the wrapper on wrapper_cases(1) (cpu and mem per case, mean), fidelity_wrapper_fee and its execution part, the charged bytes of both scripts, and the reference's fidelity_wrapper_fee on seed 1000; the test that pins them}}
+The baseline inside the wrapper on `wrapper_cases(1)` accepts all four
+spends at 458,570,535,845 to 460,274,171,621 steps and 1,397,480,412 to
+1,403,068,571 memory a spend (means 459,445,053,344 and 1,400,345,677).
+Its `fidelity_wrapper_fee` there is 114,075,318.909 lovelace, of which
+113,925,933.909 is execution and 149,385 the reference-script fee of both
+scripts (15 × (9,827 + 132) charged bytes: the baseline's 9,824 bytes of
+flat and the wrapper's 130, each with its CBOR header).
+`baseline_in_wrapper` in `judge/harness/tests/mldsa_wrapper.rs` pins these.
+On seed 1000, the seed of the `bench/run` example, the reference's
+`fidelity_wrapper_fee` is 113,591,092.406 lovelace (113,441,707.406 of
+execution; `bench_reports_the_wrapper_fee`).
 
 The metric leaves out the size fee of the transaction that carries the
 signature and the key: at 44 lovelace a byte, the signature's 2,420 bytes
@@ -383,7 +442,14 @@ entry point is `mldsa.verify`; a key or signature of the wrong length
 returns `False` at almost no cost. 9,824 bytes of flat (9,827 charged). It
 is also the reference. On the workload of seed 1000:
 
-{{FILL:baseline cost table on the workload of seed 1000 (32 cases), from bench — mean and worst cpu and mem per signature, beside one transaction's 10,000,000,000 and 16,500,000; then the fee per run (execution plus 147,405 for the script's 9,827 charged bytes)}}
+| Per signature | cpu | mem |
+|---|---|---|
+| Mean | 460,264,020,931 (46.0 × one transaction) | 1,401,962,182 (85.0 ×) |
+| Worst | 469,196,614,399 (46.9 ×) | 1,427,996,983 (86.5 ×) |
+| One transaction | 10,000,000,000 | 16,500,000 |
+
+The fee per run is 114,078,253.83 lovelace of execution plus 147,405 for
+the script's 9,827 charged bytes: 114,225,658.83 lovelace.
 
 That is about 114 ₳ a signature, almost all of it execution: in the spike,
 memory was about 71% of the fee and steps 29%. Its cost, measured on one
@@ -414,7 +480,14 @@ current record: it is the last `promoted` line of `results.jsonl` and is
 shown on the site (`SUBMITTING.md`, "What you must beat, and what you can
 build on").
 
-{{FILL:targets — the three [[targets]] reference points of challenge.toml as the site shows them (name, score, one line each on how it is derived and what it is comparable to)}}
+The site shows three reference points beside the scores (`[[targets]]` in
+`challenge.toml`):
+
+| Target | Score | How it is derived | Comparable |
+|---|---|---|---|
+| `fits-one-tx` | 62.75 | The reference's mean fee over the most a program that fits one transaction can cost (1,673,050 lovelace of execution plus the baseline's script bytes); see "Fitting one transaction" | yes: a lower bound for a fitting program of the baseline's size, necessary, not sufficient |
+| `keccak-floor` | 4.53 | About 100.8 Keccak-f[1600] permutations per verification at the baseline's cost per permutation (1.068e9 steps, 3.00e6 memory: 250,103 lovelace), 25.2 million lovelace in all | no: the permutations alone, with no script bytes and none of the work around them; a cheaper permutation would raise it |
+| `cip-0206-builtin` | 1886.0 | CIP-0206's 0.84 ms for a native ML-DSA-44 verify, as 840,000,000 steps at one step a picosecond (60,564 lovelace), no memory, no script bytes | no: a convention, not a costing; a real builtin's cost would be calibrated from benchmarks |
 
 ### The source and the scored program
 
@@ -461,7 +534,13 @@ The reference, the cost model and the cases are the maintainer's. A
 submission changes only `program.flat.hex` and `src/`.
 
 No file describes the kit's toy any more. The Haskell differential's fixed
-inputs are plutus-ml-dsa-44's own: {{FILL:differential fixed inputs — the programs in judge/differential/programs/ and the verify cases in toy-cases.json, and the test that pins both}}.
+inputs are plutus-ml-dsa-44's own: `programs/` holds `baseline.flat.hex` (the baseline) and the six broken
+programs, one per `preflight/broken/<name>.patch`, each that patch's
+`program.flat.hex`; `toy-cases.json` holds five verify cases of seed 1,
+byte for byte: `salted.0` (a valid signature), `length.0` (an empty
+message), `shape.1` (a signature one byte too long), `foreign.0` (signed
+with a context) and `hint.0` (a malformed hint encoding).
+`judge/harness/tests/differential_files.rs` pins both.
 `sample/` keeps the kit's toy program on two toy cases: the kit's own test
 pins those files, and `run-ci.sh` runs them only as a raw check of the
 executable. No file carries the kit's toy marker (KIT-TOY in square
@@ -471,7 +550,7 @@ brackets), which `cb preflight` (from `cb` 0.2.0) reports as a placeholder.
 
 | Path | What it is | Who edits it |
 |---|---|---|
-| `challenge.toml` | Patch mode, `family = "resource"`, `kit = "uplc"`, objective `fee_ratio` (maximise), `min_improvement_bips = {{FILL:min_improvement_bips}}`, three `[[targets]]` reference points for the site | the maker (slug, status) |
+| `challenge.toml` | Patch mode, `family = "resource"`, `kit = "uplc"`, objective `fee_ratio` (maximise), `min_improvement_bips = 250`, three `[[targets]]` reference points for the site | the maker (slug, status) |
 | `README.md` | This file | the maker |
 | `SUBMITTING.md` | How to submit (patch mode, `scripts/join.sh`, `cb score`, `cb submit`) | the maker |
 | `RULES.md`, `SCORING.md`, `SAFETY.md` | The rules, the scoring and the safety case in short, for participants | the maker |
@@ -485,7 +564,7 @@ brackets), which `cb preflight` (from `cb` 0.2.0) reports as a placeholder.
 | `baseline/program.flat.hex` | The tree every patch applies to: the program participants start from | the maker |
 | `baseline/src/` | Its source, kept for review and never built: an Aiken v1.1.21 project (`lib/mldsa.ak`, `keccak.ak`, `ntt.ak`, `encode.ak`, `util.ak`, the tests `keccak_tests.ak` and `ntt_tests.ak`, `README.md`) | the maker |
 | `reference/program.flat.hex` | The program whose fee is the ratio's numerator; never edited by a submission | the maker |
-| `preflight/broken/` | {{FILL:broken patches — their file names and count}}: patches that must each fail verify, each a wrong verifier (source change and rebuilt hex) | the maker |
+| `preflight/broken/` | Six patches (`no-norm-check`, `lax-hint`, `ctilde-prefix2`, `tr-of-rho`, `msg-prefix32`, `constant`, each a `.patch`): patches that must each fail verify, each a wrong verifier (source change and rebuilt hex) | the maker |
 | `vectors/` | The five official vectors (ACVP `sigVer` tcId 2 and 6, and three CIP-0206 cases) in `official.json`, trimmed copies of the upstream files (all 60 ML-DSA-44 ACVP `sigVer` cases), `extract.py` and `SOURCE.md`: the `official` class, and self-tests of the judge | the maker |
 | `judge/Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` | The judge workspace (`kit`, `harness`), Rust 1.97.1, `uplc =1.1.24` | only to add a harness dependency |
 | `judge/kit/` | `uplc-kit`, the generic judge, and the `uplc-judge` command | never |
@@ -493,8 +572,8 @@ brackets), which `cb preflight` (from `cb` 0.2.0) reports as a placeholder.
 | `judge/harness/src/mldsa.rs`, `src/mldsa/fips.rs`, `src/bin/cases.rs` | The ML-DSA-44 case generator (over RustCrypto `ml-dsa` 0.1.2), the FIPS 204 module with its patched signers, the hint mauler and the `c̃` grinder, the official vectors, and `cases`, which prints the cases for the differential and the cross-check | the maker |
 | `judge/harness/src/iface.rs` | The adapter: which cases run and what each must return, and the wrapper's cases (`wrapper_cases`) | the maker |
 | `judge/wrapper/` | `wrapper.uplc` and `wrapper.flat.hex`: the spending validator `bench` runs the candidate inside, for `fidelity_wrapper_fee`: plutus-ml-dsa-44's stateless lock (see "Fidelity") | the maker: replace or delete |
-| `judge/harness/tests/mldsa_gen.rs`, `mldsa_iface.rs`, `differential_files.rs`, `judge_bounds.rs`, {{FILL:the test files for the modelled wrong verifiers, the broken patches and the wrapper}} | The adapter's tests: the generator, the patched signers and the official vectors; the cases and their cross-check; the differential's inputs; the run scripts' bounds; the modelled wrong verifiers, the broken patches, the wrapper and its cases | the maker |
-| `judge/crosscheck/` | The independent Python verifier every expectation is checked against (`mldsa_ref.py`) and {{FILL:the modelled wrong verifiers the classes must catch — count and file}}, standard library only; `openssl-check.sh`, a cross-check against OpenSSL 3.5 or later, run locally by the maintainer, never in CI | the maker |
+| `judge/harness/tests/mldsa_gen.rs`, `mldsa_iface.rs`, `differential_files.rs`, `judge_bounds.rs`, `mldsa_mutants.rs`, `mldsa_broken.rs`, `mldsa_wrapper.rs` | The adapter's tests: the generator, the patched signers and the official vectors; the cases and their cross-check; the differential's inputs; the run scripts' bounds; the modelled wrong verifiers, the broken patches, the wrapper and its cases | the maker |
+| `judge/crosscheck/` | The independent Python verifier every expectation is checked against (`mldsa_ref.py`) and the modelled wrong verifiers (`mldsa_mutants.py`, 32 switches, 25 of which the classes must catch on every seed tried), standard library only; `openssl-check.sh`, a cross-check against OpenSSL 3.5 or later, run locally by the maintainer, never in CI | the maker |
 | `judge/harness/tests/time_limits.rs` | The time-limit measurements (ignored test) | never |
 | `judge/cost-model/` | `plutusv3-costs.json` and `mainnet.json` (the pinned mainnet cost model and prices), `SOURCE.md`, `NODE_LIMITS.md`, `check-koios.sh` | only to re-pin (below) |
 | `judge/differential/` | The Haskell differential: `uplc.pin`, `fetch-uplc.sh`, `run-ci.sh`, `report.pl`, `toy-cases.json`, `programs/`, `probes/`, `divergence/`, `divergence-probes.txt`, `sample/` | the maker: `toy-cases.json`, `programs/`, `sample/` and the toy's results in `run-ci.sh` |
@@ -650,16 +729,44 @@ a trip there gives `fidelity_wrapper_fee: null` with `time limit exceeded at
 wrapper case <i>`, still exit 0 with the score.
 
 plutus-ml-dsa-44 raises its limits in the adapter (`iface::TIME_LIMITS`):
-{{FILL:TIME_LIMITS — case, base and per_case}}. So verify's limit is
-{{FILL:verify limit in s}} (94 cases), each program's bench limit
-{{FILL:bench limit per program in s}} (32 cases), and the wrapper's phase
-{{FILL:wrapper phase limit in s}} (4 cases). The kit's defaults are sized
-for cases far below the evaluation cap; here an honest case sits near it
-(the baseline's costliest case uses about 87% of the 100× memory cap) and
-takes seconds, not milliseconds: about 4.3 s a case in the spike on an
-Apple laptop. {{FILL:measured run times — the baseline's verify (94 cases) and bench (32 cases) on the maintainer's machine and on the ubuntu-24.04 runner, and the slowest correct program at the cap}}
-Together the limits stay inside `cb`'s 3,600 s:
-{{FILL:the sum — verify's limit, and reference + candidate + wrapper for bench}}.
+90 s per case, and in total 120 s + 9 s per case. So verify's limit is
+966 s (94 cases), each program's bench limit 408 s (32 cases), and the
+wrapper's phase 156 s (4 cases). The kit's defaults are sized for cases far
+below the evaluation cap; here an honest case sits near it (the baseline's
+costliest workload case uses 86.5% of the 100× memory cap, and its
+costliest verify case 95.7%) and takes seconds, not milliseconds: 3.16 s a
+valid case on an idle Apple M2 laptop. Scaled by memory, a correct program
+of the baseline's kind at the cap takes about 3.75 s a case. The limits
+give 2.5 times that per run on the laptop (verify 2.5 × 94 × 3.75 = 881 s,
+a bench phase 2.5 × 32 × 3.75 = 300 s), taking a 2-vCPU GitHub runner as
+twice as slow: about 705 s of 966 s and 240 s of 408 s at the cap there.
+On the laptop with the load average near 10 from other jobs, the
+baseline's `verifier/run` (CB_SEED=1) took 319.7 s and its `bench/run`
+(CB_SEED=1000, reference, candidate and wrapper) 461.7 s. They have not
+been measured on the ubuntu-24.04 runner; the runner figures above are
+estimates. In all, verify has 966 s and bench 408 + 408 + 156 = 972 s,
+inside `cb`'s 3,600 s; the binding limit is the 45-minute Submission and
+Accept job, whose worst case is about 1,938 s of limits plus the build.
+
+What these limits do not cover:
+
+- The memory scaling assumes a candidate spends its budget the way the
+  baseline does. Scaled by cpu instead, a case at the cap takes about 6.8 s,
+  which the 45-minute job cannot accommodate: a correct candidate that is
+  mostly cpu near the step cap could exceed the limits on a runner.
+- The heaviest verify case is the fixed `official.0` (ACVP's acvp2, an
+  8,192-byte message, expected `False`), at 95.7% of the memory cap on
+  every seed; the seed-dependent maxima are lower (`length.2` at most
+  90.7%, `edge` at most 85.4%). So a correct verifier that uses more than
+  about 4.5% more memory than the baseline on an 8 KiB message runs out of
+  budget and fails verify.
+- A program that loops consing onto a list is quadratic in the judge's
+  evaluator (it copies the list on every cons): about 29 minutes at the
+  cap. The 90 s per-case limit stops it, as the candidate's failure.
+- In Accept, a claim that ends `infra_failed` is scored once more from
+  scratch inside the same 45-minute job (`scripts/ci/score.sh`), so the
+  second run gets only what the first left; a job that runs out of time
+  leaves no claim, which is recorded as `infra_failed`.
 
 `cb` stops any verify or score run after 3,600 s and counts it as an
 infrastructure failure. The judge's own message comes first only while the
@@ -677,7 +784,11 @@ its own `case` and `per_case` in its adapter:
 `judge/harness/src/iface.rs` (trusted code). `uplc-judge eval` always uses
 `TimeLimits::DEFAULT`, whatever the adapter sets (it is a maker's tool and
 does not read the adapter): with raised limits, a case that verify and bench
-allow can still trip `eval`.
+allow can still trip `eval`. Here it does: the full verify set of 94
+cases takes about 300 s with the baseline, and `eval`'s default allows
+60 + 0.8 × 94 = 135 s. Participants should check the full set with
+`cb score`, which uses the challenge's limits, and give `eval` a few cases
+at a time.
 
 ## Scoring
 
@@ -697,9 +808,9 @@ it; trading size for steps is the game. `exec_fee_ratio` (execution fees
 only) is reported beside it and does not rank.
 
 For plutus-ml-dsa-44, on the workload of seed 1000, the baseline (9,824
-bytes) pays {{FILL:baseline execution fee per run, lovelace, seed 1000}}
+bytes) pays 114,078,253.83
 lovelace per run to execute plus 9,827 × 15 = 147,405 for its bytes,
-{{FILL:baseline total fee per run, lovelace, seed 1000}} in all. Its bytes
+114,225,658.83 lovelace in all. Its bytes
 are about 0.13% of its fee, so at the start execution is nearly the whole
 game; as programs get cheaper, size matters more. As an illustration of the
 mechanics (not a target), the spike's integer-packing variant described in
