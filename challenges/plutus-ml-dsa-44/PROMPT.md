@@ -142,7 +142,8 @@ fee = mem × 0.0577 + cpu × 0.0000721 + ref_bytes × 15     (lovelace, per run)
 Bytes are paid on every run, so a smaller program and a faster program both
 raise the score; at the start, execution is nearly all of the fee (the
 baseline's 9,824 bytes are about 0.13% of it). In the maintainer's
-measurements the baseline's cost splits about evenly four ways: Keccak-f
+measurements the baseline's cost splits into four parts (23%, 12%, 34%,
+31% of cpu): Keccak-f
 (about 100 permutations, 23% of cpu), the SHAKE and sampler glue around it
 (12%), the NTTs and arithmetic (34%), and decoding and encoding through bit
 lists (31%). It leaves room on purpose: Keccak on whole rows or the whole

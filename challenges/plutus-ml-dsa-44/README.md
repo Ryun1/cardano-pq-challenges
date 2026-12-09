@@ -246,7 +246,8 @@ recorded in `KIT_VERSION`): 1,000,000,000,000 steps and 1,650,000,000
 memory per case. The plain baseline needs at least 87 times: in the spike
 its costliest signature on seed 1000 used 1,427,996,983 memory, 86.5 times
 one transaction's 16,500,000 (and 46.9 times its steps). Under the kit's
-10× cap the reference itself would run out of budget on every case. 100×
+10× cap the reference itself would run out of budget on every full
+verification. 100×
 leaves about 15% room above the baseline's worst case. Running out of that
 budget is never an accepted answer, so a program must stay below the cap
 on every case, valid or not.
@@ -386,7 +387,8 @@ is also the reference. On the workload of seed 1000:
 
 That is about 114 ₳ a signature, almost all of it execution: in the spike,
 memory was about 71% of the fee and steps 29%. Its cost, measured on one
-signature in the spike, splits about evenly four ways:
+signature in the spike, splits into four parts (23%, 12%, 34%, 31% of
+cpu):
 
 | Part | Share of cpu | Share of mem |
 |---|---|---|
