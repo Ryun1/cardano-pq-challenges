@@ -1,0 +1,28 @@
+Challenge: plutus-ml-dsa-44
+Builds-on: baseline
+Summary: broken: tr = H(rho) instead of H(pk)
+
+diff --git a/program.flat.hex b/program.flat.hex
+--- a/program.flat.hex
++++ b/program.flat.hex
+@@ -180,7 +180,7 @@ bd702098304f0013371c6eb8c13cc14000520003300f00148009047488dd71824982519805180400
+ 00644b30010018a5eb8226607e6603c6eb4c13000400ccc008008c13400504a180ba40ac66004004
+ 6094002823a6eb8c11c00a6090003375c608e002911111114c004c0200226eb0c13c00a609e60a00
+ 049112cc004c10cc138dd5000c52844cc896600266e20cc05805801120e4fe0f899b8f0063300b33
+-7146601666e28cc02c1392080013371491010200000004d4820004cc02402660026eb0c150c144dd
++7146601666e28cc02c0212080013371491010200000004d4820004cc02402660026eb0c150c144dd
+ 5001e600264660020029000112cc004c0e8006297ae089982a9ba732330010014800089660026078
+ 00314bd7044cc15cdd3998049981119b8a3371401930014a14800a002bc94c0052852002801af249
+ 06801240006600400460900028298cc008008c1180050514cc0f0dd6182a182a807918059981e000
+diff --git a/src/lib/mldsa.ak b/src/lib/mldsa.ak
+--- a/src/lib/mldsa.ak
++++ b/src/lib/mldsa.ak
+@@ -219,7 +219,7 @@ pub fn verify_internal(
+       // 5: A_hat <- ExpandA(rho)
+       let a_hat = expand_a(rho)
+       // 6: tr <- H(pk, 64)
+-      let tr = shake256(pk, 64)
++      let tr = shake256(rho, 64)
+       // 7: mu <- H(BytesToBits(tr) || M', 64)
+       let mu = shake256(cat(tr, m_prime), 64)
+       // 8: c <- SampleInBall(c_tilde)
