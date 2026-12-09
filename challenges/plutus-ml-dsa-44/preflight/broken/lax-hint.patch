@@ -279,10 +279,15 @@ diff --git a/program.flat.hex b/program.flat.hex
 diff --git a/src/lib/encode.ak b/src/lib/encode.ak
 --- a/src/lib/encode.ak
 +++ b/src/lib/encode.ak
-@@ -112,26 +112,18 @@ pub fn hint_bit_unpack(y: ByteArray) -> Option<List<List<Int>>> {
+@@ -108,58 +108,35 @@ pub fn hint_bit_unpack(y: ByteArray) -> Option<List<List<Int>>> {
+   hint_polys(y, 0, 0)
+ }
+ 
+-/// for i from 0 to k - 1, with Index carried along; then the zero-tail check.
++/// for i from 0 to k - 1, with Index carried along.
  fn hint_polys(y: ByteArray, i: Int, index: Int) -> Option<List<List<Int>>> {
    if i == k {
-     // for i from Index to omega - 1: if y[i] != 0 then return ⊥
+-    // for i from Index to omega - 1: if y[i] != 0 then return ⊥
 -    if tail_is_zero(y, index) {
 -      Some([])
 -    } else {
@@ -291,7 +296,7 @@ diff --git a/src/lib/encode.ak b/src/lib/encode.ak
 +    Some([])
    } else {
      let end = byte(y, omega + i)
-     // if y[omega + i] < Index or y[omega + i] > omega then return ⊥
+-    // if y[omega + i] < Index or y[omega + i] > omega then return ⊥
 -    if end < index || end > omega {
 -      None
 -    } else {
@@ -304,8 +309,7 @@ diff --git a/src/lib/encode.ak b/src/lib/encode.ak
 -            Some(rest) -> Some([h_i, ..rest])
 -          }
 -      }
-+    // First <- Index
-+    when hint_indices(y, index, index, end, zeros(256)) is {
++    when hint_indices(y, index, end, zeros(256)) is {
 +      None -> None
 +      Some(h_i) ->
 +        when hint_polys(y, i + 1, end) is {
@@ -315,12 +319,32 @@ diff --git a/src/lib/encode.ak b/src/lib/encode.ak
      }
    }
  }
-@@ -148,8 +140,6 @@ fn hint_indices(
+ 
+ /// while Index < y[omega + i]:
+-///   if Index > First and y[Index - 1] >= y[Index] then return ⊥
+ ///   h[i]_{y[Index]} <- 1; Index <- Index + 1
+ fn hint_indices(
+   y: ByteArray,
+-  first: Int,
+   index: Int,
+   end: Int,
+   h: List<Int>,
  ) -> Option<List<Int>> {
    if index >= end {
      Some(h)
 -  } else if index > first && byte(y, index - 1) >= byte(y, index) {
 -    None
+-  } else {
+-    hint_indices(y, first, index + 1, end, util.set_at(h, byte(y, index), 1))
+-  }
+-}
+-
+-fn tail_is_zero(y: ByteArray, i: Int) -> Bool {
+-  if i >= omega {
+-    True
    } else {
-     hint_indices(y, first, index + 1, end, util.set_at(h, byte(y, index), 1))
+-    byte(y, i) == 0 && tail_is_zero(y, i + 1)
++    hint_indices(y, index + 1, end, util.set_at(h, byte(y, index), 1))
    }
+ }
+ 

@@ -79,15 +79,19 @@ const NOT_CAUGHT: [(&str, &str); 6] = [
     ),
     (
         "hint_no_count_min",
-        "a decreasing count reads as an empty polynomial, so the mauled encoding \
-         keeps the hint vector only if the signer's vector has an empty polynomial, \
-         which never occurs",
+        "a decreasing count reads as an empty polynomial, so a mauled encoding keeps \
+         the hint vector only if the signer's vector has an empty polynomial: about \
+         2^-21 to 2^-22 of honest signatures (0 in 480k polynomials measured). Such a \
+         signature has a second valid encoding under this mutant, so catching it \
+         needs a pre-ground static vector, not a per-run case; until there is one, a \
+         record's verifier must keep the count-min check (a review item)",
     ),
     (
         "hint_no_count_max",
-        "with the order check kept, a count over omega reads count bytes as indices \
-         above the polynomial's last one: it always adds a hint, so no mauling keeps \
-         the vector (hint's count_over_omega isolates the fully lax decoder)",
+        "with the order and count-min checks kept, the decoded weight is the last \
+         count, so any count over omega gives a weight over omega = 80, which no \
+         honest signature has; any change to the hint vector changes w1', so c~ \
+         fails (hint's count_over_omega isolates the fully lax decoder)",
     ),
 ];
 
