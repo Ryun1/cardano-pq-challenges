@@ -90,7 +90,7 @@ fn rnd_from(rng: &mut ChaCha20Rng) -> [u8; 32] {
 }
 
 fn message(rng: &mut ChaCha20Rng, i: usize) -> Vec<u8> {
-    let len = if i % 2 == 0 {
+    let len = if i.is_multiple_of(2) {
         32
     } else {
         (rng.next_u32() % 1025) as usize

@@ -216,12 +216,12 @@ fn rej_bounded_poly(seed: &[u8]) -> Poly {
 }
 pub fn expand_a(rho: &[u8]) -> [[Poly; L]; K] {
     let mut a = [[[0i64; N]; L]; K];
-    for r in 0..K {
-        for s in 0..L {
+    for (r, row) in a.iter_mut().enumerate() {
+        for (s, cell) in row.iter_mut().enumerate() {
             let mut seed = rho.to_vec();
             seed.push(s as u8);
             seed.push(r as u8);
-            a[r][s] = rej_ntt_poly(&seed);
+            *cell = rej_ntt_poly(&seed);
         }
     }
     a
@@ -243,13 +243,13 @@ fn expand_s(rhop: &[u8]) -> (Vecp<L>, Vecp<K>) {
 }
 fn expand_mask(rhopp: &[u8], kappa: usize) -> Vecp<L> {
     let mut y = [[0i64; N]; L];
-    for r in 0..L {
+    for (r, yr) in y.iter_mut().enumerate() {
         let mut seed = rhopp.to_vec();
         seed.extend_from_slice(&((kappa + r) as u16).to_le_bytes());
         let v = shake256(&[&seed], 576);
         let w = simple_unpack(&v, 18);
         for i in 0..N {
-            y[r][i] = md(GAMMA1 - w[i], Q);
+            yr[i] = md(GAMMA1 - w[i], Q);
         }
     }
     y
@@ -371,8 +371,8 @@ pub fn hint_pack(h: &Hint) -> Vec<u8> {
     let mut y = vec![0u8; OMEGA + K];
     let mut idx = 0;
     for i in 0..K {
-        for j in 0..N {
-            if h[i][j] {
+        for (j, &bit) in h[i].iter().enumerate() {
+            if bit {
                 y[idx] = j as u8;
                 idx += 1;
             }
@@ -512,12 +512,12 @@ pub fn sign_loop(
         kappa += L;
         let y_hat = y.map(|p| ntt(&p));
         let mut w = [[0i64; N]; K];
-        for r in 0..K {
+        for (wr, a_row) in w.iter_mut().zip(sk.a_hat.iter()) {
             let mut acc = [0i64; N];
-            for s in 0..L {
-                acc = padd(&acc, &pmul(&sk.a_hat[r][s], &y_hat[s]));
+            for (a, yh) in a_row.iter().zip(y_hat.iter()) {
+                acc = padd(&acc, &pmul(a, yh));
             }
-            w[r] = intt(&acc);
+            *wr = intt(&acc);
         }
         let w1 = w.map(|p| p.map(high_bits));
         let ct = shake256(&[mu, &w1_encode(&w1)], CT_LEN);
@@ -610,8 +610,8 @@ pub fn az_hat(p: &Pk, z: &[[i64; N]; L]) -> Vecp<K> {
     let z_hat = z.map(|q| ntt(&q.map(|x| md(x, Q))));
     std::array::from_fn(|r| {
         let mut acc = [0i64; N];
-        for s in 0..L {
-            acc = padd(&acc, &pmul(&p.a_hat[r][s], &z_hat[s]));
+        for (a, zh) in p.a_hat[r].iter().zip(z_hat.iter()) {
+            acc = padd(&acc, &pmul(a, zh));
         }
         acc
     })
@@ -782,7 +782,7 @@ impl Sk {
                     EdgeKind::HintHeaviest => c.hint_weight() == OMEGA,
                     EdgeKind::HintLightest => {
                         let w = c.hint_weight();
-                        if light.as_ref().map_or(true, |(lw, _)| w < *lw) {
+                        if light.as_ref().is_none_or(|(lw, _)| w < *lw) {
                             light = Some((w, c.encode()));
                         }
                         seen >= LIGHT_WINDOW

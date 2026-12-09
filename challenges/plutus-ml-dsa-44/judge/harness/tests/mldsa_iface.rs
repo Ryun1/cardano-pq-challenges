@@ -628,7 +628,9 @@ fn baseline_passes_verify() {
         );
     }
     let cap = costs.eval_cap();
-    let (cpu_max, mem_max) = evs.iter().fold((0, 0), |(c, m), e| (c.max(e.used.cpu), m.max(e.used.mem)));
+    let (cpu_max, mem_max) = evs
+        .iter()
+        .fold((0, 0), |(c, m), e| (c.max(e.used.cpu), m.max(e.used.mem)));
     eprintln!(
         "  max per case: cpu {cpu_max} ({:.1}% of the cap), mem {mem_max} ({:.1}% of the cap)",
         100.0 * cpu_max as f64 / cap.cpu as f64,
