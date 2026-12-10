@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# A throwaway repository for scripts/test/web-parity.sh: this repository's challenges as they are
-# at HEAD, changed to reach inputs the real data never does.
+# A throwaway repository for scripts/test/web-parity.sh and web/test/golden.test.ts and
+# shape.test.ts: this repository's challenges as they are at a commit, changed to reach inputs
+# the real data never does.
 #
-#   scripts/dev/web-fixture.sh <hostile|edge|private> <dir>
+#   scripts/dev/web-fixture.sh [--from <commit>] <repo|hostile|edge|private> <dir>
 #
-# <dir> must not exist or be empty. The fixture starts from `git archive HEAD` (challenges/,
-# site.toml and candidates/ when there is one), is changed, then committed in a new git
-# repository at <dir>, so `cb feed`'s `git hash-object` checks run on it as on the real one.
+# <dir> must not exist or be empty. <commit> is HEAD unless --from names another, as
+# web/test/golden.test.ts does so its goldens do not move with main. Every input is read from
+# that commit, never the working tree: `git archive` of challenges/, site.toml and candidates/
+# (when there is one), and `git show` of .gitattributes and scripts/dev/hostile-cases.tsv.
+# The fixture is changed, then committed in a new git repository at <dir>, so `cb feed`'s
+# `git hash-object` checks run on it as on the real one.
 #
 #   hostile  every needle of scripts/dev/hostile-cases.tsv, markup (</script><img …>,
 #            "><svg onload=x>), a U+202E bidi override, a U+E0041 tag character, 😀×300 and a
@@ -19,26 +23,34 @@
 #            record, empty board); plutus-slh-dsa's last promoted patch padded past 512 KiB
 #            (cb's MAX_PATCH); a second [[upcoming]] entry, and one naming a listed challenge.
 #   private  site.toml without `repo` (a private repository).
+#   repo     no change: the repository's challenges as they are at <commit>.
 set -euo pipefail
 
 HERE=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(CDPATH='' cd -- "$HERE/../.." && pwd)
 
-usage() { echo 'usage: web-fixture.sh <hostile|edge|private> <dir>' >&2; exit 2; }
+usage() { echo 'usage: web-fixture.sh [--from <commit>] <repo|hostile|edge|private> <dir>' >&2; exit 2; }
+FROM=HEAD
+if [ "${1:-}" = --from ]; then
+  [ $# -ge 2 ] || usage
+  FROM=$2
+  shift 2
+fi
 [ $# -eq 2 ] || usage
 MODE=$1
 DIR=$2
-case $MODE in hostile | edge | private) ;; *) usage ;; esac
+case $MODE in repo | hostile | edge | private) ;; *) usage ;; esac
 command -v node >/dev/null 2>&1 || { echo 'web-fixture.sh: node is not on PATH' >&2; exit 2; }
 
+git -C "$REPO" rev-parse --verify --quiet "$FROM^{commit}" >/dev/null || { echo "web-fixture.sh: $FROM is not a commit of this repository" >&2; exit 2; }
 mkdir -p -- "$DIR"
 [ -z "$(ls -A -- "$DIR")" ] || { echo "web-fixture.sh: $DIR is not empty" >&2; exit 2; }
 DIR=$(CDPATH='' cd -- "$DIR" && pwd)
 
 PATHS=(challenges site.toml)
-if git -C "$REPO" cat-file -e HEAD:candidates 2>/dev/null; then PATHS+=(candidates); fi
-git -C "$REPO" archive --format=tar HEAD -- "${PATHS[@]}" | tar -x -C "$DIR"
-git -C "$REPO" show HEAD:.gitattributes >"$DIR/.gitattributes"
+if git -C "$REPO" cat-file -e "$FROM:candidates" 2>/dev/null; then PATHS+=(candidates); fi
+git -C "$REPO" archive --format=tar "$FROM" -- "${PATHS[@]}" | tar -x -C "$DIR"
+git -C "$REPO" show "$FROM:.gitattributes" >"$DIR/.gitattributes"
 
 g() {
   git -C "$DIR" -c user.name=web-fixture -c user.email=web-fixture@example.invalid \
@@ -48,11 +60,11 @@ g init -q -b main
 
 # The changes, in node (always there: the parity gate runs web/ with it). The patch_sha
 # rewrites use `git hash-object --no-filters`, the command cb's patch_blob_id runs.
-node --input-type=module - "$MODE" "$DIR" "$REPO/scripts/dev/hostile-cases.tsv" <<'JS'
+node --input-type=module - "$MODE" "$DIR" "$REPO" "$FROM" <<'JS'
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
-const [mode, dir, tsv] = process.argv.slice(2);
+const [mode, dir, repo, from] = process.argv.slice(2);
 const read = (p) => readFileSync(`${dir}/${p}`, "utf8");
 const write = (p, s) => writeFileSync(`${dir}/${p}`, s);
 const blob = (p) =>
@@ -77,7 +89,9 @@ const repatch = (slug, change) => {
 };
 
 if (mode === "hostile") {
-  const tsvNeedles = readFileSync(tsv, "utf8")
+  // From <commit>, as the rest of the fixture is, not the working tree.
+  const tsv = execFileSync("git", ["-C", repo, "show", `${from}:scripts/dev/hostile-cases.tsv`], { encoding: "utf8" });
+  const tsvNeedles = tsv
     .split("\n")
     .filter((l) => l !== "" && !l.startsWith("#") && !l.startsWith("case\t"))
     .map((l) => l.split("\t")[3]);

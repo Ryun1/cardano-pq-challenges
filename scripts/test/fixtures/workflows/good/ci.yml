@@ -1,4 +1,4 @@
-# Lint (with the web/ type-check and tests), the web/ parity check against cb, the docs test,
+# Lint (with the web/ type-check and tests), the web/ golden pages and link checks, the docs test,
 # the challenges' own tests, and the end-to-end rehearsal (which runs cb preflight, R01).
 # A fork PR's CI runs the PR's own copy of these files with a read-only token and no secrets:
 # that is the standard pull_request model, and it is why CI may run PR code. A submission PR
@@ -31,7 +31,7 @@ jobs:
           node-version: 24.16.0
           package-manager-cache: false
       - run: scripts/test/lint.sh
-  web-parity:
+  web-golden:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -44,9 +44,11 @@ jobs:
           node-version: 24.16.0
           package-manager-cache: false
       - run: scripts/get-cb.sh --github-path
-      # With cb on PATH, the web tests that need it run instead of skipping.
+      # With cb on PATH, the golden pages and the other web tests that need it run instead of skipping.
+      # A missing cb fails the tests instead of skipping them.
       - run: node --test "web/test/*.test.*"
-      - run: scripts/test/web-parity.sh --all
+        env:
+          WEB_REQUIRE_CB: "1"
   challenges:
     runs-on: ubuntu-24.04
     timeout-minutes: 120

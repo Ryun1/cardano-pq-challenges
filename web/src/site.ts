@@ -132,7 +132,7 @@ export function check(dataDir: string): Json {
   return data;
 }
 
-export function build(dataDir: string, cfg: SiteConfig, baseUrl: string): void {
+export function build(dataDir: string, cfg: SiteConfig, baseUrl: string): number {
   if (cfg.theme !== "aero") throw new Error(`site.toml: theme ${JSON.stringify(cfg.theme)} is not supported by web/ (cb renders it)`);
   const data = check(dataDir);
   const files: [string, Uint8Array | string][] = assetFiles(cfg);
@@ -154,4 +154,5 @@ export function build(dataDir: string, cfg: SiteConfig, baseUrl: string): void {
   // with `site:`; build.ts's messages all start `web:`.
   const dropped = droppedSoFar() - droppedBefore;
   if (dropped > 0) process.stderr.write(`web: warning: ${dropped} attribute(s) left out because their value failed its rule\n`);
+  return files.length;
 }

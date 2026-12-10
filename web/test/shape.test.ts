@@ -13,10 +13,10 @@
 //   cost       {unit, per, was, now num|null}|null;  budget[] {key, label, limit|started|now num|null}
 //   board[] and patches[] are read by no module, so SHAPE leaves them out (and everything else unlisted).
 //   `get(c, k)` in judging.ts reads max_bytes and max_patch_bytes; hub.ts's `submissions` is the research fallback (refused by the build).
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkShape, SHAPE, typeOf } from "../src/shape.ts";
@@ -26,17 +26,30 @@ import type { Json } from "../src/json.ts";
 const REPO = new URL("../../", import.meta.url).pathname;
 const HAS_CB = spawnSync("cb", ["--version"], { encoding: "utf8" }).status === 0;
 const skip = HAS_CB ? false : "cb is not on PATH";
+// CI sets WEB_REQUIRE_CB=1: a missing cb is then a failure, not a green skip.
+if (!HAS_CB && process.env["WEB_REQUIRE_CB"] === "1") test("cb is on PATH (WEB_REQUIRE_CB=1)", () => assert.fail(skip as string));
+
+const temps: string[] = [];
+/** A fresh directory under the system temp dir, removed when the file's tests end. */
+function tmp(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(d);
+  return d;
+}
+after(() => {
+  for (const d of temps) rmSync(d, { recursive: true, force: true });
+});
 
 /** `cb feed` of `root` (run from `cwd`) into a fresh directory; its challenges.json. */
 function feed(cwd: string, root: string): Json {
-  const out = mkdtempSync(join(tmpdir(), "shape-out-"));
+  const out = tmp("shape-out-");
   const r = spawnSync("cb", ["feed", "--root", root, "--out", out, "--base-url", "https://improve.blue", "--at", "2026-12-07T00:00:00Z"], { cwd, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(readFileSync(join(out, "challenges.json"), "utf8")) as Json;
 }
 
 function fixture(mode: string): Json {
-  const dir = mkdtempSync(join(tmpdir(), `shape-${mode}-`));
+  const dir = tmp(`shape-${mode}-`);
   const r = spawnSync("bash", [join(REPO, "scripts/dev/web-fixture.sh"), mode, dir], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   return feed(dir, join(dir, "challenges"));
@@ -209,7 +222,7 @@ test("the build fails on a changed shape and prints every problem", { skip }, ()
   const c = chal(d);
   delete c.attempts;
   c.record = { ...obj(c.record!), value: "1" };
-  const dir = mkdtempSync(join(tmpdir(), "shape-build-"));
+  const dir = tmp("shape-build-");
   writeFileSync(join(dir, "challenges.json"), JSON.stringify(d));
   const build = new URL("../build.ts", import.meta.url).pathname;
   const r = spawnSync("node", [build, "--data", dir, "--site-toml", join(REPO, "site.toml"), "--base-url", "https://improve.blue"], { encoding: "utf8" });

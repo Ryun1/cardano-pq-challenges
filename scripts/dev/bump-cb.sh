@@ -135,4 +135,4 @@ mv -f -- "$new" "$pin"
 echo "$tag: commit $sha${tag_object:+ (annotated tag object $tag_object)}"
 echo "$tag: created $created, published $published, author and uploader $BOT, immutable: $immutable"
 echo "cb.pin -> $version"
-echo "now run scripts/test/web-parity.sh --all"
+echo 'now run node --test "web/test/*.test.*" (golden pages and shape check), with the new cb on PATH'

@@ -1,0 +1,3 @@
+:root{--accent:#1d5fd6}
+@media screen and (prefers-color-scheme: dark){:root:not([data-theme=light]){--accent:#7fb0ff}}
+@media screen{:root[data-theme=dark]{--accent:#7fb0ff}}

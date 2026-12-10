@@ -150,13 +150,42 @@ each open challenge after the merge.
 The pages of improve.blue are built by `web/`, not by cb. `scripts/ci/site.sh`
 runs `cb feed` for the feeds and the data, then `node web/build.ts`, which
 writes the pages over them. A change to a page is a pull request here: edit
-`web/`, run `node --test "web/test/*.test.*"`, and open it.
+`web/`, run the tests with cb on `PATH`, and open it:
 
-`scripts/test/web-parity.sh` checks that `web/` writes the same bytes as the
-pinned cb. It must stay green until the retirement of that check. When you
-bump cb, run `scripts/test/web-parity.sh --all` and the shape check after
-`scripts/dev/bump-cb.sh` prints its reminder, and fix `web/` for whatever
-cb changed.
+    scripts/get-cb.sh
+    PATH="$PWD/.cb/bin:$PATH" node --test "web/test/*.test.*"
+
+Without cb on `PATH` the golden and shape tests skip (they say so, and pass), so a
+run without it checks nothing of the pages. CI sets `WEB_REQUIRE_CB=1`, which turns
+that skip into a failure; set it locally too if you want the same.
+
+The pages are checked by golden files, not by parity with cb. `web/test/golden.test.ts`
+builds the repository and the three fixtures of `scripts/dev/web-fixture.sh` (hostile,
+edge, private) from a pinned commit of this repository, so the goldens move only with
+`web/` or the pinned cb and not with the results landing on `main`. For each it runs
+the pinned `cb feed` (on `PATH`: `scripts/get-cb.sh`, then
+`PATH="$PWD/.cb/bin:$PATH"`) and `node web/build.ts`, and compares the files `web/` owns
+(of `assets/` only `accent.css` and `favicon.svg`, which are generated from
+`site.toml`; the rest is in review as `web/assets/`) with `web/test/golden/<name>/`.
+It also runs the link and structure checks of `web/test/links.ts` on every page, and
+the hostile build's raw-markup check. CI runs it in the web-golden job.
+
+A change to a page makes the golden test fail with a diff. When the change is the one
+intended, rewrite the goldens with
+
+    WEB_GOLDEN_UPDATE=1 PATH="$PWD/.cb/bin:$PATH" node --test web/test/golden.test.ts
+
+and review the diff of `web/test/golden/` in the pull request: it is the visual
+change. When you bump cb, `scripts/dev/bump-cb.sh` prints a reminder: run
+`node --test "web/test/*.test.*"` (with cb on `PATH`). A cb that changes the data
+`web/` reads shows up as golden diffs or as shape failures (`web/test/shape.test.ts`);
+fix `web/` for those. Bump the pinned commit (`PIN` in `golden.test.ts`, a commit of
+`main`) only when the fixtures should follow newer challenges or a change to
+`site.toml`, and regenerate the goldens in the same pull request.
+
+`scripts/test/web-parity.sh` (`--all`, or `--only GLOB`) still compares `web/`'s bytes
+with the pinned cb's pages. It is a local tool now, for seeing what a change moves
+against cb; nothing runs it, and it is expected to differ once the site diverges.
 
 ## More than one challenge
 
