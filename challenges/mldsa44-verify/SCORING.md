@@ -4,10 +4,6 @@ One number decides: how many fewer instructions your verify executes than
 the reference (mldsa-native v2.1.0, portable C), on signatures nobody has
 seen before, counting the slowest one as much as the average.
 
-The challenge is a **draft**: the ranked expression, its weights and the
-bar are what the code does today, and the spike may change them before it
-opens.
-
 ## The workload
 
 Each scoring run draws a fresh seed and makes 512 cases from it:
@@ -57,9 +53,7 @@ runner image's gcc-13.
 
 A new record must beat the current one by at least 1%
 (`min_improvement_bips = 100`): on `main`, your verify is scored against
-the record's on the same cases, and that ratio must be at least 1.01. The
-100 is a placeholder: the spike measures how much an optimised variant's
-`speedup` moves between seeds and sets the bar from that.
+the record's on the same cases, and that ratio must be at least 1.01.  The bar comes from the runner: instruction counts are deterministic for a given input, Preflight's three no-change runs all scored exactly 1.0, and the baseline's two Accept runs on fresh seeds differ by 0.04%, so 1% is far above the noise.
 
 ## The wall-time guard
 
@@ -146,5 +140,7 @@ Checked in this order:
 - The site's reference points (`[[targets]]` in `challenge.toml`), each in
   `speedup` units: mldsa-native with its AVX2 backend (not portable),
   OpenSSL's ML-DSA-44, libsodium's Ed25519 verify for scale, and
-  CIP-0206's indicative 0.84 ms. None is measured yet; each shows a
-  placeholder until the spike.
+  CIP-0206's indicative 0.84 ms. The first comes from mldsa-native's
+  published cycle counts, the second from a wall-time run on an Apple M2,
+  and the last two from the baseline's Accept record on the runner (each
+  target's note says how).

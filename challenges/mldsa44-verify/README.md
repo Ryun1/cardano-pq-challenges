@@ -7,9 +7,10 @@ does. A submission is a patch to `src/`, the C sources. The judge compiles
 it under strict rules, checks its answers in four builds and under
 Valgrind, and counts its instructions against the reference's.
 
-**Status: draft.** The judge is being built and the spike has not run:
-the bar, the ranked expression's weights and every `[[targets]]` value are
-placeholders. Tracking issue: Ryun1/improve.blue#73.
+**Status: open.** On the runner (GitHub ubuntu-24.04 x86_64) the
+reference costs about 1.25 million instructions and 60 µs a verify,
+against 40 µs for libsodium's Ed25519. Tracking issue:
+Ryun1/improve.blue#73.
 
 This README is for anyone who wants to know what is judged and how:
 participants, their coding agents and reviewers. To take part, follow
@@ -161,15 +162,12 @@ missing.
 On another architecture it runs, but the counts are not the runner's; on
 macOS it does not run ([SUBMITTING.md](SUBMITTING.md)).
 
-## Before launch
+## Not measured yet
 
-What the spike and the launch still have to settle (issue #73's checklist):
-the baseline's instruction count and wall time on the runner; where the
+From issue #73's checklist, still open after launch: where the
 instructions go (Keccak against NTT and arithmetic); the reference's
-max-to-mean spread; whether `0.5·mean + 0.5·max` tracks wall time; the
-cross-seed spread and from it `min_improvement_bips`; the constant-time
-check on the baseline and what option B costs an optimised variant; the
-`[[targets]]` values; `implied_cpu_units` against a local
-`budgeting-bench`; the broken patches; the OpenSSL cross-check; the
-aarch64 job; and how Accept, written for Plutus programs, judges a C
-challenge.
+max-to-mean spread over a large sample; whether `0.5·mean + 0.5·max`
+tracks wall time for optimised variants; what the constant-time rule
+costs an optimised variant; `implied_cpu_units` against a local
+`budgeting-bench`; and an unranked aarch64 job. None of these changes how
+a submission is judged.

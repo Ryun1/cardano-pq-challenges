@@ -1,8 +1,8 @@
 # Threat model
 
 Required before launch; reviewed in the PR that opens the challenge.
-Answer every question. "N/A" needs a reason. The challenge is a draft:
-what is planned and not yet built is marked **planned**.
+Answer every question. "N/A" needs a reason. What is not yet measured is
+marked **planned**.
 
 ## How could a wrong answer pass the verifier?
 
@@ -27,7 +27,7 @@ Partly. The interface is the C function a builtin would call through the FFI: ra
 
 ## What is the known bound or headroom?
 
-No lower bound is claimed; the spike measures the split. The reference spends its instructions in Keccak-f[1600] (ExpandA's SHAKE128, H(pk), μ, SampleInBall, the `w1` hash) and in the NTTs and arithmetic. **Planned (spike)**: the split, one hand optimisation in each part, the reference's max-to-mean spread over 100,000 salted inputs, and how much headroom the constant-time rule costs one optimised variant. The `[[targets]]` in `challenge.toml` (mldsa-native's AVX2 backend, OpenSSL ML-DSA-44, libsodium Ed25519, CIP-0206's 0.84 ms) all carry placeholder values until then.
+No lower bound is claimed, and the split is not measured yet. The reference spends its instructions in Keccak-f[1600] (ExpandA's SHAKE128, H(pk), μ, SampleInBall, the `w1` hash) and in the NTTs and arithmetic. **Planned**: the split, one hand optimisation in each part, the reference's max-to-mean spread over 100,000 salted inputs, and how much headroom the constant-time rule costs one optimised variant. The `[[targets]]` in `challenge.toml` (mldsa-native's AVX2 backend, OpenSSL ML-DSA-44, libsodium Ed25519, CIP-0206's 0.84 ms) all carry placeholder values until then.
 
 ## What does a large outlier (+100%) trigger?
 
