@@ -113,7 +113,7 @@ reference it runs) decides scores. A change:
   run (dispatch it) judges it with the new judge.
 
 Run `scripts/ci/check-challenges.sh` before the pull request (CI's
-challenges job runs it in three legs, `--shard 1/3` to `--shard 3/3`, each
+challenges job runs it in four legs, `--shard 1/4` to `--shard 4/4`, each
 with `--skip-preflight aiken-lms --skip-preflight
 plutus-ml-dsa-44`: the rehearsal's R01 runs aiken-lms's `cb preflight` in
 the same CI run, and plutus-ml-dsa-44's runs only in the Preflight
@@ -178,15 +178,16 @@ shared, or still written for one challenge:
   touches only its own `results.jsonl` and is rebuilt on the `main` it
   fetched, so neither is lost. A baseline record (`-f baseline=<slug>`)
   shares that challenge's group.
-- CI's challenges job checks every challenge's judge in three legs side by
-  side (`scripts/ci/check-challenges.sh --shard I/3 --skip-preflight
-  aiken-lms --skip-preflight plutus-ml-dsa-44`, I = 1, 2, 3). Leg I takes
-  the challenges at positions I-1, I+2, ... of `challenges/*/`, so a new
-  challenge always lands in some leg; with three challenges each leg has
-  one, and the job takes as long as the slowest judge (about 16 minutes on
-  2026-12-10), not the three in a row (36). Add a leg to the matrix when a
-  fourth challenge would make a leg check two slow judges. The docs test
-  runs in a job of its own. It skips aiken-lms's `cb preflight`, which the
+- CI's challenges job checks every challenge's judge in four legs side by
+  side (`scripts/ci/check-challenges.sh --shard I/4 --skip-preflight
+  aiken-lms --skip-preflight plutus-ml-dsa-44`, I = 1 to 4). Leg I takes
+  the challenges at positions I-1, I+3, ... of `challenges/*/`, so a new
+  challenge always lands in some leg; with four challenges each leg has
+  one, and the job takes as long as the slowest judge (about 17 minutes on
+  2026-12-11), not all of them in a row. With three legs, mldsa44-verify's
+  arrival put aiken-lms and plutus-slh-dsa in one leg (21 minutes): add a
+  leg to the matrix whenever a new challenge would make a leg check two
+  slow judges. The docs test runs in a job of its own. It skips aiken-lms's `cb preflight`, which the
   rehearsal's R01 runs in the same CI run, and plutus-ml-dsa-44's,
   which takes about 37 minutes on a laptop: it runs only in the Preflight
   workflow, so dispatch Preflight for plutus-ml-dsa-44 after any change to
