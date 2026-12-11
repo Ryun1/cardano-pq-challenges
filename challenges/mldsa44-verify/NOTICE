@@ -2,21 +2,35 @@ mldsa44-verify
 Licensed under the Apache License, Version 2.0 (the repository's LICENSE),
 except as stated below.
 
-baseline/src/mldsa_native/ and reference/src/mldsa_native/
+baseline/src/mldsa_native/, baseline/src/x86_64/, baseline/src/aarch64/,
+and the same paths under reference/src/
   mldsa-native v2.1.0, https://github.com/pq-code-package/mldsa-native,
   commit c9999d77599a9f0f0281ad745ad59a83f177b22c. A fork of the public
   domain Dilithium reference implementation (pq-crystals/dilithium).
   Licensed under Apache-2.0 OR ISC OR MIT; each file states its own
-  SPDX-License-Identifier. The full licence text is in
-  baseline/src/mldsa_native/LICENSE.
-  Trimmed to the ML-DSA-44 verify path with the portable C backend by
-  judge/vendor/trim-mldsa-native.py: mldsa/src/ without native/, debug.c
-  and ct.c, with the edits that script lists (each must match exactly once)
-  and a new mldsa_native_config.h. The script is the record of every change.
+  SPDX-License-Identifier, and the file headers are kept verbatim. The full
+  licence text is in baseline/src/mldsa_native/LICENSE.
+  Copyright (c) The mldsa-native project authors; Copyright (c) The
+  mlkem-native project authors. In the aarch64 backend's assembly also:
+  Copyright (c) 2021-2022 Arm Limited; Copyright (c) 2022 Arm Limited;
+  Copyright (c) 2022 Hanno Becker; Copyright (c) 2022 Matthias Kannwischer;
+  Copyright (c) 2023 Amin Abdulrahman, Matthias Kannwischer. The LICENSE
+  file also names Copyright (c) 2020 Dougall Johnson.
+  src/mldsa_native/: the portable C backend (mldsa/src/ without native/,
+  debug.c and ct.c). src/x86_64/: the x86_64 AVX2 backend, several of whose
+  .S files are, per their headers, derived from the public domain AVX2
+  Dilithium implementation. src/aarch64/: the AArch64 backend (ARMv8.0
+  AdvSIMD; the SHA3-extension Keccak dropped).
+  Trimmed to the ML-DSA-44 verify path by judge/vendor/trim-mldsa-native.py,
+  with the edits that script lists (each must match exactly once), the
+  backend wiring moved from common.h into each directory's backend.h, and
+  a new mldsa_native_config.h. The script is the record of every change.
 
-baseline/src/pqverify.c, reference/src/pqverify.c
-  The mldsa44_verify entry point over mld_sign_verify, written for this
-  challenge. Apache-2.0 OR ISC OR MIT.
+baseline/src/pqverify.c, baseline/src/x86_64/verify.c,
+baseline/src/aarch64/verify.c, baseline/src/x86_64/backend.h,
+baseline/src/aarch64/backend.h, and their copies under reference/src/
+  The entry points over mld_sign_verify and the backend wiring, written for
+  this challenge. Apache-2.0 OR ISC OR MIT.
 
 judge/harness/src/mldsa.rs, judge/harness/src/mldsa/fips.rs
   The ML-DSA-44 case generator of plutus-ml-dsa-44 (this repository),
@@ -30,4 +44,5 @@ vectors/
   commit c0cfeee0654850a5f407628a00381e6e685227cd,
   testvectors_v1/mldsa_44_verify_test.json), Apache-2.0. Modified: trimmed
   to fifteen cases by vectors/extract.py, which with vectors/SOURCE.md
-  records the change, the provenance and the checksums.
+  records the change, the provenance and the checksums. Wycheproof ships
+  no NOTICE file at that commit (checked 2026-12-11).

@@ -1,1 +1,3 @@
-C verify kit v0 (judge/ckit + judge/c), in this repository, not embedded in cb; cb 0.6.3 knows only the rust and uplc kits, so challenge.toml names no kit
+C verify kit v1 (judge/ckit + judge/c), in this repository, not embedded in cb; cb 0.6.3 knows only the rust and uplc kits, so challenge.toml names no kit.
+v1 (mldsa44-verify v2, 2026-12): architecture directories src/x86_64/ and src/aarch64/ with .S units and intrinsics headers, the machine-code allowlist (machine.rs), cross-compiles, optional native entries <symbol>_<arch> and the driver's portable/native paths with its ISA check, layout phases (four scored runners), paired wall time as the score (guard.rs: Formula, per-case median then mean, geometric mean of block ratios, within-phase spread), fixed 3,764-byte cases with no length prefix.
+v0 (mldsa44-verify v1): portable C99 only, Callgrind instructions ranked, a wall-time guard.
