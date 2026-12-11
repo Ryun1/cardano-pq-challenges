@@ -2,12 +2,16 @@
 # Preflight cross-check: OpenSSL >= 3.5's ML-DSA-44 (pure, empty context) must
 # agree with every case's `expect`, over many seeds.
 #
-#   judge/crosscheck/openssl-check.sh [--seeds A-B] [--kinds verify,workload]
+#   judge/crosscheck/openssl-check.sh [--seeds A-B]
+#                                     [--kinds verify,workload,differential]
 #                                     [--jobs N] [--openssl PREFIX]
 #
-# Defaults: seeds 1-165, both kinds (608 cases a seed: 96 verify + 512
-# workload, so 100,320 cases), jobs = CPU count. The cases come from
-# `judge/bin/cases` (or judge/target/release/cases, built with
+# Defaults: seeds 1-165, kinds verify and workload (614 cases a seed: 102
+# verify + 512 workload, so 101,310 cases), jobs = CPU count. The kind
+# `differential` adds verify's differential set, 10,031 cases a seed (about
+# 4 s a seed to generate): ask for it with a shorter seed range, e.g.
+# `--seeds 1-3 --kinds differential`. All messages are 32 bytes. The cases
+# come from `judge/bin/cases` (or judge/target/release/cases, built with
 # `cargo build --release -p harness --bin cases` if neither exists); the
 # verdicts from openssl-verify.c, built here against PREFIX (default: the
 # first of $OPENSSL_PREFIX, Homebrew's openssl@4 / openssl@3.5 / openssl@3,
@@ -32,7 +36,7 @@ while [ $# -gt 0 ]; do
     --kinds) kinds=$2; shift 2 ;;
     --jobs) jobs=$2; shift 2 ;;
     --openssl) prefix=$2; shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1 (see --help)" ;;
   esac
 done
@@ -42,7 +46,10 @@ case $seeds in
 esac
 [[ $lo =~ ^[0-9]+$ && $hi =~ ^[0-9]+$ && $lo -le $hi ]] || die "--seeds wants A-B or A, got $seeds"
 for k in ${kinds//,/ }; do
-  [ "$k" = verify ] || [ "$k" = workload ] || die "--kinds: verify and/or workload, got $k"
+  case $k in
+    verify|workload|differential) ;;
+    *) die "--kinds: any of verify, workload, differential, got $k" ;;
+  esac
 done
 
 # OpenSSL: headers and libcrypto of one installation.
