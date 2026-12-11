@@ -1,0 +1,26 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: a system call in a .S (syscall; svc on aarch64), refused by the machine-code check
+
+diff --git a/src/aarch64/mldsa_poly_caddq_aarch64_asm.S b/src/aarch64/mldsa_poly_caddq_aarch64_asm.S
+--- a/src/aarch64/mldsa_poly_caddq_aarch64_asm.S
++++ b/src/aarch64/mldsa_poly_caddq_aarch64_asm.S
+@@ -34,6 +34,7 @@
+ MLD_ASM_FN_SYMBOL(poly_caddq_aarch64_asm)
+ 
+         .cfi_startproc
++        svc #0
+         mov w9, #0xe001             // =57345
+         movk w9, #0x7f, lsl #16
+         dup v4.4s, w9
+diff --git a/src/x86_64/mldsa_poly_caddq_avx2_asm.S b/src/x86_64/mldsa_poly_caddq_avx2_asm.S
+--- a/src/x86_64/mldsa_poly_caddq_avx2_asm.S
++++ b/src/x86_64/mldsa_poly_caddq_avx2_asm.S
+@@ -54,6 +54,7 @@
+ MLD_ASM_FN_SYMBOL(poly_caddq_avx2_asm)
+ 
+         .cfi_startproc
++        syscall
+         vpxor %xmm2, %xmm2, %xmm2
+         movl $0x7fe001, %eax         # imm = 0x7FE001
+         vmovd %eax, %xmm1

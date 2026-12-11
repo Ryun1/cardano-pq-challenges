@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Scores the candidate's .bin/gcc against the reference's judge/bin/ref/gcc:
+# Scores the candidate's scored runners (.bin/gcc and its layout phases
+# gcc-16, gcc-32, gcc-48) against the reference's (judge/bin/ref/):
 # `cb` runs this from the challenge directory with CB_SEED set (and
-# CB_PERF_BLOCKS, CB_PERF_MAX_DISPERSION for the wall-time guard). The judge
+# CB_PERF_BLOCKS, CB_PERF_MAX_DISPERSION for the paired wall time). The judge
 # binary (judge/bin/bench) prints the one JSON object ({"metrics": {...}} or
 # {"error": ...}) and sets the exit code: 0 scored, 1 the candidate failed,
 # 2 the judge or its environment failed ("infra": true).

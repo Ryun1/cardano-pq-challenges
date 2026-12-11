@@ -1015,6 +1015,10 @@ pub fn x86_problem(insn: &Insn) -> Option<String> {
                     "`{text}`: an fs/gs segment override (the thread pointer)"
                 ))
             }
+            // gcc's -fcf-protection (Ubuntu's default) marks a switch's
+            // jump-table jump `notrack jmp reg`: an ignored prefix (0x3e) on
+            // an indirect jump or call, nothing else.
+            "notrack" if prefixes.len() == 1 && matches!(m, "jmp" | "call") => {}
             "notrack" | "bnd" => return Some(format!("`{text}`: a CET/MPX prefix")),
             "{evex}" => return Some(format!("`{text}`: EVEX encoding (AVX-512)")),
             _ => {}
@@ -1227,6 +1231,7 @@ Disassembly of section .text:
   3c:\t66 48 0f 38 f6 c1                               \tadcx   rax,rcx
   42:\te8 00 00 00 00                                  \tcall   47 <pqv_fx_copy32+0x47>
   47:\tc5 fc c2 c1 01                                  \tvcmpltps ymm0,ymm0,ymm1
+  4c:\t3e ff e0                                        \tnotrack jmp rax
 ";
 
     fn mk(text: &str) -> String {
@@ -1284,6 +1289,11 @@ Disassembly of section .text:
                 "lock prefix",
             ),
             ("ff                   \t(bad)", "undecodable"),
+            ("f2 ff e0             \tbnd jmp rax", "CET/MPX prefix"),
+            (
+                "3e 8b 07             \tnotrack mov eax,DWORD PTR [rdi]",
+                "CET/MPX prefix",
+            ),
             ("9c                   \tpushf", "flags-register"),
             (
                 "c4 e2 75 a8 c2       \tvfmadd213ps ymm0,ymm1,ymm2",

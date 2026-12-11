@@ -223,7 +223,10 @@ static const char *isa_missing(void)
     return missing;
   }
   __cpuid_count(7, 0, a, b, c, d);
-  need7 = bit_AVX2 | bit_BMI | bit_BMI2 | (RUNNING_ON_VALGRIND ? 0u : (unsigned)bit_ADX);
+  /* PQV_TEST_NO_ADX=1: for testing on a machine without ADX (Rosetta);
+   * the judge's wrappers never set it. */
+  need7 = bit_AVX2 | bit_BMI | bit_BMI2 |
+          (RUNNING_ON_VALGRIND || getenv("PQV_TEST_NO_ADX") != NULL ? 0u : (unsigned)bit_ADX);
   if (!(b & bit_AVX2))
   {
     strcat(missing, " AVX2");

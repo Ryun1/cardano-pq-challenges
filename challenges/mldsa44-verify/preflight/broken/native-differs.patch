@@ -1,0 +1,30 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: broken: the native path ignores the low bit of msg[0] (the portable path is right; the differential catches it)
+
+diff --git a/src/aarch64/verify.c b/src/aarch64/verify.c
+--- a/src/aarch64/verify.c
++++ b/src/aarch64/verify.c
+@@ -28,5 +28,8 @@
+                           const uint8_t sig[2420])
+ {
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+-  return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
++  uint8_t m[32];
++  memcpy(m, msg, 32);
++  m[0] &= 0xfe;
++  return mld_sign_verify(sig, m, 32, NULL, 0, pk, NULL) == 0;
+ }
+diff --git a/src/x86_64/verify.c b/src/x86_64/verify.c
+--- a/src/x86_64/verify.c
++++ b/src/x86_64/verify.c
+@@ -27,5 +27,8 @@
+                          const uint8_t sig[2420])
+ {
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+-  return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
++  uint8_t m[32];
++  memcpy(m, msg, 32);
++  m[0] &= 0xfe;
++  return mld_sign_verify(sig, m, 32, NULL, 0, pk, NULL) == 0;
+ }

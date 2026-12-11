@@ -2,7 +2,8 @@
 # Builds the frozen judge once per source hash into a shared cache and
 # installs it in judge/bin/: the Rust binaries (cbuild, verify, bench, cases),
 # the Ed25519 calibration timer (ed25519-time, against libsodium) and the
-# reference's four runners (judge/bin/ref/{gcc,clang,asan,ct}, built from
+# reference's runners (judge/bin/ref/{gcc,clang,asan,ct} and the scored
+# runner's other layout phases gcc-16, gcc-32, gcc-48, built from
 # reference/src by cbuild). Nothing from candidate/ is built here.
 #
 # stdout: exactly one JSON object,
@@ -19,7 +20,7 @@ exec 3>&1 1>&2 # fd 3 is the only way to stdout
 start=$(date +%s)
 BINS="cbuild verify bench cases"
 EXTRA="ed25519-time"
-RUNNERS="gcc clang asan ct"
+RUNNERS="gcc clang asan ct gcc-16 gcc-32 gcc-48" # ckit::toolchain::outputs
 tmp=""
 
 json_str() { # a shell string as a JSON string literal

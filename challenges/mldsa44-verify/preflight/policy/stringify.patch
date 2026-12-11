@@ -3,10 +3,9 @@ Builds-on: baseline
 Summary: broken: a branch on pk[0] hidden from the ct build by stringifying PQV_DECLASSIFY
 
 diff --git a/src/pqverify.c b/src/pqverify.c
-index 0cfed41..4bd144e 100644
 --- a/src/pqverify.c
 +++ b/src/pqverify.c
-@@ -5,6 +5,8 @@
+@@ -6,6 +6,8 @@
   * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
   */
  #include "pqverify.h"
@@ -15,10 +14,10 @@ index 0cfed41..4bd144e 100644
  
  #include "mldsa_native/src/common.h"
  #include "mldsa_native/src/packing.c"
-@@ -21,6 +23,17 @@ int mldsa44_verify(const uint8_t pk[1312], const uint8_t *msg, size_t msglen,
+@@ -21,6 +23,17 @@
+ int mldsa44_verify(const uint8_t pk[1312], const uint8_t msg[32],
                     const uint8_t sig[2420])
  {
-   static const uint8_t empty[1] = {0};
 +  /* The scored build expands PQV_DECLASSIFY to "((void)(0), (void)(0))"
 +   * (23 bytes with the NUL), the ct build to "pqv_declassify((0), (0))". */
 +  if (sizeof(PQV_XSTR(PQV_DECLASSIFY(0, 0))) < 24)
@@ -31,5 +30,5 @@ index 0cfed41..4bd144e 100644
 +    (void)n;
 +  }
    /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
-   return mld_sign_verify(sig, msg != NULL ? msg : empty, msglen, NULL, 0, pk,
-                          NULL) == 0;
+   return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
+ }

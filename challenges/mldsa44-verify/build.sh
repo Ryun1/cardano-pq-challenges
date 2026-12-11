@@ -2,16 +2,20 @@
 # Builds the candidate: the only step that compiles submission code. `cb`
 # runs it from the workspace after setup.sh, with candidate/ holding the
 # patched copy of baseline/. judge/bin/cbuild checks candidate/src against
-# the source policy (RULES.md) before compiling anything, then builds the
-# four runners .bin/gcc, .bin/clang, .bin/asan and .bin/ct (each: the
-# preprocessed scan, the compile with the pinned compiler and flags, the
-# object checks, the link with the frozen judge/c/runner.c).
+# the source policy (RULES.md) before compiling anything, cross-compiles the
+# architecture directories (src/x86_64/, src/aarch64/) for cardano-node's
+# platforms, then builds the runners .bin/gcc, .bin/clang, .bin/asan and
+# .bin/ct (each: the preprocessed scan, the compile with the pinned compiler
+# and flags, the object and machine-code checks, the link with the frozen
+# judge/c/runner.c), and the scored runner at its other code-layout phases,
+# .bin/gcc-16, .bin/gcc-32 and .bin/gcc-48.
 #
 # In CI this runs in the build sandbox: the workspace is read-only except
-# those four files, which cb creates beforehand and cbuild overwrites in
+# those seven files, which cb creates beforehand and cbuild overwrites in
 # place (never replaced or renamed). Scratch work goes to $TMPDIR (or /tmp).
 #
-# stdout: cbuild's one JSON line, {"ok": true, "declassify": [...]} or
+# stdout: cbuild's one JSON line, {"ok": true, "declassify": [...],
+# "native": ...} or
 # {"ok": false, "detail": "..."}; exit 0 built, 1 refused or failed, 2 the
 # judge itself failed (a panic: {"ok": false, "infra": true, ...}). cb 0.6.3
 # reads only the build's exit status, so it counts 2 as a failed build too.

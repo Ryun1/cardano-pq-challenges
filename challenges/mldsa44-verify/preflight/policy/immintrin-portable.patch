@@ -1,0 +1,15 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: an intrinsics header in the portable part (only src/x86_64/ may include immintrin.h)
+
+diff --git a/src/pqverify.c b/src/pqverify.c
+--- a/src/pqverify.c
++++ b/src/pqverify.c
+@@ -6,6 +6,7 @@
+  * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
+  */
+ #include "pqverify.h"
++#include <immintrin.h>
+ 
+ #include "mldsa_native/src/common.h"
+ #include "mldsa_native/src/packing.c"

@@ -1,0 +1,13 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: a .S file outside the architecture directories
+
+diff --git a/src/mldsa_native/src/extra.S b/src/mldsa_native/src/extra.S
+new file mode 100644
+--- /dev/null
++++ b/src/mldsa_native/src/extra.S
+@@ -0,0 +1,4 @@
++	.text
++	.globl pqv_extra
++pqv_extra:
++	ret

@@ -1,0 +1,26 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: inline asm in an architecture directory's .c (only .S may hold assembly)
+
+diff --git a/src/aarch64/verify.c b/src/aarch64/verify.c
+--- a/src/aarch64/verify.c
++++ b/src/aarch64/verify.c
+@@ -27,6 +27,7 @@
+ int mldsa44_verify_aarch64(const uint8_t pk[1312], const uint8_t msg[32],
+                           const uint8_t sig[2420])
+ {
++  __asm__ volatile("");
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+   return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
+ }
+diff --git a/src/x86_64/verify.c b/src/x86_64/verify.c
+--- a/src/x86_64/verify.c
++++ b/src/x86_64/verify.c
+@@ -26,6 +26,7 @@
+ int mldsa44_verify_x86_64(const uint8_t pk[1312], const uint8_t msg[32],
+                          const uint8_t sig[2420])
+ {
++  __asm__ volatile("");
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+   return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
+ }

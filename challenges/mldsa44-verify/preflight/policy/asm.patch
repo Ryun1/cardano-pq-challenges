@@ -1,15 +1,15 @@
 Challenge: mldsa44-verify
 Builds-on: baseline
-Summary: broken: one __asm__ statement (refused by the source policy)
+Summary: policy: one __asm__ statement in a portable .c (refused by the source policy)
 
 diff --git a/src/pqverify.c b/src/pqverify.c
 --- a/src/pqverify.c
 +++ b/src/pqverify.c
 @@ -21,6 +21,7 @@
+ int mldsa44_verify(const uint8_t pk[1312], const uint8_t msg[32],
                     const uint8_t sig[2420])
  {
-   static const uint8_t empty[1] = {0};
 +  __asm__ volatile("");
    /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
-   return mld_sign_verify(sig, msg != NULL ? msg : empty, msglen, NULL, 0, pk,
-                          NULL) == 0;
+   return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
+ }

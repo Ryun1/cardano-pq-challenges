@@ -312,6 +312,24 @@ pub fn same_code(scans: &[(&str, Scan)], report: &policy::Report) -> Result<(), 
     }
 }
 
+/// `a/../b/c.h:3` as `b/c.h:3`: a path inside the tree with `.` and `..`
+/// collapsed (an architecture unit includes the portable files as
+/// `../mldsa_native/...`), so a site or token is named the same from every
+/// unit.
+pub fn collapse(p: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for c in p.split('/') {
+        match c {
+            "." | "" => {}
+            ".." if parts.last().is_some_and(|l| *l != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(c),
+        }
+    }
+    parts.join("/")
+}
+
 /// The preprocessed pass of one unit's `cc -E` output `text`.
 fn scan_text(u: &Unit, text: &str, inside: &dyn Fn(&str) -> bool) -> Vec<String> {
     let name = s(&u.rel);
@@ -350,11 +368,16 @@ pub fn scan_build(
                         .into_iter()
                         .map(|p| format!("{r}: {}", p.replace(&prefix, ""))),
                 );
-                sites.extend(policy::declassify_sites(&text, inside, &prefix));
+                for site in policy::declassify_sites(&text, inside, &prefix) {
+                    let site = collapse(&site);
+                    if !sites.contains(&site) {
+                        sites.push(site);
+                    }
+                }
                 let mut t = policy::normalise_declassify(&policy::tree_tokens(&text, inside));
                 for tok in &mut t {
                     if let Some(rel) = tok.file.strip_prefix(&prefix) {
-                        tok.file = rel.to_string();
+                        tok.file = collapse(rel);
                     }
                 }
                 tokens.push(t);
@@ -997,6 +1020,16 @@ mod tests {
         // A local (static) symbol of that name is not an entry.
         let local = vec![(sym.to_string(), "t".to_string(), 0u64)];
         assert!(entry_symbols(sym, p, x, &local).is_empty());
+    }
+
+    #[test]
+    fn collapsed_paths() {
+        assert_eq!(
+            collapse("x86_64/../mldsa_native/src/sign.c:1308"),
+            "mldsa_native/src/sign.c:1308"
+        );
+        assert_eq!(collapse("./a/./b.h"), "a/b.h");
+        assert_eq!(collapse("../x.h"), "../x.h");
     }
 
     #[test]
