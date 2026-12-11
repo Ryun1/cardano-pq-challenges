@@ -1,0 +1,11 @@
+[package]
+name = "ckit"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+# The C verify kit: source policy, pinned compilers, object checks, the runner
+# protocol, sanitizer / memcheck / constant-time / stack passes, Callgrind
+# per-call counts and the paired wall-time guard. Scheme-agnostic: a
+# challenge supplies its cases and its symbol (see README.md).
+[dependencies]

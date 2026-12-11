@@ -1,0 +1,101 @@
+//! `bench/run`: instructions rank, paired wall time guards.
+//!
+//! On the seed's 512-case workload (`cases::workload`), Callgrind counts the
+//! instructions of each call (the measured frame `pqv_measured`) for the
+//! reference and the candidate (both gcc builds). Per side
+//! `cost = 0.5 * mean + 0.5 * max`, and `speedup = cost_ref / cost_cand`
+//! ranks (SCORING.md). The candidate's answers on the workload must be right.
+//! Reported, never ranked: means and maxima, the per-byte slope of the
+//! candidate on 32- against 4,128-byte messages, and the paired wall-time
+//! guard (mirrored blocks; `regressed` rejects, `unstable` is an infra
+//! failure). Prints {"metrics": {...}}.
+use ckit::runner::{self, Fail};
+use ckit::{guard, toolchain};
+use harness::cases::{self, MlDsaCase};
+use harness::judge::{self, bench_error};
+use std::path::Path;
+
+fn counts(exe: &Path, cases: &[MlDsaCase], tag: &str, side: &str) -> Vec<u64> {
+    let bytes = runner::encode(&cases.iter().map(MlDsaCase::input).collect::<Vec<_>>());
+    let work = judge::scratch(tag);
+    let r = runner::callgrind(exe, &bytes, cases.len(), &work, judge::VALGRIND_LIMIT);
+    let _ = std::fs::remove_dir_all(&work);
+    match r {
+        Ok(v) => v,
+        Err(Fail::Candidate(e)) if side == "candidate" => bench_error(false, &format!("callgrind: {e}")),
+        Err(e) => bench_error(true, &format!("callgrind ({side}): {}", e.text())),
+    }
+}
+
+fn mean(v: &[u64]) -> f64 {
+    v.iter().map(|&x| x as f64).sum::<f64>() / v.len() as f64
+}
+
+fn main() {
+    let root = std::env::current_dir().expect("cwd");
+    let seed = judge::seed();
+    let blocks: usize = judge::env_or("CB_PERF_BLOCKS", 4);
+    let max_dispersion: f64 = judge::env_or("CB_PERF_MAX_DISPERSION", 0.08);
+    let reference = root.join(judge::REFERENCE_BIN).join("gcc");
+    let candidate = root.join(judge::CANDIDATE_BIN).join("gcc");
+
+    let work = cases::workload(seed);
+    let bytes = runner::encode(&work.iter().map(MlDsaCase::input).collect::<Vec<_>>());
+    // Right answers first (a fast native run): a wrong verifier is not scored.
+    match runner::check(&candidate, &bytes, work.len(), &root, judge::NATIVE_LIMIT) {
+        Ok(c) => {
+            if let Some((i, (case, got))) =
+                work.iter().zip(&c.answers).enumerate().find(|(_, (k, &g))| g != k.expect as i64)
+            {
+                bench_error(
+                    false,
+                    &format!("workload[{i}] ({}): returned {got}, expected {}", case.what, case.expect as i64),
+                );
+            }
+        }
+        Err(Fail::Candidate(e)) => bench_error(false, &format!("workload: {e}")),
+        Err(Fail::Infra(e)) => bench_error(true, &format!("workload: {e}")),
+    }
+
+    let ir = counts(&reference, &work, "cg-ref", "reference");
+    let ic = counts(&candidate, &work, "cg-cand", "candidate");
+    let (mean_r, max_r) = (mean(&ir), *ir.iter().max().unwrap() as f64);
+    let (mean_c, max_c) = (mean(&ic), *ic.iter().max().unwrap() as f64);
+    let cost_r = 0.5 * mean_r + 0.5 * max_r;
+    let cost_c = 0.5 * mean_c + 0.5 * max_c;
+    let speedup = cost_r / cost_c;
+
+    let slope = cases::slope_cases(seed);
+    let sc = counts(&candidate, &slope, "cg-slope", "candidate");
+    let half = cases::SLOPE_CASES;
+    let slope_per_byte =
+        (mean(&sc[half..]) - mean(&sc[..half])) / (cases::SLOPE_LONG - cases::SLOPE_SHORT) as f64;
+
+    let g = match guard::guard(&reference, &candidate, &bytes, blocks, 21, &root, judge::NATIVE_LIMIT) {
+        Ok(g) => g,
+        Err(Fail::Candidate(e)) => bench_error(false, &format!("wall time: {e}")),
+        Err(Fail::Infra(e)) => bench_error(true, &format!("wall time: {e}")),
+    };
+    let verdict = g.verdict(max_dispersion);
+    let per_verify_us = g.ns_candidate / work.len() as f64 / 1000.0;
+    let ref_per_verify_us = g.ns_reference / work.len() as f64 / 1000.0;
+    let tools: Vec<String> = toolchain::versions().iter().map(|v| judge::json_str(v)).collect();
+
+    println!(
+        "{{\"metrics\": {{\"speedup\": {speedup:.6}, \
+         \"cost_instr\": {cost_c:.1}, \"reference_cost_instr\": {cost_r:.1}, \
+         \"mean_instr\": {mean_c:.1}, \"max_instr\": {max_c}, \
+         \"reference_mean_instr\": {mean_r:.1}, \"reference_max_instr\": {max_r}, \
+         \"slope_instr_per_byte\": {slope_per_byte:.3}, \
+         \"wall_speedup\": {:.4}, \"wall_rel_mad_candidate\": {:.4}, \"wall_rel_mad_reference\": {:.4}, \
+         \"wall_cross_block\": {:.4}, \"guard\": \"{verdict}\", \
+         \"wall_us_per_verify\": {per_verify_us:.2}, \"reference_wall_us_per_verify\": {ref_per_verify_us:.2}, \
+         \"n\": {}, \"tools\": [{}]}}}}",
+        g.speedup,
+        g.rel_mad_candidate,
+        g.rel_mad_reference,
+        g.cross_block,
+        work.len(),
+        tools.join(", ")
+    );
+}
