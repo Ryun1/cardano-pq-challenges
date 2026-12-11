@@ -15,17 +15,20 @@ release can embed it as `kits/c`.
 
 | Module | What it does |
 |---|---|
-| `policy` | The source policy, before anything compiles: the source pass (files, directives, includes, trigraphs, build-detection names) and the preprocessed pass on `cc -E` output (refused tokens, the `__builtin_*` and `__attribute__` allowlists), with the list of `PQV_DECLASSIFY` uses. Unit-tested. |
-| `toolchain` | The pins (gcc-13, clang-18, binutils), the frozen flags, the four builds (`gcc`, `clang`, `asan`, `ct`), the object checks (no writable data or constructors, no call outside `memcpy` `memset` `memmove` `memcmp`, the symbol defined, only it exported) and the link with the driver. Writes each runner by copying over its output file, as cb's build sandbox requires. |
-| `runner` | The driver protocol: case encoding, `check` runs, memcheck, the constant-time run, Callgrind per-call counts over `pqv_measured`, `time` runs; failures split into the candidate's and the infrastructure's. |
-| `guard` | The paired wall-time guard: mirrored BCCB/CBBC blocks, rel-MAD, cross-block spread, `pass` / `regressed` / `unstable`. |
+| `policy` | The source policy, before anything compiles: the source pass (files, no file named like the interface header, directives, includes, trigraphs and the `%:` digraph, build-detection names, `__has_include`) and the preprocessed pass on `cc -E` output (refused tokens, the `__builtin_*` and `__attribute__` allowlists), the tree's tokens for the same-code check (with `PQV_DECLASSIFY`'s two expansions made one), with the list of `PQV_DECLASSIFY` uses. Unit-tested. |
+| `toolchain` | The pins (gcc-13, clang-18, binutils), the frozen flags (stack-clash protection pinned), the four builds (`gcc`, `clang`, `asan`, `ct`), the same-code check (the `gcc`, `asan` and `ct` builds preprocess the tree to the same tokens), the object checks (no writable data or constructors, no call outside `memcpy` `memset` `memmove` `memcmp` and libgcc's popcount helpers, the symbol defined, only it exported) and the link with the driver (the `gcc` driver with `-DPQV_STACK_LIMIT`, its `pqv_measured` checked unrenamed). Writes each runner by copying over its output file, as cb's build sandbox requires. |
+| `runner` | The driver protocol: case encoding, `check` runs, memcheck, the constant-time run, Callgrind per-call counts over `pqv_measured`, `time` runs; failures split into the candidate's and the infrastructure's (the driver's own failure exit, 70, is infrastructure). |
+| `guard` | The paired wall-time guard: mirrored BCCB/CBBC blocks, rel-MAD, cross-block spread, `pass` / `regressed` (more than 8% slower, `MAX_SLOWDOWN`) / `unstable`; a failed reference run is infrastructure. |
 | `proc` | Running a tool with stdin, a time limit and captured output. |
 
 `judge/c/` (frozen C):
 
 - `runner.c`, the driver: reads cases from stdin, copies each input into a
   buffer of exactly its length, `run check` (answers and the stack
-  high-water mark on a painted 1 MiB thread stack) and `run time <reps>`;
+  high-water mark on a painted 1 MiB thread stack; built with
+  `-DPQV_STACK_LIMIT=<bytes>`, the stack below the limit is an
+  inaccessible guard and reaching it exits 3) and `run time <reps>`; its
+  own failures exit 70;
   every call goes through `pqv_measured`, the frame Callgrind measures; in
   the `ct` build it marks the inputs undefined before each call and the
   result defined after, and defines `pqv_declassify`.
@@ -52,15 +55,17 @@ challenge's `RULES.md`; copy it with the kit.
    with every expectation at run time.
 4. **The binaries.** `cbuild` (the policy and `build_runners`), `verify`
    (the reference first, then the four builds, memcheck, the constant-time
-   check and the stack limit) and `bench` (Callgrind on both sides, the
-   ranked expression, the guard, the reported metrics). This challenge's
-   are in `judge/harness/src/bin/`; most of each is generic.
+   check and the stack limit) and `bench` (the reference's answers, then
+   the candidate's, Callgrind on both sides, the ranked expression, the
+   guard, the reported metrics). Each installs a panic hook first
+   (`judge::on_panic`: a panic prints the infra object and exits 2). This
+   challenge's are in `judge/harness/src/bin/`; most of each is generic.
 5. **The challenge's files.** `baseline/` and `reference/`, `setup.sh`
    (builds the judge and the reference's runners), `build.sh`,
    `verifier/run`, `bench/run`, and in `challenge.toml` a `[build_sandbox]`
    with the four runners as `outputs`.
-6. **Its limits.** The stack limit (`STACK_LIMIT`, 64 KiB here) and the
-   time limits per runner invocation (`NATIVE_LIMIT`, `VALGRIND_LIMIT`),
+6. **Its limits.** The stack limit (`STACK_LIMIT`, 64 KiB here, passed to
+   the kit as `Kit::stack_limit`) and the time limits per runner invocation (`NATIVE_LIMIT`, `VALGRIND_LIMIT`),
    sized for the scheme.
 
 Scheme-specific decisions stay with the challenge: which data-dependent

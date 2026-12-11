@@ -32,12 +32,64 @@ pub fn kit(root: &Path) -> (PathBuf, PathBuf) {
     (root.join(INCLUDE), root.join(RUNNER_C))
 }
 
-/// CB_SEED (cb sets it); 1 if unset, for runs by hand.
-pub fn seed() -> u64 {
-    std::env::var("CB_SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1)
+/// CB_SEED (cb sets it): 1 if it is not set (a run by hand); an error (the
+/// caller's infra failure) if it is set but not a u64, so that a garbled
+/// seed is never silently replaced by seed 1.
+pub fn seed() -> Result<u64, String> {
+    parse_seed(std::env::var_os("CB_SEED").map(|v| v.to_string_lossy().into_owned()))
+}
+
+pub fn parse_seed(v: Option<String>) -> Result<u64, String> {
+    match v {
+        None => Ok(1),
+        Some(s) => s.parse().map_err(|_| {
+            format!("CB_SEED is set but is not a seed (an unsigned 64-bit integer): {s:?}")
+        }),
+    }
+}
+
+/// Which JSON object a binary prints when it fails.
+#[derive(Clone, Copy)]
+pub enum Shape {
+    /// verify and cbuild: `{"ok": false, "infra": true, "detail": ...}`.
+    Verdict,
+    /// bench: `{"error": ..., "infra": true}`.
+    Bench,
+}
+
+/// The infra object of `shape` for a panic with message `msg`.
+pub fn panic_json(shape: Shape, msg: &str) -> String {
+    let detail = json_str(&format!("the judge panicked (a judge bug): {msg}"));
+    match shape {
+        Shape::Verdict => format!("{{\"ok\": false, \"infra\": true, \"detail\": {detail}}}"),
+        Shape::Bench => format!("{{\"error\": {detail}, \"infra\": true}}"),
+    }
+}
+
+/// A panic anywhere in the binary (any thread) prints the infra object of
+/// `shape` on stdout and exits 2, after the default report on stderr:
+/// a judge bug is never the candidate's failure (without this a panic exits
+/// 101 with nothing on stdout, which cb counts as a failed verify).
+pub fn on_panic(shape: Shape) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default(info);
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "(no message)".into());
+        let at = info
+            .location()
+            .map(|l| format!(" at {}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{}", panic_json(shape, &format!("{msg}{at}")));
+        let _ = out.flush();
+        std::process::exit(2);
+    }));
 }
 
 pub fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
@@ -87,4 +139,32 @@ pub fn scratch(tag: &str) -> PathBuf {
     ));
     let _ = std::fs::create_dir_all(&d);
     d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeds() {
+        assert_eq!(parse_seed(None), Ok(1));
+        assert_eq!(parse_seed(Some("1000".into())), Ok(1000));
+        assert!(parse_seed(Some("".into())).is_err());
+        assert!(parse_seed(Some("12x".into())).is_err());
+        assert!(parse_seed(Some("-1".into())).is_err());
+    }
+
+    #[test]
+    fn panic_objects() {
+        let v: serde_json::Value =
+            serde_json::from_str(&panic_json(Shape::Verdict, "x \"y\"")).unwrap();
+        assert_eq!(
+            (v["ok"].as_bool(), v["infra"].as_bool()),
+            (Some(false), Some(true))
+        );
+        assert!(v["detail"].as_str().unwrap().contains("x \"y\""));
+        let v: serde_json::Value = serde_json::from_str(&panic_json(Shape::Bench, "z")).unwrap();
+        assert_eq!(v["infra"].as_bool(), Some(true));
+        assert!(v["error"].as_str().unwrap().contains('z'));
+    }
 }

@@ -77,7 +77,8 @@ Then, for each submission:
 1. **Build** (`build.sh`, the only step that compiles submission bytes;
    sandboxed in CI). The source policy, then four builds of `src/` with the
    judge's driver `judge/c/runner.c`: `gcc` (scored), `clang`, `asan`
-   (ASan and UBSan), `ct` (the constant-time build). Each tree is linked
+   (ASan and UBSan), `ct` (the constant-time build). The `gcc`, `asan` and
+   `ct` builds must preprocess `src/` to the same tokens. Each tree is linked
    into one object, checked for writable data and outside calls, and
    left exporting only `mldsa44_verify`. Output: `.bin/{gcc,clang,asan,ct}`
    and the list of `PQV_DECLASSIFY` uses.
@@ -90,7 +91,8 @@ Then, for each submission:
    (64 KiB). The first failure is the verdict. Output:
    `{"ok": …, "detail": …}`.
 3. **Score** (`bench/run`). 512 cases from the seed (384 valid, 128 one-bit
-   twins); the candidate must answer all. Callgrind counts each call's
+   twins); the reference must answer all as expected (else an
+   infrastructure failure), then the candidate must. Callgrind counts each call's
    instructions for the reference and the candidate;
    `speedup = (0.5·mean + 0.5·max)_ref ÷ (0.5·mean + 0.5·max)_cand`. Then
    the slope on 32- against 4,128-byte messages and the paired wall-time
@@ -108,7 +110,10 @@ seed's cases as JSON lines: `cases verify 7`, `cases workload 7`,
 endian, `pk[1312]`, `sig[2420]`, `msg`) and copies each input into a heap
 buffer of exactly its length (`NULL` for an empty message). `run check`
 calls the verify on each case on one thread with a painted 1 MiB stack and
-prints one answer per line and then `stack <bytes>`. `run time <reps>`
+prints one answer per line and then `stack <bytes>`; in the `gcc` build
+the stack below the 64 KiB limit is a guard, and reaching it exits 3
+("stack over 65536 bytes"). The driver's own failures (memory, threads,
+stdin, stdout) exit 70, an infrastructure failure. `run time <reps>`
 prints the nanoseconds of each pass over all cases. Every call goes
 through `pqv_measured`, the frame Callgrind measures. In the `ct` build it
 marks the inputs undefined for memcheck before each call and the result
@@ -139,7 +144,8 @@ baseline/       include/pqverify.h (frozen), src/ (editable)
 reference/      frozen copy of baseline/
 vectors/        ACVP sigVer and CIP-0206 vectors (vectors/SOURCE.md)
 preflight/broken/  broken patches cb preflight must see refused by verify
-preflight/policy/  a patch the build's policy must refuse (asm)
+preflight/policy/  patches the build must refuse (asm, stringify, has-include,
+                   shadow-header)
 submissions/    landed patches
 judge/          ckit/ (the kit), c/ (driver, header), harness/ (ML-DSA-44
                 cases and the cbuild, verify, bench, cases binaries), vendor/

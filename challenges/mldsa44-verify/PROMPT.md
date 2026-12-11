@@ -69,7 +69,8 @@ The full lists are in [RULES.md](RULES.md). In short:
   or names that detect the build (`PQV_CT`, `__OPTIMIZE__`,
   `__SANITIZE_ADDRESS__`, `__has_feature` and others).
 - No mutable static or global data, no allocation, no I/O; the only calls
-  out are `memcpy`, `memset`, `memmove`, `memcmp`.
+  out are `memcpy`, `memset`, `memmove`, `memcmp` (and libgcc's
+  `__popcountdi2`, `__popcountsi2` for `__builtin_popcount`).
 - At most 64 KiB of stack.
 - Constant time (option B): no branch or memory index on input contents,
   except (1) the final verdict, (2) documented early rejects of malformed

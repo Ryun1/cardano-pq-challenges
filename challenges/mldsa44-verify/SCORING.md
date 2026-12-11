@@ -17,10 +17,13 @@ Each scoring run draws a fresh seed and makes 512 cases from it:
 - 128 invalid twins: valid cases 0 to 127, each with one bit flipped in a
   random one of the signature's 13 regions (`c̃`, each of the four `z`
   polynomials, each hint polynomial's index bytes, each of the four count
-  bytes).
+  bytes). A hint polynomial with no index bytes (no hint in it) has none
+  to flip: its index region is its count byte instead, which then has two
+  of the 13 regions.
 
-Your verify must answer every one of the 512 correctly, or it is not
-scored. Before that, it must pass all 96 verify cases of the same seed
+The reference must answer every one of the 512 as expected, or the run is
+an infrastructure failure; then your verify must answer every one
+correctly, or it is not scored. Before that, it must pass all 96 verify cases of the same seed
 ([SAFETY.md](SAFETY.md)).
 
 ## The count
@@ -74,8 +77,9 @@ BCCB, after one warm-up run each. Each run is a fresh process that times
 
 `guard` is `unstable` if any of the three spreads is over 0.08
 (`max_dispersion`): the machine was too noisy to judge, an infrastructure
-failure, retried. Otherwise it is `regressed` if `wall_speedup` is under
-0.92, which rejects the submission: fewer instructions that run slower are
+failure, retried. Otherwise it is `regressed` if your build is more than
+8% slower, that is `wall_speedup` under 1 / 1.08 (about 0.926), which
+rejects the submission: fewer instructions that run slower are
 not an improvement. Otherwise `pass`.
 
 ## From pull request to record
@@ -99,8 +103,9 @@ runners writable.
 Checked in this order:
 
 - `infra_failed`: a run failed for infrastructure reasons (the reference
-  disagreed with the cases, a tool was missing, the wall-time guard was
-  `unstable`), or the two runs split on the bar. The patch stays on
+  disagreed with the cases or failed, a tool was missing, the judge or its
+  driver failed on its own, `CB_SEED` was not a number, the wall-time guard
+  was `unstable`), or the two runs split on the bar. The patch stays on
   `main`, Accept tries again, and after three such verdicts the maintainer
   looks.
 - `rejected`: a run rejected the patch (it failed verify on a new seed, or

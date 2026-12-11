@@ -8,12 +8,15 @@
 //! compile, the object checks, the link (ckit::toolchain). Prints one line of
 //! JSON, {"ok": true, "declassify": [...]} (the constant-time build's
 //! PQV_DECLASSIFY sites, file:line, through any macro) or {"ok": false, "detail": "..."},
-//! and exits 0 or 1.
+//! and exits 0 or 1. A panic (a judge bug) prints
+//! {"ok": false, "infra": true, "detail": "..."} and exits 2; cb 0.6.3 reads
+//! only the build's exit status, so it still counts that build as failed.
 use ckit::{policy, toolchain};
 use harness::judge::{self, json_str};
 use std::path::PathBuf;
 
 fn main() {
+    judge::on_panic(judge::Shape::Verdict);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (src, out) = match args.as_slice() {
         [] => (
@@ -41,6 +44,7 @@ fn main() {
         symbol: judge::SYMBOL,
         include: &include,
         runner_c: &runner_c,
+        stack_limit: judge::STACK_LIMIT,
     };
     if let Err(e) = std::fs::create_dir_all(&out) {
         fail(vec![format!("{}: {e}", out.display())]);

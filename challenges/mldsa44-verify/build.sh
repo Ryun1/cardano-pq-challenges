@@ -12,7 +12,9 @@
 # place (never replaced or renamed). Scratch work goes to $TMPDIR (or /tmp).
 #
 # stdout: cbuild's one JSON line, {"ok": true, "declassify": [...]} or
-# {"ok": false, "detail": "..."}; exit 0 built, 1 refused or failed.
+# {"ok": false, "detail": "..."}; exit 0 built, 1 refused or failed, 2 the
+# judge itself failed (a panic: {"ok": false, "infra": true, ...}). cb 0.6.3
+# reads only the build's exit status, so it counts 2 as a failed build too.
 set -uo pipefail
 fail() {
     printf '{"ok": false, "detail": "build.sh: %s"}\n' "$1"

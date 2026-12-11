@@ -4,7 +4,8 @@
 //! instructions of each call (the measured frame `pqv_measured`) for the
 //! reference and the candidate (both gcc builds). Per side
 //! `cost = 0.5 * mean + 0.5 * max`, and `speedup = cost_ref / cost_cand`
-//! ranks (SCORING.md). The candidate's answers on the workload must be right.
+//! ranks (SCORING.md). The reference's answers on the workload must be right
+//! (else an infra failure), then the candidate's (else it is not scored).
 //! Reported, never ranked: means and maxima, the per-byte slope of the
 //! candidate on 32- against 4,128-byte messages, and the paired wall-time
 //! guard (mirrored blocks; `regressed` rejects, `unstable` is an infra
@@ -27,6 +28,20 @@ fn counts(exe: &Path, cases: &[MlDsaCase], tag: &str, side: &str) -> Vec<u64> {
         }
         Err(e) => bench_error(true, &format!("callgrind ({side}): {}", e.text())),
     }
+}
+
+/// The first workload case whose answer is not its expected one.
+fn first_wrong(work: &[MlDsaCase], got: &[i64]) -> Option<String> {
+    work.iter()
+        .zip(got)
+        .enumerate()
+        .find(|(_, (k, &g))| g != k.expect as i64)
+        .map(|(i, (case, got))| {
+            format!(
+                "workload[{i}] ({}): returned {got}, expected {}",
+                case.what, case.expect as i64
+            )
+        })
 }
 
 fn mean(v: &[u64]) -> f64 {
@@ -72,8 +87,9 @@ fn implied_cpu_units(root: &Path, candidate_us: f64) -> (String, String, String)
 }
 
 fn main() {
+    judge::on_panic(judge::Shape::Bench);
     let root = std::env::current_dir().expect("cwd");
-    let seed = judge::seed();
+    let seed = judge::seed().unwrap_or_else(|e| bench_error(true, &e));
     let blocks: usize = judge::env_or("CB_PERF_BLOCKS", 4);
     let max_dispersion: f64 = judge::env_or("CB_PERF_MAX_DISPERSION", 0.08);
     let reference = root.join(judge::REFERENCE_BIN).join("gcc");
@@ -81,22 +97,27 @@ fn main() {
 
     let work = cases::workload(seed);
     let bytes = runner::encode(&work.iter().map(MlDsaCase::input).collect::<Vec<_>>());
-    // Right answers first (a fast native run): a wrong verifier is not scored.
+    // Right answers first (fast native runs). The reference must give every
+    // expected answer, or the judge is wrong (infra); a wrong candidate is
+    // not scored.
+    match runner::check(&reference, &bytes, work.len(), &root, judge::NATIVE_LIMIT) {
+        Ok(c) => {
+            if let Some(w) = first_wrong(&work, &c.answers) {
+                bench_error(
+                    true,
+                    &format!("the reference disagrees with the generator: {w}"),
+                );
+            }
+        }
+        Err(e) => bench_error(
+            true,
+            &format!("the reference failed on the workload: {}", e.text()),
+        ),
+    }
     match runner::check(&candidate, &bytes, work.len(), &root, judge::NATIVE_LIMIT) {
         Ok(c) => {
-            if let Some((i, (case, got))) = work
-                .iter()
-                .zip(&c.answers)
-                .enumerate()
-                .find(|(_, (k, &g))| g != k.expect as i64)
-            {
-                bench_error(
-                    false,
-                    &format!(
-                        "workload[{i}] ({}): returned {got}, expected {}",
-                        case.what, case.expect as i64
-                    ),
-                );
+            if let Some(w) = first_wrong(&work, &c.answers) {
+                bench_error(false, &w);
             }
         }
         Err(Fail::Candidate(e)) => bench_error(false, &format!("workload: {e}")),

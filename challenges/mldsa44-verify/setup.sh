@@ -71,7 +71,8 @@ for var in $(compgen -v CARGO_PROFILE_); do unset "$var"; done
     fail "the mldsa44-verify judge runs on Linux only (gcc-13, clang-18, Valgrind, GNU binutils); this is $(uname -s)"
 missing() {
     m=""
-    for t in gcc-13 clang-18 valgrind ld objcopy nm objdump; do
+    # cc: the linker cargo drives for the Rust binaries.
+    for t in cc gcc-13 clang-18 valgrind ld objcopy nm objdump; do
         command -v "$t" >/dev/null 2>&1 || m="$m $t"
     done
     [ -f /usr/include/valgrind/memcheck.h ] || m="$m valgrind/memcheck.h"
@@ -92,7 +93,7 @@ case "$need" in
     ;;
 esac
 [ -z "$need" ] ||
-    fail "missing:$need (install gcc-13, clang-18, binutils, valgrind and libsodium-dev; on Ubuntu 24.04: apt-get install gcc-13 clang-18 binutils valgrind libsodium-dev)"
+    fail "missing:$need (install a cc, gcc-13, clang-18, binutils, valgrind and libsodium-dev; on Ubuntu 24.04: apt-get install gcc gcc-13 clang-18 binutils valgrind libsodium-dev)"
 
 # Toolchain: rustup installs what rust-toolchain.toml names. Either way (with
 # rustup or without it), the rustc and cargo that run here must be exactly
@@ -112,11 +113,13 @@ for tool in rustc cargo; do
 done
 
 # Key: every source file of judge/ (never target/ or bin/) and of
-# reference/ (relative path + content), in a fixed order, then the OS and
-# machine (`uname -s`, `uname -m`) and the C compilers' version lines (the
-# reference runners are built here); independent of location, file modes and
-# listing order. The interface header is judge/c/include/pqverify.h (a test
-# checks reference/include and baseline/include hold the same bytes). In a
+# reference/, and this script (relative path + content), in a fixed order,
+# then the OS and machine (`uname -s`, `uname -m`), the C compilers' and the
+# linker's version lines (the reference runners are built and linked here)
+# and libsodium's version (ed25519-time links it); independent of location,
+# file modes and listing order. The interface header is
+# judge/c/include/pqverify.h (a test checks reference/include and
+# baseline/include hold the same bytes). In a
 # git checkout that tracks judge/ and reference/, only the files git lists
 # count, so an untracked or ignored file (.DS_Store, an editor's swap file)
 # never changes the key: `git add` a new file before running setup.sh by
@@ -124,9 +127,9 @@ done
 # list the same files of a clean checkout the same way, so they share a
 # cache entry.
 if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] &&
-    git ls-files --error-unmatch judge/Cargo.toml judge/Cargo.lock reference/src/pqverify.c >/dev/null 2>&1; then
+    git ls-files --error-unmatch judge/Cargo.toml judge/Cargo.lock reference/src/pqverify.c setup.sh >/dev/null 2>&1; then
     sources() {
-        git ls-files -z -- judge reference | tr '\0' '\n' | while IFS= read -r f; do
+        git ls-files -z -- judge reference setup.sh | tr '\0' '\n' | while IFS= read -r f; do
             case "$f" in judge/target/* | judge/bin/*) continue ;; esac
             if [ -f "$f" ]; then printf './%s\n' "$f"; fi
         done
@@ -134,12 +137,16 @@ if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] &&
 else
     sources() {
         find ./judge ./reference \( -path ./judge/target -o -path ./judge/bin \) -prune -o -type f -print
+        printf './setup.sh\n'
     }
 fi
+sodium=$(sed -n 's/^#define SODIUM_VERSION_STRING *"\([^"]*\)".*/\1/p' /usr/include/sodium/version.h 2>/dev/null)
+[ -n "$sodium" ] || fail "cannot read libsodium's version from /usr/include/sodium/version.h"
 key=$({
     sources | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 &&
         printf '%s %s\n' "$(uname -s)" "$(uname -m)" &&
-        gcc-13 --version | head -n 1 && clang-18 --version | head -n 1
+        gcc-13 --version | head -n 1 && clang-18 --version | head -n 1 &&
+        ld --version | head -n 1 && printf 'libsodium %s\n' "$sodium"
 } | shasum -a 256 | cut -c1-16) || fail "cannot hash judge/ and reference/ sources"
 case "$key" in
 [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;

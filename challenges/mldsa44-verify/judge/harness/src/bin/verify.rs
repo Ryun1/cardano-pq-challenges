@@ -33,8 +33,9 @@ fn first_wrong(cases: &[MlDsaCase], names: &[String], got: &[i64]) -> Option<Str
 }
 
 fn main() {
+    judge::on_panic(judge::Shape::Verdict);
     let root = std::env::current_dir().expect("cwd");
-    let seed = judge::seed();
+    let seed = judge::seed().unwrap_or_else(|e| verdict(false, true, &e));
     let cases = cases::verify_cases(seed);
     let names = names(&cases);
     let inputs: Vec<_> = cases.iter().map(MlDsaCase::input).collect();
@@ -110,6 +111,7 @@ fn main() {
         symbol: judge::SYMBOL,
         include: &include,
         runner_c: &runner_c,
+        stack_limit: judge::STACK_LIMIT,
     };
     let declassify =
         match policy::scan_tree(&src).map(|r| toolchain::scan_units(&kit, "ct", &src, &r)) {

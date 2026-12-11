@@ -44,6 +44,26 @@ impl Fail {
     }
 }
 
+/// runner.c's exit code for its own failures (memory, threads, stdin or
+/// stdout, usage): the judge's environment, never the candidate.
+pub const RUNNER_FAILED: i32 = 70;
+/// runner.c's exit code when the verify reached the stack guard (built with
+/// `PQV_STACK_LIMIT`): the candidate's failure.
+pub const STACK_OVER: i32 = 3;
+
+/// A failed run of a runner (directly or under Valgrind, which exits with
+/// its client's code): the runner's own failure is Infra, anything else the
+/// candidate's, described by `what`.
+fn failed(o: &proc::Out, what: &str, stderr: String) -> Fail {
+    if o.status == Some(RUNNER_FAILED) && !o.timed_out {
+        Fail::Infra(format!("{what}the runner failed: {stderr}"))
+    } else if o.status == Some(STACK_OVER) && !o.timed_out {
+        Fail::Candidate(format!("{what}{stderr}"))
+    } else {
+        Fail::Candidate(format!("{what}{}\n{stderr}", o.how()))
+    }
+}
+
 /// The answers of a `check` run and its stack high-water mark.
 #[derive(Debug)]
 pub struct Checked {
@@ -74,8 +94,8 @@ fn parse_check(stdout: &[u8], n: usize) -> Result<Checked, String> {
 
 /// Runs `exe check` (optionally under `wrapper` and its arguments) on `n`
 /// encoded cases. A signal, a time-out or a non-zero exit is the
-/// candidate's failure: the runner itself does nothing that can fail on a
-/// well-formed input but the call.
+/// candidate's failure, except the runner's own failure exit
+/// ([`RUNNER_FAILED`]), which is Infra.
 pub fn check_with(
     wrapper: Option<(&str, &[&str])>,
     exe: &Path,
@@ -94,11 +114,7 @@ pub fn check_with(
     };
     let o = proc::run(cmd, &args, dir, bytes, limit).map_err(Fail::Infra)?;
     if !o.ok() {
-        return Err(Fail::Candidate(format!(
-            "{}\n{}",
-            o.how(),
-            o.stderr_excerpt(3000)
-        )));
+        return Err(failed(&o, "", o.stderr_excerpt(3000)));
     }
     let c =
         parse_check(&o.stdout, n).map_err(|e| Fail::Candidate(format!("runner output: {e}")))?;
@@ -150,11 +166,7 @@ pub fn memcheck(
         )));
     }
     if !o.ok() {
-        return Err(Fail::Candidate(format!(
-            "under memcheck: {}\n{}",
-            o.how(),
-            o.stderr_tail(3000)
-        )));
+        return Err(failed(&o, "under memcheck: ", o.stderr_tail(3000)));
     }
     parse_check(&o.stdout, n)
         .map_err(|e| Fail::Candidate(format!("runner output under memcheck: {e}")))
@@ -186,11 +198,7 @@ pub fn callgrind(
     ];
     let o = proc::run("valgrind", &args, work, bytes, limit).map_err(Fail::Infra)?;
     if !o.ok() {
-        return Err(Fail::Candidate(format!(
-            "under callgrind: {}\n{}",
-            o.how(),
-            o.stderr_tail(3000)
-        )));
+        return Err(failed(&o, "under callgrind: ", o.stderr_tail(3000)));
     }
     // cg.out.1 .. cg.out.n, one per call; cg.out (the exit dump) is empty.
     let mut counts = Vec::with_capacity(n);
@@ -227,11 +235,7 @@ pub fn time(
     let o = proc::run(&exe.display().to_string(), &["time", &r], dir, bytes, limit)
         .map_err(Fail::Infra)?;
     if !o.ok() {
-        return Err(Fail::Candidate(format!(
-            "timing run: {}\n{}",
-            o.how(),
-            o.stderr_tail(2000)
-        )));
+        return Err(failed(&o, "timing run: ", o.stderr_tail(2000)));
     }
     let v: Vec<f64> = String::from_utf8_lossy(&o.stdout)
         .lines()
@@ -244,7 +248,7 @@ pub fn time(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -264,5 +268,45 @@ mod tests {
         assert_eq!(c.stack, 1234);
         assert!(parse_check(b"1\nstack 3\n", 2).is_err());
         assert!(parse_check(b"1\nx\nstack 3\n", 2).is_err());
+    }
+
+    /// A stand-in runner: a shell script that prints `out` and exits `code`.
+    #[cfg(unix)]
+    pub(crate) fn fake_runner(tag: &str, out: &str, code: i32) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ckit-runner-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("run");
+        std::fs::write(
+            &p,
+            format!(
+                "#!/bin/sh\ncat >/dev/null\nprintf '{out}'\necho 'runner: x' >&2\nexit {code}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_runners_own_failure_is_infra() {
+        let t = Duration::from_secs(20);
+        let d = std::env::temp_dir();
+        let exe = fake_runner("infra", "", RUNNER_FAILED);
+        assert!(matches!(check(&exe, b"", 0, &d, t), Err(Fail::Infra(_))));
+        assert!(matches!(time(&exe, b"", 1, &d, t), Err(Fail::Infra(_))));
+        let exe = fake_runner("cand", "", 1);
+        assert!(matches!(
+            check(&exe, b"", 0, &d, t),
+            Err(Fail::Candidate(_))
+        ));
+        let exe = fake_runner("stack", "", STACK_OVER);
+        match check(&exe, b"", 0, &d, t) {
+            Err(Fail::Candidate(e)) => assert!(e.contains("runner: x"), "{e}"),
+            other => panic!("{other:?}"),
+        }
+        let exe = fake_runner("ok", "1\\nstack 7\\n", 0);
+        assert_eq!(check(&exe, b"", 1, &d, t).unwrap().answers, vec![1]);
     }
 }

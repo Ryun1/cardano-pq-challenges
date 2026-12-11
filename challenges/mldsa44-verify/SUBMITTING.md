@@ -90,7 +90,7 @@ short list; inline assembly; `__builtin_*` and `__attribute__` outside an
 allowlist; and names that would let one build compile differently from
 another (`PQV_CT`, `__OPTIMIZE__` and others). After compiling, it refuses
 writable static data and any call outside `memcpy`, `memset`, `memmove`
-and `memcmp`. [RULES.md](RULES.md) has every list.
+and `memcmp` (and libgcc's popcount helpers, for `__builtin_popcount`). [RULES.md](RULES.md) has every list.
 
 Constant time is required (option B in [RULES.md](RULES.md)): no branch or
 memory index on input contents except the final verdict, early rejects of
