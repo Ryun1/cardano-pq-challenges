@@ -6,8 +6,7 @@
 //! `cost = 0.5 * mean + 0.5 * max`, and `speedup = cost_ref / cost_cand`
 //! ranks (SCORING.md). The reference's answers on the workload must be right
 //! (else an infra failure), then the candidate's (else it is not scored).
-//! Reported, never ranked: means and maxima, the per-byte slope of the
-//! candidate on 32- against 4,128-byte messages, and the paired wall-time
+//! Reported, never ranked: means and maxima, and the paired wall-time
 //! guard (mirrored blocks; `regressed` rejects, `unstable` is an infra
 //! failure). Prints {"metrics": {...}}.
 use ckit::runner::{self, Fail};
@@ -132,12 +131,6 @@ fn main() {
     let cost_c = 0.5 * mean_c + 0.5 * max_c;
     let speedup = cost_r / cost_c;
 
-    let slope = cases::slope_cases(seed);
-    let sc = counts(&candidate, &slope, "cg-slope", "candidate");
-    let half = cases::SLOPE_CASES;
-    let slope_per_byte =
-        (mean(&sc[half..]) - mean(&sc[..half])) / (cases::SLOPE_LONG - cases::SLOPE_SHORT) as f64;
-
     let g = match guard::guard(
         &reference,
         &candidate,
@@ -165,7 +158,6 @@ fn main() {
          \"cost_instr\": {cost_c:.1}, \"reference_cost_instr\": {cost_r:.1}, \
          \"mean_instr\": {mean_c:.1}, \"max_instr\": {max_c}, \
          \"reference_mean_instr\": {mean_r:.1}, \"reference_max_instr\": {max_r}, \
-         \"slope_instr_per_byte\": {slope_per_byte:.3}, \
          \"wall_speedup\": {:.4}, \"wall_rel_mad_candidate\": {:.4}, \"wall_rel_mad_reference\": {:.4}, \
          \"wall_cross_block\": {:.4}, \"guard\": \"{verdict}\", \
          \"wall_us_per_verify\": {per_verify_us:.2}, \"reference_wall_us_per_verify\": {ref_per_verify_us:.2}, \

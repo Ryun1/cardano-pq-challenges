@@ -26,7 +26,8 @@ judge/harness/src/mldsa.rs, judge/harness/src/mldsa/fips.rs
   fetched by cargo under their own licences (judge/Cargo.lock).
 
 vectors/
-  NIST ACVP-Server ML-DSA-sigVer vectors (commit
-  c719d09ba78c58c8a2083f0967c23fafb2e088bc), a work of the US government,
-  and the CIP-0206 test vectors (cardano-foundation/CIPs, PR #1300),
-  trimmed to ML-DSA-44. Provenance and checksums: vectors/SOURCE.md.
+  Project Wycheproof's ML-DSA-44 verify test vectors (C2SP/wycheproof,
+  commit c0cfeee0654850a5f407628a00381e6e685227cd,
+  testvectors_v1/mldsa_44_verify_test.json), Apache-2.0. Modified: trimmed
+  to fifteen cases by vectors/extract.py, which with vectors/SOURCE.md
+  records the change, the provenance and the checksums.

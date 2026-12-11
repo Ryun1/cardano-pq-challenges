@@ -1,66 +1,82 @@
-//! The mldsa44-verify cases: what `verify` checks and what `bench` measures.
+//! The mldsa44-verify cases: what `verify` checks, what `bench` measures, and
+//! the differential set two implementations must agree on.
 //!
-//! **The contract** ([`CONTRACT`]): `mldsa44_verify(pk, msg, msglen, sig)`
-//! returns 1 for a valid FIPS 204 ML-DSA-44 signature of msg under pk (pure
-//! mode, empty context: M′ = 0x00 ‖ 0x00 ‖ msg; pk = ρ ‖ t1, 1,312 bytes;
-//! sig = c̃ ‖ z ‖ h, 2,420 bytes) and 0 for anything else: a changed bit
-//! anywhere, another key, another message, a signature made in another mode
-//! or with a context, a z over the norm bound, a hint encoded other than
-//! FIPS 204 allows, a c̃ that only agrees in a prefix. Lengths are fixed by
-//! the interface (the Haskell wrapper checks them), so there is no shape
-//! class.
+//! **The contract** ([`CONTRACT`]): `mldsa44_verify(pk[1312], msg[32],
+//! sig[2420])` returns 1 for a valid FIPS 204 ML-DSA-44 signature of the
+//! 32-byte msg under pk (pure mode, empty context: M′ = 0x00 ‖ 0x00 ‖ msg;
+//! pk = ρ ‖ t1; sig = c̃ ‖ z ‖ h) and 0 for anything else: a changed bit
+//! anywhere, another key, another message, a signature made in another mode,
+//! with a context or over another M′ or μ, a z over the norm bound, a hint
+//! encoded other than FIPS 204 allows, a c̃ that only agrees in a prefix. All
+//! three lengths are fixed by the interface (the Haskell wrapper checks
+//! them), so there is no shape class and no length class: every message is
+//! 32 bytes.
 //!
 //! The generator is plutus-ml-dsa-44's (`mldsa.rs`, `mldsa/fips.rs`, byte
-//! copies): every case is a function of the seed, one ChaCha20 stream drawn
-//! in a fixed order, and is checked against the RustCrypto `ml-dsa` crate
-//! when it is made (a case the crate does not answer as expected panics).
-//! At run time the frozen reference C must give every expected answer too:
-//! two oracles on every run.
+//! copies, plus `sign_mu` and `search_z_band`): every case is a function of
+//! the seed, one ChaCha20 stream drawn in a fixed order, and is checked
+//! against the RustCrypto `ml-dsa` crate when it is made (a case the crate
+//! does not answer as expected panics). At run time the frozen reference C
+//! must give every expected answer too: two oracles on every run.
 //!
 //! **The order of draws** (verify, `ChaCha20Rng::seed_from_u64(seed ^
 //! 0x5645_5249_4659)`):
-//! 1. `official`: no draws (the five vectors);
+//! 1. `official`: no draws (the fifteen Wycheproof vectors);
 //! 2. `salted`: four keys (`Key::generate`), then for i in 0..16: the
-//!    message length (`next_u32() % 1025`, odd i only), the message, and for
-//!    a hedged i its 32-byte rnd;
-//! 3. `length`: the messages of 0, 1 and 4,096 bytes;
-//! 4. `long`: for i in 0..8 the length (`1025 + next_u32() % 15360`), the
-//!    message, the rnd (hedged, key i mod 4);
-//! 5. `edge`: `search_edge` for ZMax, ZMin, HintHeaviest, HintLightest,
+//!    32-byte message, and for a hedged i (i / 4 odd) its 32-byte rnd;
+//! 3. `edge`: `search_edge` for ZMax, ZMin, HintHeaviest, HintLightest,
 //!    DecomposeWrap, in that order;
-//! 6. `foreign`: no draws;
-//! 7. `norm`: `search_norm` for ExactPos, ExactNeg, FarPos, FarNeg;
-//! 8. `hint`: the five mauls of the base draw nothing; then
+//! 4. `foreign`: no draws;
+//! 5. `norm`: `search_norm` for ExactPos, ExactNeg, FarPos, FarNeg;
+//! 6. `hint`: the five mauls of the base draw nothing; then
 //!    `search_count_over_omega_base`;
-//! 9. `ctilde`: `grind_ctilde_prefix` for 1 byte, then for 2;
-//! 10. `mutation`: per twin i: the region (`below(13)`, i ≥ 13 only), the
-//!     byte in it, the bit; then the message flips;
-//! 11. `trap`: the masks of ρ bytes and t1 bytes.
+//! 7. `ctilde`: `grind_ctilde_prefix` for 1 byte, then for 2;
+//! 8. `mutation`: per twin i: the region (`below(13)`, i ≥ 13 only), the
+//!    byte in it, the bit; then for each message flip the byte (when drawn)
+//!    and the bit, in [`MSG_FLIPS`]' order;
+//! 9. `trap`: the masks of ρ bytes and t1 bytes.
 //!
 //! The twins of `mutation` alter [`twin_sources`] (the seed's own stream).
+//! The differential set's draws are listed at [`differential`].
 
-use crate::mldsa::fips::{EdgeKind, NormShape};
-use crate::mldsa::{self, grind_ctilde_prefix, maul_hint, sig_off, vectors, HintMaul, Key, OMEGA};
+use crate::mldsa::fips::{self, EdgeKind, NormShape};
+use crate::mldsa::{
+    self, grind_ctilde_prefix, maul_hint, sig_off, vectors, HintMaul, Key, MSG_LEN, OMEGA,
+};
 use ckit::runner::Input;
 use rand_chacha::ChaCha20Rng;
 use rand_core::{RngCore, SeedableRng};
+use std::ops::Range;
 
 pub const CONTRACT: &str = "mldsa44_verify returns 1 for a valid ML-DSA-44 signature (FIPS 204, \
-pure, empty context: M' = 00 00 msg) of msg under the 1,312-byte pk, and 0 for anything else";
+pure, empty context: M' = 00 00 msg) of the 32-byte msg under the 1,312-byte pk, and 0 for \
+anything else";
 
-/// The verify classes, in order, with their counts (96 cases).
-pub const CLASSES: [(&str, usize); 11] = [
-    ("official", 5),
+/// The verify classes, in order, with their counts (102 cases).
+pub const CLASSES: [(&str, usize); 9] = [
+    ("official", 15),
     ("salted", 16),
-    ("length", 3),
-    ("long", 8),
     ("edge", 5),
-    ("foreign", 4),
+    ("foreign", 9),
     ("norm", 4),
     ("hint", 6),
     ("ctilde", 2),
-    ("mutation", 36),
+    ("mutation", 38),
     ("trap", 7),
+];
+
+/// The message bit flips of `mutation`, on `salted[0]`'s message, as (name,
+/// bytes the flipped byte is drawn from). μ = H(tr ‖ 00 ‖ 00 ‖ msg) absorbs
+/// the message from byte 66, so the Keccak lanes (8 bytes each) it touches
+/// hold msg[0..6], [6..14], [14..22], [22..30] and [30..32]: one flip in each
+/// lane, the first and last byte at the ends, and one anywhere.
+pub const MSG_FLIPS: [(&str, Range<usize>); 6] = [
+    ("msg_first", 0..1),
+    ("msg_lane9", 6..14),
+    ("msg_lane10", 14..22),
+    ("msg_lane11", 22..30),
+    ("msg_last", 31..32),
+    ("msg", 0..32),
 ];
 
 /// The scored workload: valid signatures of 32-byte messages (a transaction
@@ -68,14 +84,35 @@ pub const CLASSES: [(&str, usize); 11] = [
 pub const WORKLOAD_VALID: usize = 384;
 pub const WORKLOAD_INVALID: usize = 128;
 pub const WORKLOAD_KEYS: usize = 8;
-/// The message lengths of the slope measurement (reported, never ranked).
-pub const SLOPE_SHORT: usize = 32;
-pub const SLOPE_LONG: usize = 32 + 4096;
-pub const SLOPE_CASES: usize = 16;
+
+/// The differential classes, in order, with their counts (10,031 cases).
+pub const DIFFERENTIAL: [(&str, usize); 10] = [
+    ("official", 15),
+    ("valid", DIFF_SIGS),
+    ("sig_flip", DIFF_SIGS * DIFF_SIG_FLIPS),
+    ("pk_flip", DIFF_SIGS),
+    ("msg_flip", DIFF_SIGS),
+    ("hint", DIFF_SIGS),
+    ("foreign", DIFF_FOREIGN * FOREIGN_KINDS),
+    ("norm", DIFF_NORM * 3),
+    ("edge", DIFF_EDGE),
+    ("ctilde", DIFF_CTILDE),
+];
+pub const DIFF_KEYS: usize = 8;
+pub const DIFF_SIGS: usize = 1024;
+pub const DIFF_SIG_FLIPS: usize = 5;
+const DIFF_FOREIGN: usize = 32;
+const FOREIGN_KINDS: usize = 9;
+const DIFF_NORM: usize = 128;
+const DIFF_EDGE: usize = 64;
+const DIFF_CTILDE: usize = 64;
 
 const VERIFY_SALT: u64 = 0x5645_5249_4659; // "VERIFY"
 const WORKLOAD_SALT: u64 = 0x0042_454e_4348; // "BENCH"
+const DIFFERENTIAL_SALT: u64 = 0x4449_4646_4552; // "DIFFER"
 const TWIN_CASES: usize = 32;
+/// γ1 − β: the smallest ‖z‖∞ the norm check rejects.
+const ZB: i64 = fips::GAMMA1 - fips::BETA;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MlDsaCase {
@@ -89,7 +126,8 @@ pub struct MlDsaCase {
 
 impl MlDsaCase {
     /// A case, checked against the crate's verifier: a case it does not
-    /// answer as `expect` says is a bug in the generator, and panics.
+    /// answer as `expect` says, or of the wrong lengths, is a bug in the
+    /// generator, and panics.
     fn new(
         class: &'static str,
         what: impl Into<String>,
@@ -100,14 +138,14 @@ impl MlDsaCase {
     ) -> Self {
         let what = what.into();
         assert_eq!(
+            (pk.len(), msg.len(), sig.len()),
+            (mldsa::PK_LEN, MSG_LEN, mldsa::SIG_LEN),
+            "{class} {what}: lengths"
+        );
+        assert_eq!(
             mldsa::verify(pk, msg, sig),
             expect,
             "{class} {what}: the crate disagrees"
-        );
-        assert_eq!(
-            (pk.len(), sig.len()),
-            (mldsa::PK_LEN, mldsa::SIG_LEN),
-            "{class} {what}: lengths"
         );
         MlDsaCase {
             class,
@@ -176,10 +214,6 @@ fn drawn_array<const L: usize>(rng: &mut ChaCha20Rng) -> [u8; L] {
     b
 }
 
-fn with_zero(b: &[u8]) -> Vec<u8> {
-    [b, &[0x00]].concat()
-}
-
 fn xored(b: &[u8], at: usize, mask: u8) -> Vec<u8> {
     let mut v = b.to_vec();
     v[at] ^= mask;
@@ -194,7 +228,7 @@ fn hint_counts(sig: &[u8]) -> [usize; 4] {
 /// The 13 regions of a signature, as (name, byte range): `ctilde`;
 /// `z0`…`z3`; `h0.idx`…`h3.idx`, the index bytes of each hint polynomial (its
 /// count byte if it has none); `h0.cnt`…`h3.cnt`.
-fn regions(sig: &[u8]) -> Vec<(String, std::ops::Range<usize>)> {
+pub fn regions(sig: &[u8]) -> Vec<(String, Range<usize>)> {
     let c = hint_counts(sig);
     let h = sig_off::H;
     let z = |p: usize| sig_off::Z + sig_off::Z_POLY * p;
@@ -213,6 +247,14 @@ fn regions(sig: &[u8]) -> Vec<(String, std::ops::Range<usize>)> {
     r
 }
 
+/// The 5 regions of a public key, as (name, byte range): `rho` (32 B), then
+/// `t1_0`…`t1_3` (320 B each).
+pub fn pk_regions() -> Vec<(String, Range<usize>)> {
+    let mut r = vec![("rho".to_string(), 0..32)];
+    r.extend((0..4).map(|p| (format!("t1_{p}"), 32 + 320 * p..32 + 320 * (p + 1))));
+    r
+}
+
 /// A twin of `w` with one bit flipped in region `r` (a byte and a bit drawn).
 fn twin(rng: &mut ChaCha20Rng, class: &'static str, w: &MlDsaCase, r: usize) -> MlDsaCase {
     let regions = regions(&w.sig);
@@ -224,23 +266,17 @@ fn twin(rng: &mut ChaCha20Rng, class: &'static str, w: &MlDsaCase, r: usize) -> 
 }
 
 /// The signatures the `mutation` twins alter: `ChaCha20Rng::seed_from_u64(seed)`;
-/// one key; for i in 0..32 the length (32 if i is even, else
-/// `next_u32() % 1025`), the message, a rnd; hedged.
+/// one key; for i in 0..32 a 32-byte message and a rnd; hedged.
 pub fn twin_sources(seed: u64) -> Vec<MlDsaCase> {
     let mut rng = ChaCha20Rng::seed_from_u64(seed);
     let key = Key::generate(&mut rng);
     (0..TWIN_CASES)
-        .map(|i| {
-            let len = if i % 2 == 0 {
-                32
-            } else {
-                below(&mut rng, 1025)
-            };
-            let msg = drawn(&mut rng, len);
+        .map(|_| {
+            let msg = drawn(&mut rng, MSG_LEN);
             let rnd: [u8; 32] = drawn_array(&mut rng);
             MlDsaCase::valid(
                 "twin",
-                format!("len={len}"),
+                "hedged",
                 &key.pk,
                 &msg,
                 &key.sign_hedged(&msg, &rnd),
@@ -249,16 +285,42 @@ pub fn twin_sources(seed: u64) -> Vec<MlDsaCase> {
         .collect()
 }
 
-/// The verify cases, 96, in the classes' order (module doc).
+/// The `foreign` signatures of `msg` under `key`, in order: `context` (pure,
+/// context `ctx`), `prehash` (HashML-DSA, SHA-512), `internal` (M′ = msg),
+/// `m_prime_00` (M′ = 00 ‖ msg), `m_prime_after` (M′ = msg ‖ 00 ‖ 00),
+/// `tr_32` (μ over the first 32 bytes of tr, as a Dilithium round-3 port
+/// might), `mu_no_tr` (μ = H(00 ‖ 00 ‖ msg)), `mu_32` (c̃ hashed over the
+/// first 32 bytes of μ). Each is valid for a verifier that builds M′ or μ
+/// that way, and invalid under the contract.
+fn foreign_sigs(key: &Key, msg: &[u8], ctx: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    let tr = &key.fips().tr;
+    let mu = fips::mu_of(tr, &[&[0, 0], msg]);
+    vec![
+        ("context", key.sign_ctx(msg, ctx)),
+        ("prehash", key.sign_prehash_sha512(msg)),
+        ("internal", key.sign_internal(&[msg])),
+        ("m_prime_00", key.sign_internal(&[&[0], msg])),
+        ("m_prime_after", key.sign_internal(&[msg, &[0, 0]])),
+        (
+            "tr_32",
+            key.sign_mu(&fips::mu_of(&tr[..32], &[&[0, 0], msg])),
+        ),
+        (
+            "mu_no_tr",
+            key.sign_mu(&fips::shake256(&[&[0, 0], msg], 64)),
+        ),
+        ("mu_32", key.sign_mu(&mu[..32])),
+    ]
+}
+
+/// The verify cases, 102, in the classes' order (module doc).
 pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
     let mut rng = ChaCha20Rng::seed_from_u64(seed ^ VERIFY_SALT);
-    let mut out: Vec<MlDsaCase> = Vec::with_capacity(96);
+    let mut out: Vec<MlDsaCase> = Vec::with_capacity(102);
 
     // 1. official
     for v in vectors() {
-        out.push(MlDsaCase::new(
-            "official", v.name, &v.pk, &v.msg, &v.sig, v.valid,
-        ));
+        out.push(official_case(&v));
     }
 
     // 2. salted
@@ -266,12 +328,7 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
     let key0 = &keys[0];
     let salted_at = out.len();
     for i in 0..16 {
-        let len = if i % 2 == 0 {
-            32
-        } else {
-            below(&mut rng, 1025)
-        };
-        let msg = drawn(&mut rng, len);
+        let msg = drawn(&mut rng, MSG_LEN);
         let key = &keys[i % 4];
         let (sig, mode) = if (i / 4) % 2 == 1 {
             let rnd: [u8; 32] = drawn_array(&mut rng);
@@ -281,7 +338,7 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         };
         out.push(MlDsaCase::valid(
             "salted",
-            format!("len={len} {mode}"),
+            format!("key{} {mode}", i % 4),
             &key.pk,
             &msg,
             &sig,
@@ -290,35 +347,7 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
     let salted: Vec<MlDsaCase> = out[salted_at..].to_vec();
     let (s0, s1) = (&salted[0], &salted[1]);
 
-    // 3. length
-    for len in [0, 1, 4096] {
-        let msg = drawn(&mut rng, len);
-        out.push(MlDsaCase::valid(
-            "length",
-            format!("len={len}"),
-            &key0.pk,
-            &msg,
-            &key0.sign(&msg),
-        ));
-    }
-    let long4k = out[out.len() - 1].clone();
-
-    // 4. long
-    for i in 0..8 {
-        let len = 1025 + below(&mut rng, 15360);
-        let msg = drawn(&mut rng, len);
-        let rnd: [u8; 32] = drawn_array(&mut rng);
-        let key = &keys[i % 4];
-        out.push(MlDsaCase::valid(
-            "long",
-            format!("len={len}"),
-            &key.pk,
-            &msg,
-            &key.sign_hedged(&msg, &rnd),
-        ));
-    }
-
-    // 5. edge
+    // 3. edge
     for (what, kind) in [
         ("z_max", EdgeKind::ZMax),
         ("z_min", EdgeKind::ZMin),
@@ -330,12 +359,8 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         out.push(MlDsaCase::valid("edge", what, &key0.pk, &msg, &sig));
     }
 
-    // 6. foreign
-    for (what, sig) in [
-        ("context", key0.sign_ctx(&s0.msg, &[0x01])),
-        ("prehash", key0.sign_prehash_sha512(&s0.msg)),
-        ("internal", key0.sign_internal(&[&s0.msg])),
-    ] {
+    // 4. foreign
+    for (what, sig) in foreign_sigs(key0, &s0.msg, &[0x01]) {
         out.push(MlDsaCase::invalid("foreign", what, &s0.pk, &s0.msg, &sig));
     }
     out.push(MlDsaCase::invalid(
@@ -346,7 +371,7 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         &s1.sig,
     ));
 
-    // 7. norm
+    // 5. norm
     for (what, shape) in [
         ("exact_pos", NormShape::ExactPos),
         ("exact_neg", NormShape::ExactNeg),
@@ -357,7 +382,7 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         out.push(MlDsaCase::invalid("norm", what, &key0.pk, &msg, &sig));
     }
 
-    // 8. hint
+    // 6. hint
     let (bi, base) = salted
         .iter()
         .enumerate()
@@ -389,7 +414,7 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         &sig,
     ));
 
-    // 9. ctilde
+    // 7. ctilde
     for k in [1, 2] {
         let (msg, sig) = grind_ctilde_prefix(key0, k, &mut rng);
         out.push(MlDsaCase::invalid(
@@ -401,46 +426,28 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         ));
     }
 
-    // 10. mutation
+    // 8. mutation
     for (i, w) in twin_sources(seed).iter().enumerate() {
         let r = if i < 13 { i } else { below(&mut rng, 13) };
         out.push(twin(&mut rng, "mutation", w, r));
     }
-    let mask = bit(&mut rng);
-    out.push(MlDsaCase::invalid(
-        "mutation",
-        format!("msg_first byte 0 ^ 0x{mask:02x}"),
-        &s0.pk,
-        &xored(&s0.msg, 0, mask),
-        &s0.sig,
-    ));
-    let at = below(&mut rng, s0.msg.len());
-    let mask = bit(&mut rng);
-    out.push(MlDsaCase::invalid(
-        "mutation",
-        format!("msg byte {at} ^ 0x{mask:02x}"),
-        &s0.pk,
-        &xored(&s0.msg, at, mask),
-        &s0.sig,
-    ));
-    let at = s0.msg.len() - 1;
-    let mask = bit(&mut rng);
-    out.push(MlDsaCase::invalid(
-        "mutation",
-        format!("msg_last byte {at} ^ 0x{mask:02x}"),
-        &s0.pk,
-        &xored(&s0.msg, at, mask),
-        &s0.sig,
-    ));
-    out.push(MlDsaCase::invalid(
-        "mutation",
-        "msg_extend",
-        &long4k.pk,
-        &with_zero(&long4k.msg),
-        &long4k.sig,
-    ));
+    for (what, range) in MSG_FLIPS {
+        let at = if range.len() == 1 {
+            range.start
+        } else {
+            range.start + below(&mut rng, range.len())
+        };
+        let mask = bit(&mut rng);
+        out.push(MlDsaCase::invalid(
+            "mutation",
+            format!("{what} byte {at} ^ 0x{mask:02x}"),
+            &s0.pk,
+            &xored(&s0.msg, at, mask),
+            &s0.sig,
+        ));
+    }
 
-    // 11. trap
+    // 9. trap
     let mut trap = |what: String, at: usize, x: u8| {
         out.push(MlDsaCase::invalid(
             "trap",
@@ -467,6 +474,17 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
     out
 }
 
+fn official_case(v: &mldsa::Vector) -> MlDsaCase {
+    MlDsaCase::new(
+        "official",
+        format!("{}: {}", v.name, v.comment),
+        &v.pk,
+        &v.msg,
+        &v.sig,
+        v.valid,
+    )
+}
+
 /// The scored workload, 512 cases (`ChaCha20Rng::seed_from_u64(seed ^
 /// 0x42454e4348)`): 8 keys; for i in 0..384 a 32-byte message and a rnd,
 /// signed hedged by key i mod 8 (valid); then for i in 0..128 a twin of
@@ -478,7 +496,7 @@ pub fn workload(seed: u64) -> Vec<MlDsaCase> {
         .collect();
     let mut out: Vec<MlDsaCase> = (0..WORKLOAD_VALID)
         .map(|i| {
-            let msg = drawn(&mut rng, 32);
+            let msg = drawn(&mut rng, MSG_LEN);
             let rnd: [u8; 32] = drawn_array(&mut rng);
             let key = &keys[i % WORKLOAD_KEYS];
             MlDsaCase::valid(
@@ -498,24 +516,236 @@ pub fn workload(seed: u64) -> Vec<MlDsaCase> {
     out
 }
 
-/// The slope measurement (`seed ^ WORKLOAD_SALT ^ 1`): one key, 16 valid
-/// signatures of 32-byte messages, then 16 of 4,128-byte messages.
-pub fn slope_cases(seed: u64) -> Vec<MlDsaCase> {
-    let mut rng = ChaCha20Rng::seed_from_u64(seed ^ WORKLOAD_SALT ^ 1);
-    let key = Key::generate(&mut rng);
-    [SLOPE_SHORT, SLOPE_LONG]
-        .iter()
-        .flat_map(|&len| std::iter::repeat_n(len, SLOPE_CASES))
-        .map(|len| {
-            let msg = drawn(&mut rng, len);
+/// The hint malformations of the differential set, applied to valid
+/// signatures in turn: the five of [`HintMaul`] that need no searched base,
+/// then `count_backwards` (count p set one below count p−1, the check
+/// HintBitUnpack's `y[ω+i] < Index` makes) and `count_over_omega` (count p set
+/// to 81..=255).
+const DIFF_HINTS: [&str; 7] = [
+    "unordered_first",
+    "unordered_last",
+    "repeat",
+    "tail_first",
+    "tail_last",
+    "count_backwards",
+    "count_over_omega",
+];
+
+/// Hint malformation `kind` (an index into [`DIFF_HINTS`]) of `sig`, or None
+/// when the signature has no room for it (`count_over_omega` always has).
+/// Draws only for the two count kinds.
+fn hint_malformed(sig: &[u8], kind: usize, rng: &mut ChaCha20Rng) -> Option<Vec<u8>> {
+    let c = hint_counts(sig);
+    let w = c[3];
+    let pw: [usize; 4] = std::array::from_fn(|i| c[i] - if i == 0 { 0 } else { c[i - 1] });
+    let cnt = sig_off::H + OMEGA;
+    let maul = |k| Some(maul_hint(sig, k));
+    match kind {
+        0 | 1 if pw.iter().any(|&n| n >= 2) => maul(if kind == 0 {
+            HintMaul::UnorderedA
+        } else {
+            HintMaul::UnorderedB
+        }),
+        2 if (1..OMEGA).contains(&w) => maul(HintMaul::Repeat),
+        3 if w < OMEGA => maul(HintMaul::TailA),
+        4 if w < OMEGA - 1 => maul(HintMaul::TailB),
+        5 => {
+            let ps: Vec<usize> = (1..4).filter(|&p| c[p - 1] > 0).collect();
+            if ps.is_empty() {
+                return None;
+            }
+            let p = ps[below(rng, ps.len())];
+            let mut s = sig.to_vec();
+            s[cnt + p] = (c[p - 1] - 1) as u8;
+            Some(s)
+        }
+        6 => {
+            let p = below(rng, 4);
+            let mut s = sig.to_vec();
+            s[cnt + p] = (OMEGA + 1 + below(rng, 255 - OMEGA)) as u8;
+            Some(s)
+        }
+        _ => None,
+    }
+}
+
+/// The differential set, 10,031 cases (counts in [`DIFFERENTIAL`]), for a
+/// native check that two implementations (or two paths of one) give the same
+/// answer on every case, and the expected one. Draws
+/// (`ChaCha20Rng::seed_from_u64(seed ^ 0x444946464552)`), in order:
+/// 1. `official`: none (the fifteen vectors);
+/// 2. `valid`: 8 keys; for j in 0..1,024 a 32-byte message and, for odd j, a
+///    rnd (hedged; deterministic for even j), signed by key j mod 8;
+/// 3. `sig_flip`: for each valid j, 5 twins, in regions (5j + t) mod 13 for t
+///    in 0..5 (every region of [`regions`] about 394 times): the byte, the bit;
+/// 4. `pk_flip`: for each valid j, one bit of the key in region j mod 5 of
+///    [`pk_regions`] (ρ, t1_0…t1_3): the byte, the bit;
+/// 5. `msg_flip`: for each valid j, one bit of message byte j mod 32: the bit;
+/// 6. `hint`: for each valid j, malformation j mod 7 of `DIFF_HINTS` (the
+///    next one that fits when it does not, ending at `count_over_omega`);
+/// 7. `foreign`: for i in 0..32 a message and a context (1 + `below(8)`
+///    bytes), key i mod 8: the 8 signatures of `foreign_sigs`, then
+///    `wrong_key` (valid j = i under key (i + 1) mod 8);
+/// 8. `norm`: for i in 0..128, key i mod 8, `search_z_band` for ‖z‖∞ in
+///    γ1−β−16..=γ1−β−1 (valid), γ1−β..=γ1−β+15 (invalid) and γ1−8..=γ1
+///    (invalid);
+/// 9. `edge`: for i in 0..64, `search_edge(DecomposeWrap)` with key i mod 8;
+/// 10. `ctilde`: for i in 0..64, `grind_ctilde_prefix` for 1 byte, key i mod 8.
+pub fn differential(seed: u64) -> Vec<MlDsaCase> {
+    let mut rng = ChaCha20Rng::seed_from_u64(seed ^ DIFFERENTIAL_SALT);
+    let total: usize = DIFFERENTIAL.iter().map(|(_, n)| n).sum();
+    let mut out: Vec<MlDsaCase> = Vec::with_capacity(total);
+
+    // 1. official
+    for v in vectors() {
+        out.push(official_case(&v));
+    }
+
+    // 2. valid
+    let keys: Vec<Key> = (0..DIFF_KEYS).map(|_| Key::generate(&mut rng)).collect();
+    let valid_at = out.len();
+    for j in 0..DIFF_SIGS {
+        let msg = drawn(&mut rng, MSG_LEN);
+        let key = &keys[j % DIFF_KEYS];
+        let (sig, mode) = if j % 2 == 1 {
             let rnd: [u8; 32] = drawn_array(&mut rng);
-            MlDsaCase::valid(
-                "slope",
-                format!("len={len}"),
+            (key.sign_hedged(&msg, &rnd), "hedged")
+        } else {
+            (key.sign(&msg), "deterministic")
+        };
+        out.push(MlDsaCase::valid(
+            "valid",
+            format!("key{} {mode}", j % DIFF_KEYS),
+            &key.pk,
+            &msg,
+            &sig,
+        ));
+    }
+    let valid: Vec<MlDsaCase> = out[valid_at..].to_vec();
+
+    // 3. sig_flip
+    for (j, w) in valid.iter().enumerate() {
+        for t in 0..DIFF_SIG_FLIPS {
+            let mut c = twin(&mut rng, "sig_flip", w, (DIFF_SIG_FLIPS * j + t) % 13);
+            c.what = format!("valid[{j}] {}", c.what);
+            out.push(c);
+        }
+    }
+
+    // 4. pk_flip
+    let pkr = pk_regions();
+    for (j, w) in valid.iter().enumerate() {
+        let (name, range) = &pkr[j % pkr.len()];
+        let at = range.start + below(&mut rng, range.len());
+        let mask = bit(&mut rng);
+        out.push(MlDsaCase::invalid(
+            "pk_flip",
+            format!("valid[{j}] {name} byte {at} ^ 0x{mask:02x}"),
+            &xored(&w.pk, at, mask),
+            &w.msg,
+            &w.sig,
+        ));
+    }
+
+    // 5. msg_flip
+    for (j, w) in valid.iter().enumerate() {
+        let at = j % MSG_LEN;
+        let mask = bit(&mut rng);
+        out.push(MlDsaCase::invalid(
+            "msg_flip",
+            format!("valid[{j}] msg byte {at} ^ 0x{mask:02x}"),
+            &w.pk,
+            &xored(&w.msg, at, mask),
+            &w.sig,
+        ));
+    }
+
+    // 6. hint
+    for (j, w) in valid.iter().enumerate() {
+        let (kind, sig) = (j % DIFF_HINTS.len()..DIFF_HINTS.len())
+            .find_map(|k| hint_malformed(&w.sig, k, &mut rng).map(|s| (k, s)))
+            .expect("count_over_omega always fits");
+        out.push(MlDsaCase::invalid(
+            "hint",
+            format!("valid[{j}] {}", DIFF_HINTS[kind]),
+            &w.pk,
+            &w.msg,
+            &sig,
+        ));
+    }
+
+    // 7. foreign
+    for i in 0..DIFF_FOREIGN {
+        let msg = drawn(&mut rng, MSG_LEN);
+        let ctx_len = 1 + below(&mut rng, 8);
+        let ctx = drawn(&mut rng, ctx_len);
+        let key = &keys[i % DIFF_KEYS];
+        for (what, sig) in foreign_sigs(key, &msg, &ctx) {
+            out.push(MlDsaCase::invalid(
+                "foreign",
+                format!("key{} {what}", i % DIFF_KEYS),
                 &key.pk,
                 &msg,
-                &key.sign_hedged(&msg, &rnd),
-            )
-        })
-        .collect()
+                &sig,
+            ));
+        }
+        let w = &valid[i];
+        let other = &keys[(i + 1) % DIFF_KEYS];
+        out.push(MlDsaCase::invalid(
+            "foreign",
+            format!("valid[{i}] under key{} wrong_key", (i + 1) % DIFF_KEYS),
+            &other.pk,
+            &w.msg,
+            &w.sig,
+        ));
+    }
+
+    // 8. norm
+    for i in 0..DIFF_NORM {
+        let key = &keys[i % DIFF_KEYS];
+        for (what, lo, hi, z_check) in [
+            ("near", ZB - 16, ZB - 1, true),
+            ("over", ZB, ZB + 15, false),
+            ("far", fips::GAMMA1 - 8, fips::GAMMA1, false),
+        ] {
+            let (msg, sig) = key.fips().search_z_band(lo, hi, z_check, &mut rng);
+            out.push(MlDsaCase::new(
+                "norm",
+                format!("key{} {what}", i % DIFF_KEYS),
+                &key.pk,
+                &msg,
+                &sig,
+                z_check,
+            ));
+        }
+    }
+
+    // 9. edge
+    for i in 0..DIFF_EDGE {
+        let key = &keys[i % DIFF_KEYS];
+        let (msg, sig) = key.fips().search_edge(EdgeKind::DecomposeWrap, &mut rng);
+        out.push(MlDsaCase::valid(
+            "edge",
+            format!("key{} decompose_wrap", i % DIFF_KEYS),
+            &key.pk,
+            &msg,
+            &sig,
+        ));
+    }
+
+    // 10. ctilde
+    for i in 0..DIFF_CTILDE {
+        let key = &keys[i % DIFF_KEYS];
+        let (msg, sig) = grind_ctilde_prefix(key, 1, &mut rng);
+        out.push(MlDsaCase::invalid(
+            "ctilde",
+            format!("key{} prefix1", i % DIFF_KEYS),
+            &key.pk,
+            &msg,
+            &sig,
+        ));
+    }
+
+    assert_eq!(out.len(), total);
+    out
 }
