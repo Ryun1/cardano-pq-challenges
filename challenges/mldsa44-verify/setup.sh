@@ -3,8 +3,9 @@
 # installs it in judge/bin/: the Rust binaries (cbuild, verify, bench, cases),
 # the Ed25519 calibration timer (ed25519-time, against libsodium) and the
 # reference's runners (judge/bin/ref/{gcc,clang,asan,ct} and the scored
-# runner's other layout phases gcc-16, gcc-32, gcc-48, built from
-# reference/src by cbuild). Nothing from candidate/ is built here.
+# runner's other layout phases gcc-16, gcc-32, gcc-48, and the portable-only
+# gcc-portable, built from reference/src by cbuild). Nothing from candidate/
+# is built here.
 #
 # stdout: exactly one JSON object,
 #   {"ok": true, "judge": "<key>", "cached": true|false, "secs": <n>}
@@ -20,7 +21,7 @@ exec 3>&1 1>&2 # fd 3 is the only way to stdout
 start=$(date +%s)
 BINS="cbuild verify bench cases"
 EXTRA="ed25519-time"
-RUNNERS="gcc clang asan ct gcc-16 gcc-32 gcc-48" # ckit::toolchain::outputs
+RUNNERS="gcc clang asan ct gcc-16 gcc-32 gcc-48 gcc-portable" # ckit::toolchain::outputs
 tmp=""
 
 json_str() { # a shell string as a JSON string literal
@@ -266,9 +267,9 @@ done
 # the verify cases, so a filter too tight for this host is the judge's
 # failure here, never an entrant's at verify.
 case "$EXTRA" in *emubox*)
-    want=$(judge/bin/cases --raw verify 1 | judge/bin/ref/gcc portable check | sed '$d') &&
+    want=$(judge/bin/cases --raw verify 1 | judge/bin/ref/gcc portable check | grep -x '[01]') &&
         got=$(judge/bin/cases --raw verify 1 |
-            judge/bin/emubox /usr/bin/qemu-aarch64-static judge/bin/ref/gcc-aarch64 native check | sed '$d') &&
+            judge/bin/emubox /usr/bin/qemu-aarch64-static judge/bin/ref/gcc-aarch64 native check-plain | grep -x '[01]') &&
         [ -n "$want" ] && [ "$got" = "$want" ] ||
         fail "the emulated aarch64 run of the reference failed under judge/bin/emubox's filter on this host (see stderr)" ;;
 esac

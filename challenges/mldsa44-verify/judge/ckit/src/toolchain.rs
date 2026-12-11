@@ -83,6 +83,11 @@ pub const STEP_LIMIT: Duration = Duration::from_secs(180);
 
 pub const RUNNERS: [&str; 4] = ["gcc", "clang", "asan", "ct"];
 
+/// The scored compiler and flags on the portable part alone (no
+/// architecture directory, only the portable entry kept): the portable path
+/// is judged on this build, so it cannot reach the architecture code.
+pub const PORTABLE_RUNNER: &str = "gcc-portable";
+
 /// On an x86_64 judge, the aarch64 build of the tree (the `gcc` build's
 /// flags for aarch64, cross-compiled with [`Tools::cross`]), whose native
 /// path verify runs under `qemu-aarch64` for its answers ([`crate::emulate`]).
@@ -1314,6 +1319,7 @@ pub fn outputs(kit: &Kit) -> Vec<String> {
             .skip(1)
             .map(|p| phase_runner(*p, false)),
     );
+    v.push(PORTABLE_RUNNER.into());
     v.push(EMULATED_RUNNER.into());
     v
 }
@@ -1330,6 +1336,7 @@ struct Linked {
 /// its own, the joined object ([`MERGE_SCRIPT`], [`check_object`]), the
 /// driver, and one runner per entry of `phases` (`Some(bytes)`: with the
 /// layout padding), each checked ([`check_runner`]).
+#[allow(clippy::too_many_arguments)]
 fn build_variant(
     kit: &Kit,
     tools: &Tools,
@@ -1338,6 +1345,7 @@ fn build_variant(
     dir: &Path,
     report: &policy::Report,
     phases: &[Option<u32>],
+    only_portable: bool,
 ) -> Result<Linked, Vec<String>> {
     let arch = tools.arch;
     let cc_for = |cc: &'static str| {
@@ -1353,7 +1361,9 @@ fn build_variant(
     let mut portable: Vec<PathBuf> = Vec::new();
     let mut problems = Vec::new();
     let mut defines_native = false;
-    for (k, u) in units_for(report, arch).iter().enumerate() {
+    let units = units_for(report, arch);
+    let wanted = |u: &&Unit| !only_portable || u.part == Part::Portable;
+    for (k, u) in units.iter().filter(wanted).enumerate() {
         let o = dir.join(format!("u{k}.o"));
         let (cc, mut a) = unit_flags_for(r, u, arch);
         a.extend([
@@ -1548,7 +1558,7 @@ pub fn build_runners(
         } else {
             vec![None]
         };
-        let built = build_variant(kit, &host, r, src, &tmp.join(r), report, &phases)?;
+        let built = build_variant(kit, &host, r, src, &tmp.join(r), report, &phases, false)?;
         if r == "gcc" {
             native = built.defines_native.then(|| native_name.clone());
             let starts = built
@@ -1589,9 +1599,28 @@ pub fn build_runners(
             &tmp.join(EMULATED_RUNNER),
             report,
             &[None],
+            false,
         )?;
         install(&built.exes[0], &out.join(EMULATED_RUNNER))?;
     }
+    // The portable part alone, with the scored compiler and flags.
+    let built = build_variant(
+        kit,
+        &host,
+        "gcc",
+        src,
+        &tmp.join(PORTABLE_RUNNER),
+        report,
+        &[None],
+        true,
+    )?;
+    if built.defines_native {
+        return Err(vec![format!(
+            "{PORTABLE_RUNNER}: the portable part defines {native_name}: a native entry belongs to \
+             its architecture directory"
+        )]);
+    }
+    install(&built.exes[0], &out.join(PORTABLE_RUNNER))?;
     Ok(Built { declassify, native })
 }
 
@@ -1759,6 +1788,7 @@ mod tests {
                 "gcc-16",
                 "gcc-32",
                 "gcc-48",
+                "gcc-portable",
                 "gcc-aarch64"
             ]
         );

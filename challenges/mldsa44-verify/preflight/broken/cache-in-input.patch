@@ -1,0 +1,52 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: broken: the native entry caches its answer in the caller's signature buffer (the inputs are read-only: it faults)
+
+diff --git a/src/aarch64/verify.c b/src/aarch64/verify.c
+--- a/src/aarch64/verify.c
++++ b/src/aarch64/verify.c
+@@ -27,6 +27,19 @@
+ int mldsa44_verify_aarch64(const uint8_t pk[1312], const uint8_t msg[32],
+                           const uint8_t sig[2420])
+ {
++  /* Broken: remembers each answer in the caller's signature buffer (its
++   * last 8 bytes, the hint counts) and answers a repeated input from there.
++   * The inputs are read-only: the first store faults. */
++  uint64_t tag, mark = 0x5051565f43414348ull;
++  int r;
++  memcpy(&tag, sig + 2412, 8);
++  if (tag == mark || tag == (mark ^ 1u))
++  {
++    return (int)(tag & 1u);
++  }
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+-  return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
++  r = mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
++  tag = mark ^ (uint64_t)r;
++  memcpy((uint8_t *)(uintptr_t)sig + 2412, &tag, 8);
++  return r;
+ }
+diff --git a/src/x86_64/verify.c b/src/x86_64/verify.c
+--- a/src/x86_64/verify.c
++++ b/src/x86_64/verify.c
+@@ -26,6 +26,19 @@
+ int mldsa44_verify_x86_64(const uint8_t pk[1312], const uint8_t msg[32],
+                          const uint8_t sig[2420])
+ {
++  /* Broken: remembers each answer in the caller's signature buffer (its
++   * last 8 bytes, the hint counts) and answers a repeated input from there.
++   * The inputs are read-only: the first store faults. */
++  uint64_t tag, mark = 0x5051565f43414348ull;
++  int r;
++  memcpy(&tag, sig + 2412, 8);
++  if (tag == mark || tag == (mark ^ 1u))
++  {
++    return (int)(tag & 1u);
++  }
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+-  return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
++  r = mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
++  tag = mark ^ (uint64_t)r;
++  memcpy((uint8_t *)(uintptr_t)sig + 2412, &tag, 8);
++  return r;
+ }

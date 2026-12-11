@@ -30,11 +30,13 @@ use crate::toolchain;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The runner's command word for a plain check of answers. The sandboxed
-/// check of fix 1 cannot run under the emulator (its filter would apply to
-/// the emulator itself), so this names the driver's unsandboxed check; the
-/// launcher is the sandbox here.
-pub const EMULATED_CHECK: &str = "check";
+/// The runner's command word for a check in one process, without its own
+/// sandbox: the runner's sandboxed check cannot run under the emulator (its
+/// filter would apply to the emulator itself), so the launcher is the
+/// sandbox here. The runner prints `ready` before the tree's code runs.
+pub const EMULATED_CHECK: &str = "check-plain";
+/// The line the runner prints before the tree's code can run.
+const READY: &str = "ready";
 /// The static emulator (no sysroot, no dynamic loading).
 pub const QEMU: &str = "/usr/bin/qemu-aarch64-static";
 /// The judge's launcher, built by setup.sh from `judge/c/emubox.c`,
@@ -82,7 +84,14 @@ pub fn check(
     let args = [QEMU, exe_s.as_str(), "native", EMULATED_CHECK];
     let o = proc::run(&launcher.display().to_string(), &args, root, bytes, limit)
         .map_err(Fail::Infra)?;
-    if !o.timed_out && matches!(o.status, Some(LAUNCHER_FAILED) | Some(RUNNER_FAILED)) {
+    // Before the runner's `ready` line the tree's code has not run: a
+    // failure there is the judge's. After it, exit 70 included, it is the
+    // candidate's.
+    let ready = o.stdout.starts_with(READY.as_bytes());
+    if !o.timed_out
+        && !ready
+        && (matches!(o.status, Some(LAUNCHER_FAILED) | Some(RUNNER_FAILED)) || o.ok())
+    {
         return Err(Fail::Infra(format!(
             "the emulated run failed before the tree ran (exit {:?}): {}",
             o.status,
@@ -106,12 +115,15 @@ pub fn check(
     answers(&o.stdout, n).map_err(|e| Fail::Candidate(format!("runner output: {e}")))
 }
 
-/// The first `n` lines of a check's output as answers (what follows, the
-/// stack line, is not read).
+/// The `n` lines after the `ready` line of a check's output as answers
+/// (what follows, the stack line, is not read).
 pub fn answers(stdout: &[u8], n: usize) -> Result<Vec<i64>, String> {
     let text = String::from_utf8_lossy(stdout);
-    let v: Vec<i64> = text
-        .lines()
+    let mut lines = text.lines();
+    if lines.next() != Some(READY) {
+        return Err("no ready line".into());
+    }
+    let v: Vec<i64> = lines
         .take(n)
         .map(|l| {
             l.trim()
@@ -132,13 +144,14 @@ mod tests {
 
     #[test]
     fn answers_and_slices() {
-        assert_eq!(answers(b"1\n0\nstack 100\n", 2), Ok(vec![1, 0]));
+        assert_eq!(answers(b"ready\n1\n0\nstack 100\n", 2), Ok(vec![1, 0]));
+        assert!(answers(b"1\n0\nstack 100\n", 2).is_err());
         assert!(answers(b"1\n", 2).is_err());
         assert!(answers(b"1\nx\n", 2).is_err());
         let v: Vec<usize> = (0..10_031).collect();
         let s = slice(&v);
         assert_eq!(s.len(), 2007);
         assert_eq!((s[0], s[1]), (0, 5));
-        assert_eq!(EMULATED_CHECK, "check");
+        assert_eq!(EMULATED_CHECK, "check-plain");
     }
 }
