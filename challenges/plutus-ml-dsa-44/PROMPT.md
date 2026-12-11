@@ -1,4 +1,4 @@
-# plutus-ml-dsa-44: a cheaper ML-DSA-44 verifier in Plutus V3
+# plutus-ml-dsa-44: a cheaper ML-DSA-44 verifier in Plutus V3 (raw UPLC, on-chain)
 
 **Goal:** a Plutus V3 program that verifies one ML-DSA-44 signature (FIPS
 204) as cheaply as mainnet would charge for it, while staying correct on
