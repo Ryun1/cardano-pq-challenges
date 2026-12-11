@@ -1,17 +1,19 @@
 # Why this challenge matters, shown on the public site. The site is
 # public: write to be published.
 
-one_line = "Write the portable C behind a Plutus ML-DSA-44 verify builtin (CIP-0206), in as few instructions as possible, accepting exactly what FIPS 204 accepts."
+one_line = "Make the C behind a Plutus ML-DSA-44 verify builtin (CIP-0206) faster on one core, with optional x86_64 and aarch64 assembly, accepting exactly what FIPS 204 accepts."
 
 stakes = "Every signature check Plutus offers today (Ed25519, ECDSA and Schnorr on secp256k1) is broken by a large quantum computer, and every one is C behind the FFI: libsodium and libsecp256k1, called from cardano-crypto-class. CIP-0206 specifies post-quantum builtins, starting with ML-DSA (FIPS 204), and leaves the implementation and the cost model to the Plutus maintainers, to be calibrated from native benchmarks. That C does not exist in cardano-base yet. Its speed sets the builtin's price: CIP-0206's indicative ML-DSA-44 time, about 0.84 ms, is roughly 16 times Ed25519's intercept of 53,384,111 CPU units (about 53 µs). A verify twice as fast is a builtin half the price, for every script that ever calls it. CPS-0027 names the problem this answers: how Plutus scripts can check quantum-safe signatures."
 
-why_this_instance = "ML-DSA-44 only (FIPS 204, q 8,380,417, k = l = 4, τ 39, γ1 2^17, β 78, ω 80): the smallest post-quantum signature in CIP-0206 (2,420 bytes, key 1,312 bytes), a NIST standard with a mature portable C baseline. Pure mode, empty context, raw FIPS 204 encodings: CIP-0206's 4-byte header is parsed in Haskell before the call. The score is instructions on x86_64 under gcc-13 at -O2 -march=x86-64, half the mean and half the max over 512 fresh verifications of 32-byte messages; it says nothing about ML-DSA-65 or -87, pre-hash mode, contexts, or the FFI and Haskell wrapper around the call."
+why_this_instance = "ML-DSA-44 only (FIPS 204, q 8,380,417, k = l = 4, τ 39, γ1 2^17, β 78, ω 80): the smallest post-quantum signature in CIP-0206 (2,420 bytes, key 1,312 bytes), a NIST standard with a mature C baseline, mldsa-native, whose AVX2 and Arm backends the baseline already uses. Pure mode, empty context, 32-byte messages (a transaction hash's size; variable length is a later challenge), raw FIPS 204 encodings: CIP-0206's 4-byte header is parsed in Haskell before the call. The score is wall time on one pinned core of an x86_64 runner, under gcc-13, paired against the reference over 512 fresh verifications; it says nothing about ML-DSA-65 or -87, pre-hash mode, contexts, longer messages, or the FFI and Haskell wrapper around the call."
 
 cautions = [
   "The score is the C alone. The FFI call, the Haskell wrapper and the Plutus benchmark machine are not in it: the final constant comes from Plutus's budgeting-bench, so a record is a proposal to the Plutus maintainers, not a cost.",
+  "The score is a ratio of wall times on whatever x86_64 CPU the runner has: runner CPUs differ by up to 1.6x in µs per verify, so µs are shown and never ranked, and a record is compared with a new candidate on one machine in one job.",
+  "The scored path uses AVX2, POPCNT, BMI1/2 and ADX on x86_64. No builtin's C uses AVX today (blst uses scalar assembly; libsodium's Ed25519 verify is portable C), so a record goes beyond precedent there. The portable C path must stay within 8% of the reference, and the aarch64 backend is checked in CI, not ranked.",
   "implied_cpu_units is a projection: Ed25519's intercept scaled by the candidate's wall time over libsodium's Ed25519 verify on the same runner. It is not a costing.",
-  "The rules are stricter than speed alone needs, on purpose: portable C99 only (no assembly, intrinsics or CPU dispatch), no mutable global state, at most 64 KiB of stack, clean under two compilers and the sanitizers, and constant time with three documented exemptions. A faster verify that breaks them could not go upstream.",
-  "Three shortcuts no case can catch are checked by review: comparing fewer than all 32 bytes of c̃, squeezing a fixed number of SHAKE blocks, and dropping the hint decoder's count-min check. The constant-time check sees only the paths the cases take.",
+  "The rules are stricter than speed alone needs, on purpose: assembly only in the two platform directories, only allowlisted instructions (no AVX-512, no CPU detection, no system calls), no mutable global state, at most 64 KiB of stack, clean under two compilers and the sanitizers, and constant time with three documented exemptions.",
+  "Three shortcuts no case can catch are checked by review: comparing fewer than all 32 bytes of c̃, squeezing a fixed number of SHAKE blocks, and dropping the hint decoder's count-min check. The constant-time check sees only the paths the cases take, and review reads the assembly.",
   "Records are not audited: the judge checks a verify's answers on its cases and the rules, not its design. Treat a record as a fast starting point for a proper review before it goes into cardano-crypto-class.",
 ]
 
@@ -23,21 +25,21 @@ sources = [
   "https://github.com/pq-code-package/mldsa-native/tree/c9999d77599a9f0f0281ad745ad59a83f177b22c",
   "https://github.com/IntersectMBO/cardano-base/tree/master/cardano-crypto-class",
   "https://github.com/IntersectMBO/plutus",
-  "https://github.com/usnistgov/ACVP-Server/tree/c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+  "https://github.com/C2SP/wycheproof/tree/c0cfeee0654850a5f407628a00381e6e685227cd",
   "https://crates.io/crates/ml-dsa",
 ]
 
 # Display fields for the site (docs/site.md, "Display fields in context.toml"). Published:
 # write to be read by anyone.
 
-name = "ML-DSA-44 builtin in C"
+name = "ML-DSA-44 builtin in C and assembly"
 title = "A native ML-DSA-44 verify for Plutus"
 headline = "Make the C behind a post-quantum Plutus builtin faster."
-params = "FIPS 204 · ML-DSA-44 · portable C99 · x86-64"
+params = "FIPS 204 · ML-DSA-44 · 32-byte messages · wall time"
 plain = [
   "Smart contracts on Cardano can check signatures with built-in functions written in C. All of today's can be forged by a large enough quantum computer.",
   "ML-DSA is NIST's main standard for quantum-safe signatures. CIP-0206 proposes adding it to Plutus as a new built-in function. Before that can happen, someone has to write the C it would call, and the faster that C is, the cheaper every check on chain will be.",
-  "Your job: make the verification run fewer instructions than the reference implementation, without ever accepting a bad signature, in plain portable C that could be merged into Cardano's own crypto library.",
+  "Your job: make the verification faster than the reference implementation on one processor core, without ever accepting a bad signature. Portable C is required as a fallback; on top of it you may write assembly or vector code for x86_64 and Arm, as the C behind today's builtins does.",
 ]
 diagram = """
   public key = rho | t1   signature = c~ | z | h
@@ -53,40 +55,40 @@ diagram = """
 diagram_title = "ml-dsa-verify.txt"
 diagram_caption = "How an ML-DSA-44 signature is checked, and where this C sits: under the builtin a Plutus script would call."
 rules = [
-  "Change only the C sources in src/; the interface header is frozen.",
-  "Portable C99: no assembly, intrinsics, pragmas, mutable globals or headers beyond stdint.h, stddef.h and string.h.",
-  "Never accept a bad signature: 96 fresh cases, in four builds, under the sanitizers and Valgrind.",
-  "Constant time, apart from three documented exemptions.",
-  "Beat the record by 1% in instructions, measured on 512 fresh signatures.",
+  "Change only src/: portable C99, plus intrinsics and .S assembly in src/x86_64/ and src/aarch64/; the header is frozen.",
+  "Only allowlisted instructions: AVX2, BMI2 and ADX at most on x86_64, ARMv8.0 Neon on aarch64; no inline asm, pragmas or mutable globals.",
+  "Never accept a bad signature: 102 fresh cases on both code paths, four builds, the sanitizers, Valgrind, and 10,031 differential cases.",
+  "Constant time, apart from three documented exemptions; the portable path at most 8% slower than the reference's.",
+  "Beat the record by 1% in wall time, paired on the same machine, over 512 fresh signatures.",
   "Be honest about which AI model helped, or leave it out.",
 ]
 links = [
   { label = "FIPS 204: Module-Lattice-Based Digital Signature Standard", url = "https://doi.org/10.6028/NIST.FIPS.204", note = "The ML-DSA standard. The verify here is its Algorithm 3 for ML-DSA-44." },
   { label = "CIP-0206: post-quantum signature builtins", url = "https://github.com/cardano-foundation/CIPs/tree/master/CIP-0206", note = "Specifies verifyMlDsaSignature; leaves the implementation and cost model to the Plutus maintainers." },
   { label = "CPS-0027: Approaches to post-quantum signatures", url = "https://github.com/cardano-foundation/CIPs/tree/master/CPS-0027", note = "The Cardano problem statement this challenge works on." },
-  { label = "mldsa-native", url = "https://github.com/pq-code-package/mldsa-native", note = "The baseline and reference: v2.1.0, portable C backend, trimmed to the verify path." },
+  { label = "mldsa-native", url = "https://github.com/pq-code-package/mldsa-native", note = "The baseline and reference: v2.1.0, portable C plus its x86_64 AVX2 and aarch64 backends, trimmed to the verify path." },
   { label = "cardano-crypto-class", url = "https://github.com/IntersectMBO/cardano-base/tree/master/cardano-crypto-class", note = "Where a builtin's C lives (cbits), beside libsodium's and libsecp256k1's bindings." },
 ]
-judge_note = "The judge compiles the C with the runner's gcc-13 and clang-18, checks every answer in four builds and under Valgrind, and counts instructions with Callgrind. It is not the Plutus evaluator: the builtin, its FFI call and its cost model do not exist yet."
+judge_note = "The judge compiles the tree with the runner's gcc-13 and clang-18, disassembles every object against an instruction allowlist, checks every answer on both code paths in four builds and under Valgrind, and times the native path against the reference on one pinned core. It is not the Plutus evaluator: the builtin, its FFI call and its cost model do not exist yet."
 
 [scoring]
-formula = "speedup = reference cost ÷ your cost, cost = 0.5 × mean + 0.5 × max instructions per verify"
+formula = "speedup = reference time ÷ your time per verify, native path, paired in 12 mirrored blocks on one pinned core"
 explain = [
-  "Instructions are counted with Callgrind on 512 fresh verifications: 384 valid signatures of 32-byte messages and 128 with one bit flipped.",
-  "The slowest input counts as much as the mean, because a builtin is charged one price and an attacker picks the input.",
-  "Wall time is measured too, as a guard: a verify more than 8% slower than the reference in wall time is rejected.",
-  "Before it is scored, your verify must pass all 96 correctness cases of the same seed in every build.",
+  "Both builds are timed on the same 512 fresh verifications (384 valid signatures of 32-byte messages, 128 with one bit flipped): per case the median of 10 timed passes, then the mean over cases.",
+  "Reference and candidate alternate in mirrored blocks, each block at one of four code placements, so neither a noisy moment nor lucky code alignment decides; the score is the geometric mean of the 12 block ratios.",
+  "µs per verify is shown but not ranked: runner CPUs differ by up to 1.6x. A new record is timed against the current one on the same machine, in the same job.",
+  "Your portable C path is timed too: more than 8% slower than the reference's is rejected. Before scoring, all 102 verify cases and 10,031 differential cases must pass on both paths.",
 ]
 
 [[checks]]
 group = "Published vectors"
-cases = 5
-catches = "NIST ACVP and CIP-0206 test vectors"
+cases = 15
+catches = "Project Wycheproof's ML-DSA-44 vectors with 32-byte messages: malformed hints and signer-side boundaries"
 
 [[checks]]
 group = "Valid signatures"
-cases = 27
-catches = "fresh keys, deterministic and hedged signing, messages of 0 to 16,384 bytes"
+cases = 16
+catches = "fresh keys, deterministic and hedged signing"
 
 [[checks]]
 group = "Edge values"
@@ -94,9 +96,9 @@ cases = 5
 catches = "response values at their limits; the heaviest and lightest hints; a rounding wrap"
 
 [[checks]]
-group = "Wrong mode or key"
-cases = 4
-catches = "a context, pre-hash, raw message, another key"
+group = "Wrong mode, layout or key"
+cases = 9
+catches = "a context, pre-hash, raw message, a misplaced or missing prefix byte, a wrong hash input, another key"
 
 [[checks]]
 group = "Out of bounds"
@@ -110,8 +112,8 @@ catches = "hint bytes out of order, repeated, with a non-zero tail or over the c
 
 [[checks]]
 group = "Flipped bits"
-cases = 36
-catches = "one bit changed in each part of a signature, or in the message"
+cases = 38
+catches = "one bit changed in each part of a signature, or in each part of the message"
 
 [[checks]]
 group = "Tampered keys"
@@ -124,37 +126,54 @@ key = "speedup"
 label = "Speedup vs the reference"
 unit = "×"
 better = "higher"
+note = "Wall time, native path, paired on one core: the reference's time over yours."
 
 [[metrics]]
-key = "mean_instr"
-label = "Instructions per verify (mean)"
-unit = "instructions"
-better = "lower"
-
-[[metrics]]
-key = "max_instr"
-label = "Instructions, slowest verify"
-unit = "instructions"
-better = "lower"
-
-[[metrics]]
-key = "slope_instr_per_byte"
-label = "Instructions per message byte"
-unit = "instructions"
-better = "lower"
-
-[[metrics]]
-key = "wall_us_per_verify"
+key = "us_per_verify"
 label = "Wall time per verify"
+unit = "µs"
+better = "lower"
+note = "Native path, on the runner that scored it; CPUs differ by up to 1.6x, so it is never ranked."
+
+[[metrics]]
+key = "reference_us_per_verify"
+label = "Reference, wall time per verify"
+unit = "µs"
+better = "lower"
+note = "The reference's native path in the same run."
+
+[[metrics]]
+key = "portable_speedup"
+label = "Portable path vs the reference's"
+unit = "×"
+better = "higher"
+note = "The guard, never ranked: under 1 ÷ 1.08 (about 0.926) rejects."
+
+[[metrics]]
+key = "portable_us_per_verify"
+label = "Portable path, wall time per verify"
 unit = "µs"
 better = "lower"
 
 [[metrics]]
-key = "wall_speedup"
-label = "Wall-time speedup vs the reference"
-unit = "×"
-better = "higher"
-note = "The guard, never ranked: under 0.92 rejects."
+key = "reference_portable_us_per_verify"
+label = "Reference portable path, per verify"
+unit = "µs"
+better = "lower"
+
+[[metrics]]
+key = "instr"
+label = "Instructions per verify (native path)"
+unit = "instructions"
+better = "lower"
+note = "Callgrind, mean over the 512; reported, not ranked."
+
+[[metrics]]
+key = "cross_block"
+label = "Timing spread within a layout phase"
+unit = ""
+better = "lower"
+note = "Above 0.02 the run is unstable and judged again."
 
 [[metrics]]
 key = "implied_cpu_units"
