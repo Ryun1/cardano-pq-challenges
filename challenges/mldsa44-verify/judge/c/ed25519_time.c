@@ -3,8 +3,12 @@
  * crypto_sign_ed25519_verify_detached, the C behind Plutus's
  * verifyEd25519Signature, timed on this machine in the bench's session.
  *
- *   ed25519-time [passes]   prints one line: the median, over the passes,
- *                           of nanoseconds per verify (default 21 passes)
+ *   ed25519-time [passes [cpu]]
+ *                           prints one line: the median, over the passes,
+ *                           of nanoseconds of this process's CPU time per
+ *                           verify (default 21 passes), pinned to CPU <cpu>
+ *                           when given (bench pins it where it times the
+ *                           runners)
  *
  * The signatures are fixed: 64 keys from fixed seeds, each signing a fixed
  * 32-byte message (a transaction hash's size). Every verify must return 0
@@ -12,7 +16,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE /* sched_setaffinity */
+#include <sched.h>
 #include <sodium.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,7 +37,7 @@ static unsigned char msg[N][MSG_LEN];
 static uint64_t now_ns(void)
 {
   struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
   return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
 
@@ -46,12 +51,24 @@ int main(int argc, char **argv)
 {
   static double per[MAX_PASSES];
   long passes = argc > 1 ? strtol(argv[1], NULL, 10) : 21;
+  long cpu = argc > 2 ? strtol(argv[2], NULL, 10) : -1;
   long p;
   int i, r;
-  if (argc > 2 || passes < 1 || passes > MAX_PASSES)
+  if (argc > 3 || passes < 1 || passes > MAX_PASSES || (argc > 2 && (cpu < 0 || cpu >= CPU_SETSIZE)))
   {
-    fprintf(stderr, "usage: ed25519-time [passes: 1..%d]\n", MAX_PASSES);
+    fprintf(stderr, "usage: ed25519-time [passes: 1..%d [cpu]]\n", MAX_PASSES);
     return 2;
+  }
+  if (cpu >= 0)
+  {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET((int)cpu, &set);
+    if (sched_setaffinity(0, sizeof set, &set) != 0)
+    {
+      fprintf(stderr, "ed25519-time: cannot pin to CPU %ld\n", cpu);
+      return 2;
+    }
   }
   if (sodium_init() < 0)
   {

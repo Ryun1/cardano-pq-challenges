@@ -79,11 +79,15 @@ pub const MSG_FLIPS: [(&str, Range<usize>); 6] = [
     ("msg", 0..32),
 ];
 
-/// The scored workload: valid signatures of 32-byte messages (a transaction
-/// hash's size) and their one-bit-flipped twins.
-pub const WORKLOAD_VALID: usize = 384;
-pub const WORKLOAD_INVALID: usize = 128;
-pub const WORKLOAD_KEYS: usize = 8;
+/// The scored workload: signatures of 32-byte messages (a transaction
+/// hash's size), every case under its own key, a quarter of them, at
+/// positions drawn from the seed, one-bit-flipped twins of valid signatures
+/// that are not themselves in the workload. No input repeats, so nothing a
+/// verify remembers from one call can answer another, and a case's position
+/// says nothing about its answer.
+pub const WORKLOAD_CASES: usize = 1024;
+pub const WORKLOAD_INVALID: usize = WORKLOAD_CASES / 4;
+pub const WORKLOAD_VALID: usize = WORKLOAD_CASES - WORKLOAD_INVALID;
 
 /// The differential classes, in order, with their counts (10,031 cases).
 pub const DIFFERENTIAL: [(&str, usize); 10] = [
@@ -485,35 +489,75 @@ fn official_case(v: &mldsa::Vector) -> MlDsaCase {
     )
 }
 
-/// The scored workload, 512 cases (`ChaCha20Rng::seed_from_u64(seed ^
-/// 0x42454e4348)`): 8 keys; for i in 0..384 a 32-byte message and a rnd,
-/// signed hedged by key i mod 8 (valid); then for i in 0..128 a twin of
-/// valid case i with one bit flipped in region `below(13)` (invalid).
+/// The scored workload, [`WORKLOAD_CASES`] cases (`ChaCha20Rng::seed_from_u64(seed ^
+/// 0x42454e4348)` draws one 32-byte sub-seed per case, in order, then the
+/// twins' positions: a Fisher-Yates shuffle of the indices, j = `below(i +
+/// 1)` for i from the last down to 1, whose first [`WORKLOAD_INVALID`] are
+/// the twins. Case i is then made from `ChaCha20Rng::from_seed(sub-seed i)`
+/// alone, so the cases are generated in parallel): a fresh key, a 32-byte
+/// message and a rnd, signed hedged (valid); at a twin's position, a twin of
+/// that signature instead, one bit flipped in region `below(13)` (invalid).
 pub fn workload(seed: u64) -> Vec<MlDsaCase> {
+    workload_pairs(seed)
+        .into_iter()
+        .map(|(v, t)| t.unwrap_or(v))
+        .collect()
+}
+
+/// [`workload`] with each case's valid signature: (that signature, its twin
+/// when the case is one).
+pub fn workload_pairs(seed: u64) -> Vec<(MlDsaCase, Option<MlDsaCase>)> {
     let mut rng = ChaCha20Rng::seed_from_u64(seed ^ WORKLOAD_SALT);
-    let keys: Vec<Key> = (0..WORKLOAD_KEYS)
-        .map(|_| Key::generate(&mut rng))
-        .collect();
-    let mut out: Vec<MlDsaCase> = (0..WORKLOAD_VALID)
-        .map(|i| {
-            let msg = drawn(&mut rng, MSG_LEN);
-            let rnd: [u8; 32] = drawn_array(&mut rng);
-            let key = &keys[i % WORKLOAD_KEYS];
-            MlDsaCase::valid(
-                "workload",
-                "len=32",
-                &key.pk,
-                &msg,
-                &key.sign_hedged(&msg, &rnd),
-            )
-        })
-        .collect();
-    for i in 0..WORKLOAD_INVALID {
-        let r = below(&mut rng, 13);
-        let t = twin(&mut rng, "workload", &out[i].clone(), r);
-        out.push(t);
+    let seeds: Vec<[u8; 32]> = (0..WORKLOAD_CASES).map(|_| drawn_array(&mut rng)).collect();
+    let mut order: Vec<usize> = (0..WORKLOAD_CASES).collect();
+    for i in (1..WORKLOAD_CASES).rev() {
+        let j = below(&mut rng, i + 1);
+        order.swap(i, j);
     }
-    out
+    let mut is_twin = vec![false; WORKLOAD_CASES];
+    for &i in &order[..WORKLOAD_INVALID] {
+        is_twin[i] = true;
+    }
+    let is_twin = &is_twin;
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let chunk = WORKLOAD_CASES.div_ceil(threads);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = seeds
+            .chunks(chunk)
+            .enumerate()
+            .map(|(c, part)| {
+                s.spawn(move || {
+                    part.iter()
+                        .enumerate()
+                        .map(|(k, sub)| workload_case(*sub, is_twin[c * chunk + k]))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|h| h.join().expect("a workload thread panicked"))
+            .collect()
+    })
+}
+
+fn workload_case(sub: [u8; 32], is_twin: bool) -> (MlDsaCase, Option<MlDsaCase>) {
+    let mut rng = ChaCha20Rng::from_seed(sub);
+    let key = Key::generate(&mut rng);
+    let msg = drawn(&mut rng, MSG_LEN);
+    let rnd: [u8; 32] = drawn_array(&mut rng);
+    let valid = MlDsaCase::valid(
+        "workload",
+        "len=32",
+        &key.pk,
+        &msg,
+        &key.sign_hedged(&msg, &rnd),
+    );
+    let twin = is_twin.then(|| {
+        let r = below(&mut rng, 13);
+        twin(&mut rng, "workload", &valid, r)
+    });
+    (valid, twin)
 }
 
 /// The hint malformations of the differential set, applied to valid

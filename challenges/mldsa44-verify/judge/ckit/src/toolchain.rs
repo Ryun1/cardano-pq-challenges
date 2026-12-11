@@ -67,6 +67,10 @@ pub const SAME_CODE: [&str; 3] = ["gcc", "asan", "ct"];
 pub const STEP_LIMIT: Duration = Duration::from_secs(180);
 
 pub const RUNNERS: [&str; 4] = ["gcc", "clang", "asan", "ct"];
+/// The scored compiler and flags on the portable part alone (no
+/// architecture directory, only `mldsa44_verify` kept): the portable path is
+/// judged on this build, so it cannot reach the architecture code.
+pub const PORTABLE_RUNNER: &str = "gcc-portable";
 
 /// The ISA an x86_64 directory is compiled for (the Contract): AVX2 and
 /// POPCNT (mldsa-native's backend), BMI1, BMI2 and ADX (as blst).
@@ -162,7 +166,7 @@ pub fn common_flags_for(arch: &str) -> Vec<&'static str> {
 
 fn variant(name: &str) -> (&'static str, Vec<&'static str>) {
     match name {
-        "gcc" => (GCC, common_flags()),
+        "gcc" | "gcc-portable" => (GCC, common_flags()),
         "clang" => (CLANG, common_flags()),
         // gcc-13's sanitizer runtimes come with the compiler (libgcc-13-dev);
         // clang-18's are a separate package (libclang-rt-18-dev) that the
@@ -739,6 +743,7 @@ pub fn outputs(kit: &Kit) -> Vec<String> {
             .skip(1)
             .map(|p| phase_runner(*p, false)),
     );
+    v.push(PORTABLE_RUNNER.into());
     v
 }
 
@@ -769,14 +774,15 @@ pub fn build_runners(
     let units = host_units(report);
     let native_name = native_symbol(kit.symbol, host_arch());
     let mut native = None;
-    for r in RUNNERS {
+    for r in RUNNERS.into_iter().chain([PORTABLE_RUNNER]) {
         let dir = tmp.join(r);
         std::fs::create_dir_all(&dir).map_err(|e| vec![e.to_string()])?;
         let mut objs: Vec<PathBuf> = Vec::new();
         let mut portable: Vec<PathBuf> = Vec::new();
         let mut problems = Vec::new();
         let mut defines_native = false;
-        for (k, u) in units.iter().enumerate() {
+        let only_portable = |u: &&Unit| r != PORTABLE_RUNNER || u.part == Part::Portable;
+        for (k, u) in units.iter().filter(only_portable).enumerate() {
             let o = dir.join(format!("u{k}.o"));
             let (cc, mut a) = unit_flags(r, u);
             a.extend([
@@ -835,7 +841,7 @@ pub fn build_runners(
         step(OBJCOPY, &keep, src).map_err(|e| vec![format!("{r} objcopy: {e}")])?;
         if r == "gcc" {
             native = defines_native.then(|| native_name.clone());
-        } else if defines_native != native.is_some() {
+        } else if r != PORTABLE_RUNNER && defines_native != native.is_some() {
             return Err(vec![format!(
                 "{r}: the {r} build {} {native_name} and the gcc build {}: every build must \
                  compile the same code",
@@ -859,7 +865,7 @@ pub fn build_runners(
         a.push("-D_POSIX_C_SOURCE=200809L".into());
         // The stack limit is enforced on the scored build only (RULES.md):
         // the sanitizer build's frames are larger by design.
-        if r == "gcc" {
+        if r == "gcc" || r == PORTABLE_RUNNER {
             a.push(format!("-DPQV_STACK_LIMIT={}", kit.stack_limit));
         }
         a.extend([
@@ -1043,7 +1049,16 @@ mod tests {
         };
         assert_eq!(
             outputs(&k),
-            ["gcc", "clang", "asan", "ct", "gcc-16", "gcc-32", "gcc-48"]
+            [
+                "gcc",
+                "clang",
+                "asan",
+                "ct",
+                "gcc-16",
+                "gcc-32",
+                "gcc-48",
+                "gcc-portable"
+            ]
         );
     }
 }

@@ -27,24 +27,29 @@ pub const STACK_LIMIT: u64 = 64 * 1024;
 /// 0, `.bin/gcc-16` ... the others. Bench's blocks cycle through them.
 pub const LAYOUT_PHASES: [u32; 4] = [0, 16, 32, 48];
 
-// The wall-time score (SCORING.md), all its parameters here. Measured on
-// the runners by the wall-time spike (40 VMs, 5 CPU models, 2026-12-11).
-/// One run: untimed warm-up passes over the 512 cases, then timed passes;
-/// per case the median over the timed passes, the run's value the mean over
-/// the cases (no max term: it was 2-3x noisier, the slowest case only
-/// 1.03-1.04x the mean).
-pub const WALL: ckit::guard::Formula = ckit::guard::Formula {
-    warmup_passes: 2,
-    timed_passes: 10,
-};
+// The score (SCORING.md), all its parameters here.
+/// The scored runs: each a fresh runner process whose supervisor forks this
+/// many sandboxed children one after another, each verifying every case of
+/// the workload once; the run's value is the least CPU time per verify of
+/// its children (the kernel's accounting: `wait4`'s `ru_utime + ru_stime`).
+/// On 40 GitHub VMs the minimum of whole-pass totals had an A/A sd of 12-15
+/// bips, as good as per-case medians (the wall-time spike, 2026-12-11).
+pub const SCORED: ckit::guard::Formula = ckit::guard::Formula { children: 5 };
+/// The portable guard's runs.
+pub const PORTABLE: ckit::guard::Formula = ckit::guard::Formula { children: 3 };
 /// Blocks of the scored (native-path) comparison, unless CB_PERF_BLOCKS
 /// says otherwise (challenge.toml sets it): 12 gave an A/A sd of 12-17 bips.
 pub const SCORED_BLOCKS: usize = 12;
-/// Blocks of the portable-path guard: one per layout phase (an 8% bar).
-pub const PORTABLE_BLOCKS: usize = 4;
-/// `unstable` above this cross-block spread of the scored comparison,
+/// Blocks of the portable-path guard, on its one runner (`gcc-portable`):
+/// enough for its own within-run spread (an 8% bar).
+pub const PORTABLE_BLOCKS: usize = 8;
+/// `unstable` above this within-phase cross-block spread of a comparison,
 /// unless CB_PERF_MAX_DISPERSION says otherwise.
 pub const MAX_DISPERSION: f64 = 0.02;
+/// Callgrind's instruction count (reported only) is taken on this many
+/// cases from the start of the workload: a dump per call, 50 times slower
+/// than native.
+pub const CALLGRIND_CASES: usize = 256;
 
 /// Time limits per runner invocation. A verify of the baseline takes about
 /// 0.1 to 0.3 ms natively and 50 times that under Valgrind; these are far
@@ -116,11 +121,29 @@ pub fn on_panic(shape: Shape) {
     }));
 }
 
-pub fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default)
+/// The environment variable `name` parsed as a `T`: `default` if it is not
+/// set; an error (the caller's infra failure, as for CB_SEED) if it is set
+/// but does not parse, so a garbled value is never silently replaced.
+pub fn env_or<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
+    parse_env(
+        name,
+        std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()),
+        default,
+    )
+}
+
+pub fn parse_env<T: std::str::FromStr>(
+    name: &str,
+    v: Option<String>,
+    default: T,
+) -> Result<T, String> {
+    match v {
+        None => Ok(default),
+        Some(s) => s
+            .trim()
+            .parse()
+            .map_err(|_| format!("{name} is set but is not a valid value: {s:?}")),
+    }
 }
 
 pub fn json_str(s: &str) -> String {
@@ -176,6 +199,15 @@ mod tests {
         assert!(parse_seed(Some("".into())).is_err());
         assert!(parse_seed(Some("12x".into())).is_err());
         assert!(parse_seed(Some("-1".into())).is_err());
+    }
+
+    #[test]
+    fn perf_variables() {
+        assert_eq!(parse_env("X", None, 12usize), Ok(12));
+        assert_eq!(parse_env("X", Some("16".into()), 12usize), Ok(16));
+        assert!(parse_env("X", Some("12 blocks".into()), 12usize).is_err());
+        assert!(parse_env("X", Some("".into()), 0.02f64).is_err());
+        assert_eq!(parse_env("X", Some("0.03".into()), 0.02f64), Ok(0.03));
     }
 
     #[test]
