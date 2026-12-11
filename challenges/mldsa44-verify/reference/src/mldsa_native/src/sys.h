@@ -262,7 +262,11 @@
 #endif
 
 #if !defined(MLD_SYSV_ABI)
+#if defined(MLD_SYS_WINDOWS) && defined(MLD_SYSV_ABI_SUPPORTED)
+#define MLD_SYSV_ABI __attribute__((sysv_abi))
+#else
 #define MLD_SYSV_ABI
+#endif
 #endif /* !MLD_SYSV_ABI */
 
 #if !defined(__ASSEMBLER__)
