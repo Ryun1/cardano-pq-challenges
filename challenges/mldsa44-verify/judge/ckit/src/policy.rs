@@ -37,6 +37,31 @@
 //! predefined macro, stringified expansion or file probe can make the checked
 //! builds compile other code than the scored one.
 //!
+//! **Architecture directories** ([`ARCH_DIRS`]): `src/x86_64/` and
+//! `src/aarch64/` hold platform code; everything else is the portable part.
+//! Their units are the directory's top-level `.c` and `.S` files (`.S`, GNU
+//! assembler run through the C preprocessor, only there). On top of the rules
+//! above:
+//! - each may include its intrinsics header ([`arch_headers`]:
+//!   `immintrin.h` in `x86_64/`, `arm_neon.h` in `aarch64/`), and any file of
+//!   the tree by relative path, but not a file of the other architecture's
+//!   directory; a portable file may not include a file of either (so the
+//!   portable part never sees an intrinsics header);
+//! - in their units' preprocessed output, the builtins and `__extension__`
+//!   that the compilers' intrinsics headers expand to at the call site
+//!   ([`ARCH_BUILTIN_PREFIXES`], [`ARCH_BUILTINS`]) are allowed: the
+//!   intrinsic macros of clang's headers (`_mm256_shuffle_epi32`, `vgetq_lane_u32`
+//!   ...) are macros, so their expansion is counted as the tree's. What they
+//!   compile to is checked on the object ([`crate::machine`]). Inline `asm` stays
+//!   refused in every `.c`;
+//! - a `.S` file ([`scan_asm`]): C comments only (a `#` that is not a
+//!   directive is refused, as everywhere), no `.include` or `.incbin` (they
+//!   read files at build time), and none of GNU as's text macros (`.macro`,
+//!   `.irp`, `.irpc`, `.altmacro`, ...: they can assemble a directive name
+//!   below the preprocessor), checked on the source and again on the
+//!   preprocessed output; the source rules for directives, includes and
+//!   build detection apply as to C.
+//!
 //! Every `PQV_DECLASSIFY` in the source is reported (file:line) for review.
 
 use std::collections::BTreeSet;
@@ -116,6 +141,63 @@ pub const BUILD_DETECTION: [&str; 9] = [
 /// preprocessed pass cannot see them: refused in the source.
 pub const FILE_PROBES: [&str; 2] = ["__has_include", "__has_include_next"];
 pub const MAX_FILES: usize = 512;
+/// The architecture directories of `src/` (the Contract's native parts).
+pub const ARCH_DIRS: [&str; 2] = ["x86_64", "aarch64"];
+/// In an architecture directory's units' preprocessed output: builtins with
+/// these prefixes (what the intrinsics headers' macros expand to).
+pub const ARCH_BUILTIN_PREFIXES: [&str; 3] =
+    ["__builtin_ia32_", "__builtin_neon_", "__builtin_aarch64_"];
+/// ... and these builtins (vector shuffles and conversions in clang's and
+/// gcc's intrinsic macros).
+pub const ARCH_BUILTINS: [&str; 3] = [
+    "__builtin_shufflevector",
+    "__builtin_convertvector",
+    "__builtin_constant_p",
+];
+/// GNU as directives refused in a `.S` file (case-insensitive): file reads
+/// at build time, and text macros that could assemble a directive's name.
+pub const ASM_REFUSED: [&str; 9] = [
+    "include", "incbin", "macro", "endm", "irp", "irpc", "altmacro", "purgem", "exitm",
+];
+
+/// Which part of the tree a file belongs to: the portable part, or the
+/// architecture directory of that name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Portable,
+    Arch(&'static str),
+}
+
+/// The part `rel` (a path inside `src/`) belongs to.
+pub fn part_of(rel: &Path) -> Part {
+    let first = rel
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned());
+    match first {
+        Some(f) if rel.components().count() > 1 => ARCH_DIRS
+            .iter()
+            .find(|a| **a == f)
+            .map_or(Part::Portable, |a| Part::Arch(a)),
+        _ => Part::Portable,
+    }
+}
+
+/// The angle-bracket headers a file of `part` may include: the three C
+/// headers, and in an architecture directory its intrinsics header.
+pub fn arch_headers(part: Part) -> Vec<&'static str> {
+    let mut v = ANGLE_HEADERS.to_vec();
+    match part {
+        Part::Arch("x86_64") => v.push("immintrin.h"),
+        Part::Arch("aarch64") => v.push("arm_neon.h"),
+        _ => {}
+    }
+    v
+}
+
+fn is_asm(rel: &Path) -> bool {
+    rel.extension().is_some_and(|x| x == "S")
+}
 pub const INTERFACE_HEADER: &str = "pqverify.h";
 /// The one other file name allowed in the tree (a vendored licence).
 pub const LICENSE_FILE: &str = "LICENSE";
@@ -124,8 +206,22 @@ pub const LICENSE_FILE: &str = "LICENSE";
 /// `PQV_DECLASSIFY` uses to list for review.
 #[derive(Debug, Default, PartialEq)]
 pub struct Report {
+    /// The portable units: the top-level `.c` files.
     pub units: Vec<PathBuf>,
+    /// Per architecture directory present, its units (top-level `.c` and
+    /// `.S`), paths relative to `src/`.
+    pub arch_units: Vec<(&'static str, Vec<PathBuf>)>,
     pub declassify: Vec<String>,
+}
+
+impl Report {
+    /// The units of architecture `arch`'s directory (empty if absent).
+    pub fn arch(&self, arch: &str) -> &[PathBuf] {
+        self.arch_units
+            .iter()
+            .find(|(a, _)| *a == arch)
+            .map_or(&[], |(_, u)| u.as_slice())
+    }
 }
 
 /// Joins lines ending in a backslash (translation phase 2), keeping the line
@@ -299,6 +395,11 @@ pub fn scan_source(
         }
     };
     let dir = rel.parent().unwrap_or(Path::new(""));
+    let part = part_of(rel);
+    let headers = arch_headers(part);
+    if is_asm(rel) {
+        scan_asm(&name.to_string(), &stripped, problems);
+    }
     // Both keep every newline, so their lines pair up.
     for (n, (line, code)) in stripped.lines().zip(blanked.lines()).enumerate() {
         let at = format!("{name}:{}", n + 1);
@@ -328,17 +429,31 @@ pub fn scan_source(
                 let arg = rest[word.len()..].trim();
                 if let Some(h) = arg.strip_prefix('<') {
                     match h.strip_suffix('>') {
-                        Some(h) if ANGLE_HEADERS.contains(&h) => {}
+                        Some(h) if headers.contains(&h) => {}
+                        Some("immintrin.h") | Some("arm_neon.h") => problems.push(format!(
+                            "{at}: #include {arg}: an intrinsics header only in its architecture's \
+                             directory (src/x86_64/ for immintrin.h, src/aarch64/ for arm_neon.h)"
+                        )),
                         _ => problems.push(format!(
                             "{at}: #include {arg}: only <stdint.h>, <stddef.h> and <string.h>"
                         )),
                     }
                 } else if let Some(p) = arg.strip_prefix('"').and_then(|a| a.strip_suffix('"')) {
                     let found = resolve(dir, p).filter(|r| files.contains(r));
-                    if found.is_none() && p != INTERFACE_HEADER {
-                        problems.push(format!(
+                    match found {
+                        None if p != INTERFACE_HEADER => problems.push(format!(
                             "{at}: #include \"{p}\": not a file of src/ (quoted includes resolve inside src/, or name pqverify.h)"
-                        ));
+                        )),
+                        Some(f) => match (part, part_of(&f)) {
+                            (Part::Portable, Part::Arch(a)) => problems.push(format!(
+                                "{at}: #include \"{p}\": a portable file may not include a file of src/{a}/"
+                            )),
+                            (Part::Arch(a), Part::Arch(b)) if a != b => problems.push(format!(
+                                "{at}: #include \"{p}\": a file of src/{a}/ may not include a file of src/{b}/"
+                            )),
+                            _ => {}
+                        },
+                        None => {}
                     }
                 } else {
                     problems.push(format!("{at}: #include {arg}: a computed include"));
@@ -397,8 +512,17 @@ pub fn scan_tree(root: &Path) -> Result<Report, Vec<String>> {
                 continue;
             } else {
                 let ext = r.extension().and_then(|x| x.to_str()).unwrap_or("");
-                if !matches!(ext, "c" | "h" | "inc") {
-                    problems.push(format!("{}: only .c, .h and .inc files", r.display()));
+                match ext {
+                    "c" | "h" | "inc" => {}
+                    "S" if part_of(&r) != Part::Portable => {}
+                    "S" => problems.push(format!(
+                        "{}: assembly (.S) only in src/x86_64/ and src/aarch64/",
+                        r.display()
+                    )),
+                    _ => problems.push(format!(
+                        "{}: only .c, .h and .inc files (and .S in src/x86_64/ and src/aarch64/)",
+                        r.display()
+                    )),
                 }
                 files.insert(r);
             }
@@ -423,10 +547,19 @@ pub fn scan_tree(root: &Path) -> Result<Report, Vec<String>> {
             }
         };
         scan_source(f, &text, &files, &mut problems, &mut report.declassify);
-        if f.components().count() == 1 && f.extension().is_some_and(|x| x == "c") {
-            report.units.push(f.clone());
+        let c = f.extension().is_some_and(|x| x == "c");
+        match (part_of(f), f.components().count()) {
+            (Part::Portable, 1) if c => report.units.push(f.clone()),
+            (Part::Arch(a), 2) if c || is_asm(f) => {
+                match report.arch_units.iter_mut().find(|(x, _)| *x == a) {
+                    Some((_, v)) => v.push(f.clone()),
+                    None => report.arch_units.push((a, vec![f.clone()])),
+                }
+            }
+            _ => {}
         }
     }
+    report.arch_units.sort();
     if report.units.is_empty() {
         problems.push("no top-level .c file in src/".into());
     }
@@ -442,6 +575,26 @@ pub fn scan_tree(root: &Path) -> Result<Report, Vec<String>> {
 /// counted only between markers of tree files that are not system headers
 /// (flag 3).
 pub fn scan_preprocessed(unit: &str, pre: &str, inside: impl Fn(&str) -> bool) -> Vec<String> {
+    scan_preprocessed_part(unit, pre, inside, Part::Portable)
+}
+
+/// Whether `w` (a `__builtin*` or `__extension__`) is allowed in a unit of
+/// `part` beyond [`BUILTINS`]: the intrinsics headers' expansions, in an
+/// architecture directory's units only.
+fn arch_allows(part: Part, w: &str) -> bool {
+    part != Part::Portable
+        && (w == "__extension__"
+            || ARCH_BUILTINS.contains(&w)
+            || ARCH_BUILTIN_PREFIXES.iter().any(|p| w.starts_with(p)))
+}
+
+/// [`scan_preprocessed`] for a unit of `part` ([`arch_allows`]).
+pub fn scan_preprocessed_part(
+    unit: &str,
+    pre: &str,
+    inside: impl Fn(&str) -> bool,
+    part: Part,
+) -> Vec<String> {
     let mut problems = BTreeSet::new();
     let mut counting = false;
     let mut file = String::new();
@@ -476,6 +629,9 @@ pub fn scan_preprocessed(unit: &str, pre: &str, inside: impl Fn(&str) -> bool) -
         }
         let ids = idents(line);
         for &(off, w) in &ids {
+            if arch_allows(part, w) {
+                continue;
+            }
             if REFUSED_WORDS.contains(&w) {
                 problems.insert(format!("{file}: {w}"));
             } else if w.starts_with("__builtin") && !BUILTINS.contains(&w) {
@@ -490,6 +646,85 @@ pub fn scan_preprocessed(unit: &str, pre: &str, inside: impl Fn(&str) -> bool) -
                 }
             }
         }
+    }
+    problems.into_iter().collect()
+}
+
+/// The GNU as directives of `text` (`.name` where the dot does not follow
+/// an identifier character or a digit, so not `x.y` or `1.5`), lower case,
+/// with their line numbers (1-based).
+fn asm_directives(text: &str) -> Vec<(usize, String)> {
+    let mut v = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let b = line.as_bytes();
+        for (k, &c) in b.iter().enumerate() {
+            if c != b'.' || (k > 0 && (is_ident(b[k - 1] as char) || b[k - 1] == b'.')) {
+                continue;
+            }
+            let w: String = line[k + 1..].chars().take_while(|&c| is_ident(c)).collect();
+            if !w.is_empty() {
+                v.push((n + 1, w.to_ascii_lowercase()));
+            }
+        }
+    }
+    v
+}
+
+/// The `.S` source rules beyond the C ones (module documentation): `text`
+/// spliced, comments removed.
+pub fn scan_asm(name: &str, text: &str, problems: &mut Vec<String>) {
+    for (n, d) in asm_directives(text) {
+        if ASM_REFUSED.contains(&d.as_str()) {
+            problems.push(format!(
+                "{name}:{n}: .{d}: refused in assembly (no file reads, no assembler text macros; \
+                 use the C preprocessor)"
+            ));
+        }
+    }
+}
+
+/// The preprocessed pass of a `.S` unit: on the tokens from the tree, no
+/// [`ASM_REFUSED`] directive (a macro or `##` cannot assemble one), no
+/// `pqv_measured`, `_Pragma` or `#pragma`.
+pub fn scan_preprocessed_asm(unit: &str, pre: &str, inside: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut problems = BTreeSet::new();
+    let mut counting = false;
+    let mut file = String::new();
+    for line in pre.lines() {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix('#') {
+            let rest = rest.trim_start();
+            if rest.starts_with(|c: char| c.is_ascii_digit()) {
+                let name = line.split('"').nth(1).unwrap_or("").to_string();
+                let flags: Vec<&str> = line
+                    .rsplit('"')
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .collect();
+                counting = inside(&name) && !flags.contains(&"3");
+                file = name;
+            } else if counting && rest.starts_with("pragma") {
+                problems.insert(format!("{file}: #pragma"));
+            }
+            continue;
+        }
+        if !counting {
+            continue;
+        }
+        for (_, d) in asm_directives(line) {
+            if ASM_REFUSED.contains(&d.as_str()) {
+                problems.insert(format!("{file}: .{d} (refused in assembly)"));
+            }
+        }
+        for (_, w) in idents(line) {
+            if matches!(w, "pqv_measured" | "_Pragma") {
+                problems.insert(format!("{file}: {w}"));
+            }
+        }
+    }
+    if problems.is_empty() && pre.trim().is_empty() && !unit.is_empty() {
+        // An empty unit is fine (an architecture's file guarded by #if).
     }
     problems.into_iter().collect()
 }
@@ -843,10 +1078,11 @@ mod tests {
     }
 
     fn tree(files: &[(&str, &str)]) -> Result<Report, Vec<String>> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "ckit-policy-{}-{}",
             std::process::id(),
-            files.len() + files.iter().map(|f| f.0.len() * 31).sum::<usize>()
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
         let _ = std::fs::remove_dir_all(&root);
         for (name, text) in files {
@@ -1022,6 +1258,174 @@ mod tests {
         assert_eq!(
             declassify_sites(out, |f| f.starts_with("src/"), "src/"),
             vec!["b.h:7", "a.c:4"]
+        );
+    }
+
+    fn src_at(rel: &str, text: &str) -> Vec<String> {
+        let files: BTreeSet<PathBuf> = [
+            "a.c",
+            "y.h",
+            "x86_64/n.c",
+            "x86_64/k.h",
+            "x86_64/s.S",
+            "aarch64/n.c",
+            "aarch64/k.h",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let (mut p, mut d) = (Vec::new(), Vec::new());
+        scan_source(Path::new(rel), text, &files, &mut p, &mut d);
+        p
+    }
+
+    #[test]
+    fn parts() {
+        assert_eq!(part_of(Path::new("a.c")), Part::Portable);
+        assert_eq!(part_of(Path::new("x86_64/n.c")), Part::Arch("x86_64"));
+        assert_eq!(part_of(Path::new("aarch64/sub/k.h")), Part::Arch("aarch64"));
+        assert_eq!(
+            part_of(Path::new("x86_64")),
+            Part::Portable,
+            "a file, not the directory"
+        );
+        assert_eq!(part_of(Path::new("sub/x86_64/n.c")), Part::Portable);
+    }
+
+    #[test]
+    fn intrinsics_headers_only_in_their_directory() {
+        assert!(src_at("x86_64/n.c", "#include <immintrin.h>\n").is_empty());
+        assert!(src_at("aarch64/n.c", "#include <arm_neon.h>\n").is_empty());
+        let e = src_at("a.c", "#include <immintrin.h>\n");
+        assert_eq!(e.len(), 1);
+        assert!(
+            e[0].contains("intrinsics header only in its architecture"),
+            "{e:?}"
+        );
+        assert_eq!(src_at("x86_64/n.c", "#include <arm_neon.h>\n").len(), 1);
+        assert_eq!(src_at("aarch64/n.c", "#include <immintrin.h>\n").len(), 1);
+        assert_eq!(src_at("x86_64/n.c", "#include <x86intrin.h>\n").len(), 1);
+        assert_eq!(src_at("x86_64/n.c", "#include <stdio.h>\n").len(), 1);
+    }
+
+    #[test]
+    fn includes_across_parts() {
+        // An architecture's file may include the portable part...
+        assert!(src_at("x86_64/n.c", "#include \"../y.h\"\n#include \"k.h\"\n").is_empty());
+        // ...the portable part may not include an architecture's file...
+        let e = src_at("a.c", "#include \"x86_64/k.h\"\n");
+        assert!(
+            e.len() == 1 && e[0].contains("portable file may not include"),
+            "{e:?}"
+        );
+        // ...nor one architecture the other's.
+        let e = src_at("aarch64/n.c", "#include \"../x86_64/k.h\"\n");
+        assert!(
+            e.len() == 1 && e[0].contains("src/aarch64/ may not include"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn assembly_source_rules() {
+        let ok = "#include \"k.h\"\n#define R %rax\n/* c */ .text\n.globl f\nf: vmovdqu (%rsi), %ymm0 // c\n ret\n.p2align 4\n.L1: .quad 0x1.5\n";
+        assert!(
+            src_at("x86_64/s.S", ok).is_empty(),
+            "{:?}",
+            src_at("x86_64/s.S", ok)
+        );
+        for bad in [
+            ".include \"/etc/passwd\"\n",
+            "  .incbin \"k.h\"\n",
+            ".INCBIN \"k.h\"\n",
+            ".macro m x\n.endm\n",
+            ".irp r, a, b\n",
+            ".altmacro\n",
+            "# a gas comment\n",
+            "#pragma once\n",
+            "#include <stdio.h>\n",
+        ] {
+            let e = src_at("x86_64/s.S", bad);
+            assert!(!e.is_empty(), "{bad:?}");
+        }
+        // Not a directive: a member access or a number.
+        assert!(src_at("x86_64/s.S", "x.include: 1.include\n").is_empty());
+    }
+
+    fn tree_ok(files: &[(&str, &str)]) -> Result<Report, Vec<String>> {
+        tree(files)
+    }
+
+    #[test]
+    fn arch_units_and_assembly_files() {
+        let main = "int f(void) { return 0; }\n";
+        let r = tree_ok(&[
+            ("a.c", main),
+            ("x86_64/n.c", main),
+            ("x86_64/s.S", "ret\n"),
+            ("x86_64/sub/t.S", "ret\n"),
+            ("aarch64/n.c", main),
+        ])
+        .unwrap();
+        assert_eq!(r.units, vec![PathBuf::from("a.c")]);
+        assert_eq!(
+            r.arch("x86_64"),
+            [PathBuf::from("x86_64/n.c"), PathBuf::from("x86_64/s.S")]
+        );
+        assert_eq!(r.arch("aarch64"), [PathBuf::from("aarch64/n.c")]);
+        // .S only in the architecture directories; .s never.
+        let e = tree_ok(&[("a.c", main), ("b.S", "ret\n")]).unwrap_err();
+        assert!(
+            e[0].contains("only in src/x86_64/ and src/aarch64/"),
+            "{e:?}"
+        );
+        assert!(tree_ok(&[("a.c", main), ("x86_64/s.s", "ret\n")]).is_err());
+        assert!(tree_ok(&[("a.c", main), ("sub/x86_64/s.S", "ret\n")]).is_err());
+    }
+
+    fn pre_arch(text: &str, part: Part) -> Vec<String> {
+        let out = format!("# 1 \"src/x86_64/n.c\"\n{text}\n");
+        scan_preprocessed_part("n.c", &out, |f| f.starts_with("src/"), part)
+    }
+
+    #[test]
+    fn intrinsic_expansions_only_in_arch_units() {
+        // clang's _mm256_shuffle_epi32 and gcc's vgetq_lane_u32, expanded at
+        // the call site.
+        let clang =
+            "__m256i v = ((__m256i)__builtin_ia32_pshufd256((__v8si)(__m256i)(a), (int)(3)));";
+        let gcc = "uint32_t x = __extension__ ({ __builtin_aarch64_im_lane_boundsi (sizeof(v), sizeof(v[0]), 1); v[1]; });";
+        let neon = "v = (uint8x16_t) __builtin_neon_vextq_v((int8x16_t)a, (int8x16_t)b, 3, 48); w = __builtin_shufflevector(a, a, 1, 0);";
+        for t in [clang, gcc, neon] {
+            assert!(pre_arch(t, Part::Arch("x86_64")).is_empty(), "{t}");
+            assert!(!pre_arch(t, Part::Portable).is_empty(), "{t}");
+        }
+        // Still refused in an architecture's unit: inline asm, attributes
+        // beyond the list, other builtins.
+        for t in [
+            "void f(void) { __asm__ volatile(\"rdtsc\"); }",
+            "int f(void) __attribute__((target(\"avx512f\")));",
+            "int x = __builtin_cpu_supports(\"avx2\");",
+            "static int pqv_measured(void);",
+        ] {
+            assert_eq!(pre_arch(t, Part::Arch("x86_64")).len(), 1, "{t}");
+        }
+    }
+
+    #[test]
+    fn preprocessed_assembly() {
+        let ok = "# 1 \"src/x86_64/s.S\"\n.text\n.globl f\nf: vpaddd %ymm0, %ymm1, %ymm2\n ret\n";
+        assert!(scan_preprocessed_asm("s.S", ok, |f| f.starts_with("src/")).is_empty());
+        // A directive assembled by token pasting is seen after preprocessing.
+        let pasted = "# 1 \"src/x86_64/s.S\"\n.incbin \"/etc/passwd\"\n";
+        assert_eq!(
+            scan_preprocessed_asm("s.S", pasted, |f| f.starts_with("src/")).len(),
+            1
+        );
+        let frame = "# 1 \"src/x86_64/s.S\"\ncall pqv_measured\n";
+        assert_eq!(
+            scan_preprocessed_asm("s.S", frame, |f| f.starts_with("src/")).len(),
+            1
         );
     }
 

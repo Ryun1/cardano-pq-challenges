@@ -34,7 +34,7 @@ fn a_reference_that_disagrees_on_the_workload_is_infra() {
         v["error"]
             .as_str()
             .unwrap()
-            .contains("the reference disagrees"),
+            .contains("disagrees with the generator"),
         "{v}"
     );
 }

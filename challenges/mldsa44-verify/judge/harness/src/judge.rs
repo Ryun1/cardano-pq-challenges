@@ -22,6 +22,30 @@ pub const ED25519_CPU_UNITS: f64 = 53_384_111.0;
 /// The stack a verify may use (RULES.md).
 pub const STACK_LIMIT: u64 = 64 * 1024;
 
+/// The scored runner's code-layout phases (bytes of padding before the
+/// tree's code; `ckit::toolchain` module documentation): `.bin/gcc` is phase
+/// 0, `.bin/gcc-16` ... the others. Bench's blocks cycle through them.
+pub const LAYOUT_PHASES: [u32; 4] = [0, 16, 32, 48];
+
+// The wall-time score (SCORING.md), all its parameters here. Measured on
+// the runners by the wall-time spike (40 VMs, 5 CPU models, 2026-12-11).
+/// One run: untimed warm-up passes over the 512 cases, then timed passes;
+/// per case the median over the timed passes, the run's value the mean over
+/// the cases (no max term: it was 2-3x noisier, the slowest case only
+/// 1.03-1.04x the mean).
+pub const WALL: ckit::guard::Formula = ckit::guard::Formula {
+    warmup_passes: 2,
+    timed_passes: 10,
+};
+/// Blocks of the scored (native-path) comparison, unless CB_PERF_BLOCKS
+/// says otherwise (challenge.toml sets it): 12 gave an A/A sd of 12-17 bips.
+pub const SCORED_BLOCKS: usize = 12;
+/// Blocks of the portable-path guard: one per layout phase (an 8% bar).
+pub const PORTABLE_BLOCKS: usize = 4;
+/// `unstable` above this cross-block spread of the scored comparison,
+/// unless CB_PERF_MAX_DISPERSION says otherwise.
+pub const MAX_DISPERSION: f64 = 0.02;
+
 /// Time limits per runner invocation. A verify of the baseline takes about
 /// 0.1 to 0.3 ms natively and 50 times that under Valgrind; these are far
 /// above both, to tell a hang from a slow runner.

@@ -1,6 +1,7 @@
-//! Driving a built runner (`judge/c/runner.c`): the case encoding, plain
-//! check runs, Valgrind's memcheck (with and without the constant-time
-//! marking), Callgrind per-call instruction counts and wall time.
+//! Driving a built runner (`judge/c/runner.c`): the case encoding, the code
+//! path ([`CodePath`]: the portable entry or the native one), plain check
+//! runs, Valgrind's memcheck (with and without the constant-time marking),
+//! Callgrind per-call instruction counts and wall time.
 
 use crate::proc;
 use std::path::Path;
@@ -14,18 +15,44 @@ pub struct Input {
     pub sig: Vec<u8>,
 }
 
-/// The runner's stdin: per case `u32 msglen LE ‖ pk ‖ sig ‖ msg`. The
-/// runner checks nothing but the message length, so every pk and sig must
-/// have the lengths it was built for.
+/// The runner's stdin: per case `pk ‖ sig ‖ msg`, no length prefix (the
+/// driver reads fixed-size cases: 1,312 + 2,420 + 32 = 3,764 bytes for
+/// mldsa44-verify). Every input must have the length the driver was built
+/// for; a short last case is the driver's failure (exit 70).
 pub fn encode(inputs: &[Input]) -> Vec<u8> {
     let mut v = Vec::new();
     for c in inputs {
-        v.extend((c.msg.len() as u32).to_le_bytes());
         v.extend(&c.pk);
         v.extend(&c.sig);
         v.extend(&c.msg);
     }
     v
+}
+
+/// Which entry the driver calls: `mldsa44_verify` (`Portable`) or the
+/// host's native entry `mldsa44_verify_<arch>` (`Native`; the portable one
+/// when the object defines no native entry). The driver's first argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodePath {
+    Portable,
+    Native,
+}
+
+impl CodePath {
+    pub const BOTH: [CodePath; 2] = [CodePath::Portable, CodePath::Native];
+
+    pub fn arg(self) -> &'static str {
+        match self {
+            CodePath::Portable => "portable",
+            CodePath::Native => "native",
+        }
+    }
+}
+
+impl std::fmt::Display for CodePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.arg())
+    }
 }
 
 /// Why a run gave no answers: the candidate's doing (`Candidate`) or the
@@ -45,7 +72,8 @@ impl Fail {
 }
 
 /// runner.c's exit code for its own failures (memory, threads, stdin or
-/// stdout, usage): the judge's environment, never the candidate.
+/// stdout, usage, a CPU without the native path's ISA, CPU pinning): the
+/// judge's environment, never the candidate.
 pub const RUNNER_FAILED: i32 = 70;
 /// runner.c's exit code when the verify reached the stack guard (built with
 /// `PQV_STACK_LIMIT`): the candidate's failure.
@@ -99,6 +127,7 @@ fn parse_check(stdout: &[u8], n: usize) -> Result<Checked, String> {
 pub fn check_with(
     wrapper: Option<(&str, &[&str])>,
     exe: &Path,
+    path: CodePath,
     bytes: &[u8],
     n: usize,
     dir: &Path,
@@ -108,9 +137,12 @@ pub fn check_with(
     let (cmd, args): (&str, Vec<&str>) = match wrapper {
         Some((w, a)) => (
             w,
-            a.iter().copied().chain([exe_s.as_str(), "check"]).collect(),
+            a.iter()
+                .copied()
+                .chain([exe_s.as_str(), path.arg(), "check"])
+                .collect(),
         ),
-        None => (exe_s.as_str(), vec!["check"]),
+        None => (exe_s.as_str(), vec![path.arg(), "check"]),
     };
     let o = proc::run(cmd, &args, dir, bytes, limit).map_err(Fail::Infra)?;
     if !o.ok() {
@@ -123,12 +155,32 @@ pub fn check_with(
 
 pub fn check(
     exe: &Path,
+    path: CodePath,
     bytes: &[u8],
     n: usize,
     dir: &Path,
     limit: Duration,
 ) -> Result<Checked, Fail> {
-    check_with(None, exe, bytes, n, dir, limit).map(|(c, _)| c)
+    check_with(None, exe, path, bytes, n, dir, limit).map(|(c, _)| c)
+}
+
+/// `exe entries`: the native entry the runner's object defines (the
+/// driver's weak reference), or None. A failure is classified as any run's.
+pub fn native_entry(exe: &Path, dir: &Path, limit: Duration) -> Result<Option<String>, Fail> {
+    let o = proc::run(&exe.display().to_string(), &["entries"], dir, b"", limit)
+        .map_err(Fail::Infra)?;
+    if !o.ok() {
+        return Err(failed(&o, "listing the entries: ", o.stderr_tail(2000)));
+    }
+    let text = String::from_utf8_lossy(&o.stdout);
+    match text.trim().strip_prefix("native ") {
+        Some("none") => Ok(None),
+        Some(s) if !s.is_empty() && !s.contains(char::is_whitespace) => Ok(Some(s.to_string())),
+        _ => Err(Fail::Infra(format!(
+            "the runner's entries line is {:?}",
+            text.trim()
+        ))),
+    }
 }
 
 /// Valgrind memcheck's exit code for "errors found".
@@ -140,6 +192,7 @@ const MEMCHECK_ERRORS: i32 = 99;
 /// value(s)", "Use of uninitialised value").
 pub fn memcheck(
     exe: &Path,
+    path: CodePath,
     bytes: &[u8],
     n: usize,
     dir: &Path,
@@ -157,7 +210,7 @@ pub fn memcheck(
     ];
     let exe_s = exe.display().to_string();
     let mut a: Vec<&str> = args.to_vec();
-    a.extend([exe_s.as_str(), "check"]);
+    a.extend([exe_s.as_str(), path.arg(), "check"]);
     let o = proc::run("valgrind", &a, dir, bytes, limit).map_err(Fail::Infra)?;
     if o.status == Some(MEMCHECK_ERRORS) {
         return Err(Fail::Candidate(format!(
@@ -177,6 +230,7 @@ pub fn memcheck(
 /// CALLGRIND_DUMP_STATS in check mode).
 pub fn callgrind(
     exe: &Path,
+    path: CodePath,
     bytes: &[u8],
     n: usize,
     work: &Path,
@@ -194,6 +248,7 @@ pub fn callgrind(
         "-q",
         out_arg.as_str(),
         exe_s.as_str(),
+        path.arg(),
         "check",
     ];
     let o = proc::run("valgrind", &args, work, bytes, limit).map_err(Fail::Infra)?;
@@ -223,28 +278,55 @@ pub fn callgrind(
     Ok(counts)
 }
 
-/// `exe time reps`: nanoseconds per pass over the cases.
+/// `exe <path> time <warmup> <passes> <cpu>`: pinned to CPU `cpu`, the
+/// driver runs `warmup` untimed passes over the `n` cases, then `passes`
+/// timed ones, timing every call (CLOCK_MONOTONIC_RAW). Returns the
+/// nanoseconds per call, one row of `n` per timed pass.
+#[allow(clippy::too_many_arguments)]
 pub fn time(
     exe: &Path,
+    path: CodePath,
     bytes: &[u8],
-    reps: u32,
+    n: usize,
+    warmup: u32,
+    passes: u32,
+    cpu: usize,
     dir: &Path,
     limit: Duration,
-) -> Result<Vec<f64>, Fail> {
-    let r = reps.to_string();
-    let o = proc::run(&exe.display().to_string(), &["time", &r], dir, bytes, limit)
-        .map_err(Fail::Infra)?;
+) -> Result<Vec<Vec<u64>>, Fail> {
+    let (w, p, c) = (warmup.to_string(), passes.to_string(), cpu.to_string());
+    let o = proc::run(
+        &exe.display().to_string(),
+        &[path.arg(), "time", &w, &p, &c],
+        dir,
+        bytes,
+        limit,
+    )
+    .map_err(Fail::Infra)?;
     if !o.ok() {
         return Err(failed(&o, "timing run: ", o.stderr_tail(2000)));
     }
-    let v: Vec<f64> = String::from_utf8_lossy(&o.stdout)
+    parse_times(&o.stdout, n, passes as usize).map_err(Fail::Infra)
+}
+
+fn parse_times(stdout: &[u8], n: usize, passes: usize) -> Result<Vec<Vec<u64>>, String> {
+    let text = String::from_utf8_lossy(stdout);
+    let rows: Vec<Vec<u64>> = text
         .lines()
-        .filter_map(|l| l.trim().parse().ok())
+        .map(|l| {
+            l.split_whitespace()
+                .filter_map(|x| x.parse().ok())
+                .collect()
+        })
         .collect();
-    if v.len() != reps as usize {
-        return Err(Fail::Infra(format!("{} timings for {reps} reps", v.len())));
+    if rows.len() != passes || rows.iter().any(|r| r.len() != n) {
+        return Err(format!(
+            "the timing run printed {} rows ({:?} values) for {passes} passes of {n} cases",
+            rows.len(),
+            rows.iter().map(Vec::len).collect::<Vec<_>>()
+        ));
     }
-    Ok(v)
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -258,7 +340,19 @@ pub(crate) mod tests {
             msg: vec![9; 3],
             sig: vec![7],
         };
-        assert_eq!(encode(&[i]), vec![3, 0, 0, 0, 1, 2, 7, 9, 9, 9]);
+        assert_eq!(encode(&[i]), vec![1, 2, 7, 9, 9, 9]);
+        assert_eq!(CodePath::Native.arg(), "native");
+        assert_eq!(CodePath::Portable.to_string(), "portable");
+    }
+
+    #[test]
+    fn time_output() {
+        assert_eq!(
+            parse_times(b"1 2 3\n4 5 6\n", 3, 2).unwrap(),
+            vec![vec![1, 2, 3], vec![4, 5, 6]]
+        );
+        assert!(parse_times(b"1 2 3\n4 5\n", 3, 2).is_err());
+        assert!(parse_times(b"1 2 3\n", 3, 2).is_err());
     }
 
     #[test]
@@ -293,20 +387,32 @@ pub(crate) mod tests {
     fn the_runners_own_failure_is_infra() {
         let t = Duration::from_secs(20);
         let d = std::env::temp_dir();
+        let p = CodePath::Native;
         let exe = fake_runner("infra", "", RUNNER_FAILED);
-        assert!(matches!(check(&exe, b"", 0, &d, t), Err(Fail::Infra(_))));
-        assert!(matches!(time(&exe, b"", 1, &d, t), Err(Fail::Infra(_))));
+        assert!(matches!(check(&exe, p, b"", 0, &d, t), Err(Fail::Infra(_))));
+        assert!(matches!(
+            time(&exe, p, b"", 1, 1, 1, 0, &d, t),
+            Err(Fail::Infra(_))
+        ));
+        assert!(matches!(native_entry(&exe, &d, t), Err(Fail::Infra(_))));
         let exe = fake_runner("cand", "", 1);
         assert!(matches!(
-            check(&exe, b"", 0, &d, t),
+            check(&exe, p, b"", 0, &d, t),
             Err(Fail::Candidate(_))
         ));
         let exe = fake_runner("stack", "", STACK_OVER);
-        match check(&exe, b"", 0, &d, t) {
+        match check(&exe, p, b"", 0, &d, t) {
             Err(Fail::Candidate(e)) => assert!(e.contains("runner: x"), "{e}"),
             other => panic!("{other:?}"),
         }
         let exe = fake_runner("ok", "1\\nstack 7\\n", 0);
-        assert_eq!(check(&exe, b"", 1, &d, t).unwrap().answers, vec![1]);
+        assert_eq!(check(&exe, p, b"", 1, &d, t).unwrap().answers, vec![1]);
+        let exe = fake_runner("ent", "native mldsa44_verify_x86_64\\n", 0);
+        assert_eq!(
+            native_entry(&exe, &d, t).unwrap().as_deref(),
+            Some("mldsa44_verify_x86_64")
+        );
+        let exe = fake_runner("ent0", "native none\\n", 0);
+        assert_eq!(native_entry(&exe, &d, t).unwrap(), None);
     }
 }

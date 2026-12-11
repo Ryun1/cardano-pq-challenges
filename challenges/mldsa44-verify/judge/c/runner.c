@@ -1,15 +1,27 @@
 /*
  * The C verify kit's frozen driver: linked with the candidate's objects (or
- * the reference's), it calls mldsa44_verify on cases read from stdin.
- * It is judge code: the include rule binds the candidate's src/, not this.
+ * the reference's), it calls the verify entry on cases read from stdin.
+ * It is judge code: the include rule binds the candidate's src/, not this,
+ * and it is compiled without the candidate's ISA flags.
  *
- *   run check        < cases   one line per case: the return value;
- *                              then "stack <bytes>": the deepest stack use
- *   run time <reps>  < cases   one line per rep: nanoseconds for one pass
+ *   run entries                    "native <symbol>" or "native none"
+ *   run <path> check     < cases   one line per case: the return value;
+ *                                  then "stack <bytes>": the deepest stack use
+ *   run <path> time <warmup> <passes> <cpu>   < cases
+ *                                  pinned to CPU <cpu>: <warmup> untimed
+ *                                  passes, then per timed pass one line of
+ *                                  the nanoseconds of each call
  *
- * A case on stdin: u32 msglen (little endian) || pk[1312] || sig[2420] || msg.
- * Each input is copied into its own buffer of exactly its length, so a read
- * past the end is a sanitizer or memcheck error. A zero-length msg is NULL.
+ * <path> is "portable" (mldsa44_verify) or "native": the host's native
+ * entry, mldsa44_verify_x86_64 or mldsa44_verify_aarch64, when the object
+ * defines it (a weak reference; the build keeps it global) and the CPU has
+ * its ISA (x86_64: AVX2, POPCNT, BMI1, BMI2 and ADX, by cpuid and xgetbv;
+ * aarch64: nothing to check). Without a native entry, "native" is the
+ * portable path. A CPU without the ISA is the runner's own failure.
+ *
+ * A case on stdin: pk[1312] || sig[2420] || msg[32], 3,764 bytes, no
+ * length prefix. Each input is copied into its own buffer of exactly its
+ * length, so a read past the end is a sanitizer or memcheck error.
  *
  * In check mode every call runs on one thread whose 1 MiB stack is painted
  * with a pattern before the first call; the distance from a local of the
@@ -28,8 +40,9 @@
  * reported.
  *
  * Exit codes: 0 done; RUNNER_FAILED (70) the runner itself failed (memory,
- * threads, stdin or stdout, usage), which the judge counts as its own
- * failure, not the candidate's; STACK_OVER (3) the guard was hit.
+ * threads, stdin or stdout, usage, the CPU lacks the native ISA, pinning),
+ * which the judge counts as its own failure, not the candidate's;
+ * STACK_OVER (3) the guard was hit.
  *
  * Built with -DPQV_CT (the constant-time build): before each call the inputs
  * are marked undefined for Valgrind memcheck, and the return value is marked
@@ -40,8 +53,10 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE /* MAP_ANONYMOUS */
+#define _GNU_SOURCE     /* sched_setaffinity, CLOCK_MONOTONIC_RAW */
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -52,6 +67,9 @@
 #include <unistd.h>
 
 #include "pqverify.h"
+#if defined(__x86_64__)
+#include <cpuid.h>
+#endif
 
 /* Valgrind's client requests: no-ops natively, in every build. */
 #include <valgrind/callgrind.h>
@@ -78,7 +96,8 @@ const char *__asan_default_options(void)
 
 #define PK_LEN 1312
 #define SIG_LEN 2420
-#define MAX_MSG (1u << 20)
+#define MSG_LEN 32
+#define CASE_LEN (PK_LEN + SIG_LEN + MSG_LEN)
 #define STACK_SIZE (1u << 20)
 #define PAINT 0xA5
 #define RUNNER_FAILED 70
@@ -90,9 +109,22 @@ struct pqv_case
 {
   uint8_t *pk;
   uint8_t *sig;
-  uint8_t *msg; /* NULL when msglen is 0 */
-  size_t msglen;
+  uint8_t *msg;
 };
+
+typedef int (*pqv_entry_fn)(const uint8_t *, const uint8_t *, const uint8_t *);
+
+/* The host's native entry: a weak reference, null when the object does not
+ * define it. */
+#if defined(__x86_64__)
+#pragma weak mldsa44_verify_x86_64
+#define PQV_NATIVE mldsa44_verify_x86_64
+#define PQV_NATIVE_NAME "mldsa44_verify_x86_64"
+#elif defined(__aarch64__)
+#pragma weak mldsa44_verify_aarch64
+#define PQV_NATIVE mldsa44_verify_aarch64
+#define PQV_NATIVE_NAME "mldsa44_verify_aarch64"
+#endif
 
 /* The runner's own failure (not the candidate's): RUNNER_FAILED. */
 static void die(const char *what)
@@ -109,12 +141,7 @@ static int read_exact(void *p, size_t n)
 
 static uint8_t *copy_of(const uint8_t *src, size_t n)
 {
-  uint8_t *p;
-  if (n == 0)
-  {
-    return NULL;
-  }
-  p = malloc(n);
+  uint8_t *p = malloc(n);
   if (p == NULL)
   {
     die("out of memory");
@@ -127,34 +154,17 @@ static struct pqv_case *read_cases(size_t *count)
 {
   struct pqv_case *cases = NULL;
   size_t n = 0, cap = 0;
-  static uint8_t buf[PK_LEN + SIG_LEN];
-  uint8_t *msg = malloc(MAX_MSG);
-  if (msg == NULL)
-  {
-    die("out of memory");
-  }
+  static uint8_t buf[CASE_LEN];
   for (;;)
   {
-    uint8_t lenb[4];
-    size_t got = fread(lenb, 1, 4, stdin);
-    uint32_t len;
+    size_t got = fread(buf, 1, CASE_LEN, stdin);
     if (got == 0 && feof(stdin))
     {
       break;
     }
-    if (got != 4)
+    if (got != CASE_LEN)
     {
-      die("truncated case header");
-    }
-    len = (uint32_t)lenb[0] | (uint32_t)lenb[1] << 8 | (uint32_t)lenb[2] << 16 |
-          (uint32_t)lenb[3] << 24;
-    if (len > MAX_MSG)
-    {
-      die("message too long");
-    }
-    if (!read_exact(buf, sizeof buf) || !read_exact(msg, len))
-    {
-      die("truncated case");
+      die("truncated case (a case is pk[1312] || sig[2420] || msg[32])");
     }
     if (n == cap)
     {
@@ -167,14 +177,102 @@ static struct pqv_case *read_cases(size_t *count)
     }
     cases[n].pk = copy_of(buf, PK_LEN);
     cases[n].sig = copy_of(buf + PK_LEN, SIG_LEN);
-    cases[n].msg = copy_of(msg, len);
-    cases[n].msglen = len;
+    cases[n].msg = copy_of(buf + PK_LEN + SIG_LEN, MSG_LEN);
     n++;
   }
-  free(msg);
   *count = n;
   return cases;
 }
+
+#if defined(__x86_64__)
+/* The native path's ISA on x86_64 (the Contract): AVX2 with the OS saving
+ * the YMM state, POPCNT, BMI1, BMI2, ADX. Under Valgrind ADX is not
+ * required: Valgrind 3.22's synthetic CPU does not advertise it (cpuid leaf
+ * 7 EBX is 0x27aa, guest_amd64_helpers.c) though it executes ADCX and ADOX
+ * (guest_amd64_toIR.c), and the native run before it has checked the real
+ * CPU. Returns the missing features, or NULL. */
+static const char *isa_missing(void)
+{
+  unsigned a, b, c, d, lo, hi, need7;
+  static char missing[128];
+  missing[0] = 0;
+  if (!__get_cpuid(1, &a, &b, &c, &d))
+  {
+    return "cpuid";
+  }
+  if (!(c & bit_POPCNT))
+  {
+    strcat(missing, " POPCNT");
+  }
+  if (!(c & bit_OSXSAVE) || !(c & bit_AVX))
+  {
+    strcat(missing, " AVX");
+  }
+  else
+  {
+    __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    (void)hi;
+    if ((lo & 6) != 6)
+    {
+      strcat(missing, " YMM-state");
+    }
+  }
+  if (__get_cpuid_max(0, NULL) < 7)
+  {
+    strcat(missing, " leaf-7");
+    return missing;
+  }
+  __cpuid_count(7, 0, a, b, c, d);
+  need7 = bit_AVX2 | bit_BMI | bit_BMI2 | (RUNNING_ON_VALGRIND ? 0u : (unsigned)bit_ADX);
+  if (!(b & bit_AVX2))
+  {
+    strcat(missing, " AVX2");
+  }
+  if (!(b & bit_BMI))
+  {
+    strcat(missing, " BMI1");
+  }
+  if (!(b & bit_BMI2))
+  {
+    strcat(missing, " BMI2");
+  }
+  if ((need7 & bit_ADX) && !(b & bit_ADX))
+  {
+    strcat(missing, " ADX");
+  }
+  return missing[0] ? missing : NULL;
+}
+#endif
+
+/* The entry `path` names (see the header comment). */
+static pqv_entry_fn entry_for(const char *path)
+{
+  if (strcmp(path, "portable") == 0)
+  {
+    return mldsa44_verify;
+  }
+  if (strcmp(path, "native") != 0)
+  {
+    die("usage: the path is portable or native");
+  }
+#if defined(PQV_NATIVE)
+  if (PQV_NATIVE != NULL)
+  {
+#if defined(__x86_64__)
+    const char *m = isa_missing();
+    if (m != NULL)
+    {
+      fprintf(stderr, "runner: this CPU lacks the native path's ISA:%s\n", m);
+      exit(RUNNER_FAILED);
+    }
+#endif
+    return PQV_NATIVE;
+  }
+#endif
+  return mldsa44_verify;
+}
+
+static pqv_entry_fn pqv_entry;
 
 /* The one frame Callgrind measures (bench: --toggle-collect=pqv_measured,
  * a dump after each call): a judge symbol, so nothing the candidate does
@@ -189,7 +287,7 @@ static struct pqv_case *read_cases(size_t *count)
 PQV_MEASURED_ATTR int pqv_measured(const struct pqv_case *c);
 PQV_MEASURED_ATTR int pqv_measured(const struct pqv_case *c)
 {
-  return mldsa44_verify(c->pk, c->msg, c->msglen, c->sig);
+  return pqv_entry(c->pk, c->msg, c->sig);
 }
 
 struct job
@@ -284,10 +382,7 @@ static void *check_all(void *arg)
 #if defined(PQV_CT)
     (void)VALGRIND_MAKE_MEM_UNDEFINED(c->pk, PK_LEN);
     (void)VALGRIND_MAKE_MEM_UNDEFINED(c->sig, SIG_LEN);
-    if (c->msglen)
-    {
-      (void)VALGRIND_MAKE_MEM_UNDEFINED(c->msg, c->msglen);
-    }
+    (void)VALGRIND_MAKE_MEM_UNDEFINED(c->msg, MSG_LEN);
 #endif
     r = pqv_measured(c);
     /* Under Callgrind (bench: --toggle-collect=pqv_measured), one dump per
@@ -373,24 +468,47 @@ static int check(void)
 static uint64_t now_ns(void)
 {
   struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
+  clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
   return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
 
-static int timing(long reps)
+/* Pinned to `cpu`: `warmup` untimed passes, then per timed pass one line of
+ * each call's nanoseconds. */
+static int timing(long warmup, long passes, long cpu)
 {
   size_t n, i;
   long r;
   struct pqv_case *cases = read_cases(&n);
   volatile int sink = 0;
-  for (r = 0; r < reps; r++)
+  uint64_t *ns = malloc((n ? n : 1) * sizeof *ns);
+  cpu_set_t set;
+  if (ns == NULL)
   {
-    uint64_t t0 = now_ns();
+    die("out of memory");
+  }
+  CPU_ZERO(&set);
+  CPU_SET((int)cpu, &set);
+  if (sched_setaffinity(0, sizeof set, &set) != 0)
+  {
+    die("cannot pin to the CPU");
+  }
+  for (r = 0; r < warmup + passes; r++)
+  {
     for (i = 0; i < n; i++)
     {
+      uint64_t t0 = now_ns();
       sink += pqv_measured(&cases[i]);
+      ns[i] = now_ns() - t0;
     }
-    printf("%llu\n", (unsigned long long)(now_ns() - t0));
+    if (r < warmup)
+    {
+      continue;
+    }
+    for (i = 0; i < n; i++)
+    {
+      printf(i + 1 < n ? "%llu " : "%llu", (unsigned long long)ns[i]);
+    }
+    printf("\n");
   }
   (void)sink;
   if (fflush(stdout) != 0)
@@ -400,21 +518,42 @@ static int timing(long reps)
   return 0;
 }
 
+static long number(const char *s, long lo, long hi)
+{
+  char *end;
+  long v = strtol(s, &end, 10);
+  if (*s == 0 || *end != 0 || v < lo || v > hi)
+  {
+    die("usage: a number out of range");
+  }
+  return v;
+}
+
 int main(int argc, char **argv)
 {
-  if (argc == 2 && strcmp(argv[1], "check") == 0)
+  if (argc == 2 && strcmp(argv[1], "entries") == 0)
   {
-    return check();
+#if defined(PQV_NATIVE)
+    printf("native %s\n", PQV_NATIVE != NULL ? PQV_NATIVE_NAME : "none");
+#else
+    printf("native none\n");
+#endif
+    return fflush(stdout) == 0 ? 0 : RUNNER_FAILED;
   }
-  if (argc == 3 && strcmp(argv[1], "time") == 0)
+  if (argc >= 3)
   {
-    long reps = strtol(argv[2], NULL, 10);
-    if (reps < 1 || reps > 100000)
+    pqv_entry = entry_for(argv[1]);
+    if (argc == 3 && strcmp(argv[2], "check") == 0)
     {
-      die("time: reps out of range");
+      return check();
     }
-    return timing(reps);
+    if (argc == 6 && strcmp(argv[2], "time") == 0)
+    {
+      return timing(number(argv[3], 0, 1000), number(argv[4], 1, 100000),
+                    number(argv[5], 0, CPU_SETSIZE - 1));
+    }
   }
-  die("usage: run check | run time <reps>  (cases on stdin)");
+  die("usage: run entries | run <portable|native> check | "
+      "run <portable|native> time <warmup> <passes> <cpu>  (cases on stdin)");
   return RUNNER_FAILED;
 }

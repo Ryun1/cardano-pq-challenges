@@ -1,13 +1,16 @@
 //! `build.sh`: the only step that compiles submission bytes.
 //!
-//!   cbuild                      candidate/src -> .bin/{gcc,clang,asan,ct}
-//!   cbuild <src> <out>          another tree (setup.sh builds the reference)
+//!   cbuild               candidate/src -> .bin/{gcc,clang,asan,ct,gcc-16,gcc-32,gcc-48}
+//!   cbuild <src> <out>   another tree (setup.sh builds the reference)
 //!
 //! Run from the challenge directory. The source policy first (nothing is
-//! compiled if it fails), then each runner: the preprocessed scan, the
-//! compile, the object checks, the link (ckit::toolchain). Prints one line of
-//! JSON, {"ok": true, "declassify": [...]} (the constant-time build's
-//! PQV_DECLASSIFY sites, file:line, through any macro) or {"ok": false, "detail": "..."},
+//! compiled if it fails), then the cross-compiles of the architecture
+//! directories, then each runner: the preprocessed scan, the compile, the
+//! object and machine-code checks, the link (ckit::toolchain; the scored
+//! runner once per layout phase). Prints one line of JSON,
+//! {"ok": true, "declassify": [...], "native": "<symbol>" | null} (the
+//! constant-time build's PQV_DECLASSIFY sites, file:line, through any macro;
+//! the host's native entry) or {"ok": false, "detail": "..."},
 //! and exits 0 or 1. A panic (a judge bug) prints
 //! {"ok": false, "infra": true, "detail": "..."} and exits 2; cb 0.6.3 reads
 //! only the build's exit status, so it still counts that build as failed.
@@ -45,6 +48,7 @@ fn main() {
         include: &include,
         runner_c: &runner_c,
         stack_limit: judge::STACK_LIMIT,
+        layout_phases: &judge::LAYOUT_PHASES,
     };
     if let Err(e) = std::fs::create_dir_all(&out) {
         fail(vec![format!("{}: {e}", out.display())]);
@@ -52,7 +56,11 @@ fn main() {
     let tmp = judge::scratch("build");
     let r = toolchain::build_runners(&kit, &src, &tmp, &out, &report);
     let _ = std::fs::remove_dir_all(&tmp);
-    let sites = r.unwrap_or_else(|p| fail(p));
-    let d: Vec<String> = sites.iter().map(|s| json_str(s)).collect();
-    println!("{{\"ok\": true, \"declassify\": [{}]}}", d.join(", "));
+    let built = r.unwrap_or_else(|p| fail(p));
+    let d: Vec<String> = built.declassify.iter().map(|s| json_str(s)).collect();
+    let native = built.native.as_deref().map_or("null".to_string(), json_str);
+    println!(
+        "{{\"ok\": true, \"declassify\": [{}], \"native\": {native}}}",
+        d.join(", ")
+    );
 }
