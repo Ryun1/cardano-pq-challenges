@@ -14,7 +14,7 @@
  *
  * - [REF]
  *   CRYSTALS-Dilithium reference implementation
- *   Bai, Ducas, Kiltz, Lepoint, Lyubashevsky, Schwabe, Seiler, Stehlé
+ *   Bai, Ducas, Kiltz, Lepoint, Lyubashevsky, Schwabe, Seiler, Stehle
  *   https://github.com/pq-crystals/dilithium/tree/master/ref
  */
 
@@ -947,7 +947,7 @@ __contract__(
     /*
      * Since we know that -MLD_REDUCE32_RANGE_MAX <= a < MLD_REDUCE32_RANGE_MAX,
      * and B <= MLDSA_Q - MLD_REDUCE32_RANGE_MAX, to check if
-     * -B < (a mod± MLDSA_Q) < B, it suffices to check if -B < a < B.
+     * -B < (a mod+- MLDSA_Q) < B, it suffices to check if -B < a < B.
      *
      * We prove this to be true using the following CBMC assertions.
      * a ==> b expressed as !a || b to also allow run-time assertion.

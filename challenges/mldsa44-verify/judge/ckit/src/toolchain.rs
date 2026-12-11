@@ -5,7 +5,7 @@
 //! |---------|----------|--------------------------------------------------|----------|
 //! | `gcc`   | gcc-13   | [`common_flags`]                                 | answers, memcheck, stack, Callgrind, wall time |
 //! | `clang` | clang-18 | [`common_flags`]                                 | answers (a second compiler) |
-//! | `asan`  | clang-18 | `-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all` | answers under the sanitizers |
+//! | `asan`  | gcc-13   | `-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all` | answers under the sanitizers |
 //! | `ct`    | gcc-13   | [`common_flags`], `-g -DPQV_CT`                  | the constant-time check |
 //!
 //! Each top-level `.c` of the tree compiles on its own. The tree's objects
@@ -67,8 +67,11 @@ fn variant(name: &str) -> (&'static str, Vec<&'static str>) {
     match name {
         "gcc" => (GCC, common_flags()),
         "clang" => (CLANG, common_flags()),
+        // gcc-13's sanitizer runtimes come with the compiler (libgcc-13-dev);
+        // clang-18's are a separate package (libclang-rt-18-dev) that the
+        // runner image does not carry.
         "asan" => (
-            CLANG,
+            GCC,
             vec![
                 "-std=c99",
                 "-pedantic",
@@ -78,6 +81,8 @@ fn variant(name: &str) -> (&'static str, Vec<&'static str>) {
                 "-O1",
                 "-g",
                 "-fno-omit-frame-pointer",
+                "-fno-stack-protector",
+                "-D_FORTIFY_SOURCE=0",
                 "-fsanitize=address,undefined",
                 "-fno-sanitize-recover=all",
             ],
@@ -103,7 +108,12 @@ fn step(cmd: &str, args: &[String], dir: &Path) -> Result<proc::Out, String> {
     } else {
         Err(format!(
             "{cmd} {}: {}\n{}",
-            a.iter().rev().take(1).copied().collect::<Vec<_>>().join(" "),
+            a.iter()
+                .rev()
+                .take(1)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" "),
             o.how(),
             o.stderr_tail(4000)
         ))
@@ -112,9 +122,17 @@ fn step(cmd: &str, args: &[String], dir: &Path) -> Result<proc::Out, String> {
 
 /// The preprocessed pass of the policy over every unit, with runner `r`'s
 /// compiler and flags (so code that only one compiler sees is scanned too).
-pub fn scan_units(kit: &Kit, r: &str, src: &Path, report: &policy::Report) -> Result<(), Vec<String>> {
+/// Returns the tree's `pqv_declassify` call sites in this build (only the
+/// `ct` build has any: [`policy::declassify_sites`]).
+pub fn scan_units(
+    kit: &Kit,
+    r: &str,
+    src: &Path,
+    report: &policy::Report,
+) -> Result<Vec<String>, Vec<String>> {
     let (cc, flags) = variant(r);
     let mut problems = Vec::new();
+    let mut sites = Vec::new();
     let prefix = format!("{}/", s(src));
     for u in &report.units {
         let mut args: Vec<String> = flags.iter().map(|x| x.to_string()).collect();
@@ -122,17 +140,19 @@ pub fn scan_units(kit: &Kit, r: &str, src: &Path, report: &policy::Report) -> Re
         match step(cc, &args, src) {
             Ok(o) => {
                 let text = String::from_utf8_lossy(&o.stdout);
+                let inside = |f: &str| f.starts_with(&prefix);
                 problems.extend(
-                    policy::scan_preprocessed(&s(u), &text, |f| f.starts_with(&prefix))
+                    policy::scan_preprocessed(&s(u), &text, inside)
                         .into_iter()
-                        .map(|p| format!("{r}: {p}")),
+                        .map(|p| format!("{r}: {}", p.replace(&prefix, ""))),
                 );
+                sites.extend(policy::declassify_sites(&text, inside, &prefix));
             }
             Err(e) => problems.push(format!("{r}: preprocessing {}: {e}", u.display())),
         }
     }
     if problems.is_empty() {
-        Ok(())
+        Ok(sites)
     } else {
         Err(problems)
     }
@@ -144,11 +164,21 @@ pub fn scan_units(kit: &Kit, r: &str, src: &Path, report: &policy::Report) -> Re
 pub fn check_object(obj: &Path, r: &str, symbol: &str, dir: &Path) -> Result<(), Vec<String>> {
     let mut problems = Vec::new();
     // What the sanitizer and constant-time builds add on their own.
+    let sanitizer = |name: &str| {
+        r == "asan"
+            && [
+                "__asan",
+                "___asan",
+                "__ubsan",
+                "__sanitizer",
+                "__start_asan",
+                "__stop_asan",
+            ]
+            .iter()
+            .any(|p| name.starts_with(p))
+    };
     let allowed = |name: &str| {
-        LIBC_ALLOWED.contains(&name)
-            || (r == "asan"
-                && (name.starts_with("__asan") || name.starts_with("__ubsan") || name.starts_with("__sanitizer")))
-            || (r == "ct" && name == "pqv_declassify")
+        LIBC_ALLOWED.contains(&name) || sanitizer(name) || (r == "ct" && name == "pqv_declassify")
     };
     let nm = step(NM, &["-P".into(), s(obj)], dir).map_err(|e| vec![e])?;
     let mut defined = false;
@@ -163,12 +193,16 @@ pub fn check_object(obj: &Path, r: &str, symbol: &str, dir: &Path) -> Result<(),
                 LIBC_ALLOWED.join(", ")
             )),
             "T" if name == symbol => defined = true,
-            "C" => problems.push(format!("{name}: a common (mutable global) symbol")),
+            "C" if !sanitizer(name) => {
+                problems.push(format!("{r}: {name}: a common (mutable global) symbol"))
+            }
             _ => {}
         }
     }
     if !defined {
-        problems.push(format!("{r}: {symbol} is not defined (with external linkage)"));
+        problems.push(format!(
+            "{r}: {symbol} is not defined (with external linkage)"
+        ));
     }
     // objdump -h: per section a header line then a flags line.
     let h = step(OBJDUMP, &["-h".into(), s(obj)], dir).map_err(|e| vec![e])?;
@@ -179,9 +213,13 @@ pub fn check_object(obj: &Path, r: &str, symbol: &str, dir: &Path) -> Result<(),
         if cols.len() < 3 || cols[0].parse::<u32>().is_err() {
             continue;
         }
-        let (name, size) = (cols[1], u64::from_str_radix(cols[2], 16).unwrap_or(u64::MAX));
+        let (name, size) = (
+            cols[1],
+            u64::from_str_radix(cols[2], 16).unwrap_or(u64::MAX),
+        );
         let flags = w[1];
-        let writable = flags.contains("ALLOC") && !flags.contains("READONLY") && !flags.contains("CODE");
+        let writable =
+            flags.contains("ALLOC") && !flags.contains("READONLY") && !flags.contains("CODE");
         let ctor = name.starts_with(".init_array")
             || name.starts_with(".fini_array")
             || name.starts_with(".ctors")
@@ -204,17 +242,22 @@ pub fn check_object(obj: &Path, r: &str, symbol: &str, dir: &Path) -> Result<(),
 /// Builds the four runners for the tree at `src` into `out/<runner>`,
 /// working in `tmp`. Each runner is written by copying its bytes over the
 /// output file (the CI sandbox bind-mounts the outputs: they cannot be
-/// replaced, only written). Policy problems and compiler errors are Err.
+/// replaced, only written). Policy problems and compiler errors are Err;
+/// Ok holds the `pqv_declassify` sites of the constant-time build.
 pub fn build_runners(
     kit: &Kit,
     src: &Path,
     tmp: &Path,
     out: &Path,
     report: &policy::Report,
-) -> Result<(), Vec<String>> {
+) -> Result<Vec<String>, Vec<String>> {
     std::fs::create_dir_all(tmp).map_err(|e| vec![format!("{}: {e}", tmp.display())])?;
+    let mut declassify = Vec::new();
     for r in RUNNERS {
-        scan_units(kit, r, src, report)?;
+        let sites = scan_units(kit, r, src, report)?;
+        if r == "ct" {
+            declassify = sites;
+        }
         let (cc, flags) = variant(r);
         let dir = tmp.join(r);
         std::fs::create_dir_all(&dir).map_err(|e| vec![e.to_string()])?;
@@ -222,7 +265,14 @@ pub fn build_runners(
         for (k, u) in report.units.iter().enumerate() {
             let o = dir.join(format!("u{k}.o"));
             let mut a: Vec<String> = flags.iter().map(|x| x.to_string()).collect();
-            a.extend(["-I".into(), s(kit.include), "-c".into(), s(&src.join(u)), "-o".into(), s(&o)]);
+            a.extend([
+                "-I".into(),
+                s(kit.include),
+                "-c".into(),
+                s(&src.join(u)),
+                "-o".into(),
+                s(&o),
+            ]);
             step(cc, &a, src).map_err(|e| vec![format!("{r} build: {e}")])?;
             objs.push(o);
         }
@@ -256,8 +306,18 @@ pub fn build_runners(
         ]);
         step(cc, &a, src).map_err(|e| vec![format!("{r} runner: {e}")])?;
         let exe = dir.join("run");
-        let mut a: Vec<String> = flags.iter().filter(|f| f.starts_with("-fsanitize") || **f == "-fno-sanitize-recover=all").map(|x| x.to_string()).collect();
-        a.extend([s(&runner_o), s(&tree), "-o".into(), s(&exe), "-lpthread".into()]);
+        let mut a: Vec<String> = flags
+            .iter()
+            .filter(|f| f.starts_with("-fsanitize") || **f == "-fno-sanitize-recover=all")
+            .map(|x| x.to_string())
+            .collect();
+        a.extend([
+            s(&runner_o),
+            s(&tree),
+            "-o".into(),
+            s(&exe),
+            "-lpthread".into(),
+        ]);
         step(cc, &a, src).map_err(|e| vec![format!("{r} link: {e}")])?;
         let bytes = std::fs::read(&exe).map_err(|e| vec![e.to_string()])?;
         let dst = out.join(r);
@@ -269,7 +329,7 @@ pub fn build_runners(
                 .map_err(|e| vec![format!("{}: {e}", dst.display())])?;
         }
     }
-    Ok(())
+    Ok(declassify)
 }
 
 /// The compilers' version lines, for the score's record.
@@ -277,11 +337,23 @@ pub fn versions() -> Vec<String> {
     [GCC, CLANG, "valgrind"]
         .iter()
         .map(|c| {
-            proc::run(c, &["--version"], Path::new("."), &[], Duration::from_secs(20))
-                .ok()
-                .filter(|o| o.ok())
-                .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string())
-                .unwrap_or_else(|| format!("{c}: missing"))
+            proc::run(
+                c,
+                &["--version"],
+                Path::new("."),
+                &[],
+                Duration::from_secs(20),
+            )
+            .ok()
+            .filter(|o| o.ok())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .unwrap_or_else(|| format!("{c}: missing"))
         })
         .collect()
 }

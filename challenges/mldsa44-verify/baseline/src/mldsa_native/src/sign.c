@@ -36,7 +36,7 @@
  * - [Round3_Spec]
  *   CRYSTALS-Dilithium Algorithm Specifications and Supporting Documentation
  *   (Version 3.1)
- *   Bai, Ducas, Kiltz, Lepoint, Lyubashevsky, Schwabe, Seiler, Stehlé
+ *   Bai, Ducas, Kiltz, Lepoint, Lyubashevsky, Schwabe, Seiler, Stehle
  *   https://pq-crystals.org/dilithium/data/dilithium-specification-round3-20210208.pdf
  */
 
@@ -1275,6 +1275,7 @@ int mld_sign_verify_internal(const uint8_t sig[MLDSA_CRYPTO_BYTES],
 {
   int ret, cmp;
   unsigned int i;
+  uint32_t z_invalid;
 
   MLD_ALLOC(buf, uint8_t, (MLDSA_K * MLDSA_POLYW1_PACKEDBYTES), context);
   MLD_ALLOC(mu, uint8_t, MLDSA_CRHBYTES, context);
@@ -1299,7 +1300,13 @@ int mld_sign_verify_internal(const uint8_t sig[MLDSA_CRYPTO_BYTES],
   /* mld_polyvecl_chknorm signals failure through a single non-zero error code
    * that's not yet aligned with MLD_ERR_XXX. A norm-check failure here means
    * the signature is invalid, so map it to MLD_ERR_INVALID_SIGNATURE. */
-  if (mld_polyvecl_chknorm(z, MLDSA_GAMMA1 - MLDSA_BETA))
+  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
+   * Exemption (2), an early reject: z out of range, ||z||_inf >= gamma1 -
+   * beta (FIPS 204 Alg. 8 line 13, a conjunct of the verdict). Only the
+   * one-bit result of the constant-time norm check is declassified. */
+  z_invalid = mld_polyvecl_chknorm(z, MLDSA_GAMMA1 - MLDSA_BETA);
+  MLD_CT_TESTING_DECLASSIFY(&z_invalid, sizeof(z_invalid));
+  if (z_invalid)
   {
     ret = MLD_ERR_INVALID_SIGNATURE;
     goto cleanup;
@@ -1324,7 +1331,17 @@ int mld_sign_verify_internal(const uint8_t sig[MLDSA_CRYPTO_BYTES],
 
   /* Matrix-vector multiplication and per-row reconstruction of w1. */
   mld_polyvecl_ntt(z);
+  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
+   * Exemption (3), spec-mandated data-dependent loops: ExpandA (FIPS 204
+   * Alg. 32, RejNTTPoly) samples A by rejection from SHAKE128(rho), so how
+   * many bytes it squeezes depends on rho = pk[0..32). */
+  MLD_CT_TESTING_DECLASSIFY(pk, MLDSA_SEEDBYTES);
   mld_polyvec_matrix_expand(mat, pk);
+  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
+   * Exemption (3): SampleInBall (FIPS 204 Alg. 29) rejection-samples the
+   * positions of c from SHAKE256(c~), and writes c at those positions, so
+   * its loop bound and indices depend on c~ = sig[0..32). */
+  MLD_CT_TESTING_DECLASSIFY(c, MLDSA_CTILDEBYTES);
   mld_poly_challenge(cp, c);
   mld_poly_ntt(cp);
 

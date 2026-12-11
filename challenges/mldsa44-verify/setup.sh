@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Builds the frozen judge once per source hash into a shared cache and
+# installs it in judge/bin/: the Rust binaries (cbuild, verify, bench, cases),
+# the Ed25519 calibration timer (ed25519-time, against libsodium) and the
+# reference's four runners (judge/bin/ref/{gcc,clang,asan,ct}, built from
+# reference/src by cbuild). Nothing from candidate/ is built here.
+#
+# stdout: exactly one JSON object,
+#   {"ok": true, "judge": "<key>", "cached": true|false, "secs": <n>}
+# or {"ok": false, "detail": "..."} with a non-zero exit. Everything else
+# (apt-get, rustup, cargo, the compilers) goes to stderr.
+#
+# Linux only (the judge needs gcc-13, clang-18, Valgrind and GNU binutils).
+# Written for bash 3.2 / BSD tools and bash 5 / GNU tools alike, like the
+# other challenges' setup.sh, so it fails cleanly anywhere else.
+set -uo pipefail
+
+exec 3>&1 1>&2 # fd 3 is the only way to stdout
+start=$(date +%s)
+BINS="cbuild verify bench cases"
+EXTRA="ed25519-time"
+RUNNERS="gcc clang asan ct"
+tmp=""
+
+json_str() { # a shell string as a JSON string literal
+    printf '"%s"' "$(printf '%s' "$1" | tr '\n\r\t' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+fail() {
+    printf '{"ok": false, "detail": %s}\n' "$(json_str "setup.sh: $1")" >&3
+    exit 1
+}
+lock=""
+cleanup() {
+    if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
+    if [ -n "$lock" ]; then rmdir "$lock" 2>/dev/null; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+has_bins() { # $1 holds every binary and runner
+    for b in $BINS $EXTRA; do [ -f "$1/bin/$b" ] && [ -x "$1/bin/$b" ] || return 1; done
+    for r in $RUNNERS; do [ -f "$1/bin/ref/$r" ] && [ -x "$1/bin/ref/$r" ] || return 1; done
+}
+
+here=$(cd "$(dirname "$0")" && pwd) || fail "cannot find the script's directory"
+cd "$here" || fail "cannot enter $here"
+[ -d judge ] && [ -d reference/src ] || fail "no judge/ or reference/src next to setup.sh"
+
+# A calling `cargo test` (or a developer's shell) must not change the build:
+# not the compiler, a wrapper around it, its flags or the release profile
+# (which sets panic = "unwind" the judge relies on).
+unset RUSTUP_TOOLCHAIN CARGO_TARGET_DIR CARGO_BUILD_TARGET RUSTFLAGS \
+    CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_BUILD_TARGET_DIR \
+    RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC \
+    CARGO_BUILD_RUSTC_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
+# Nor the C compilers' environment (the reference runners and ed25519-time
+# are built here; cbuild passes its flags explicitly).
+unset CPATH C_INCLUDE_PATH LIBRARY_PATH GCC_EXEC_PREFIX COMPILER_PATH \
+    CFLAGS CPPFLAGS LDFLAGS
+# Nor may it point git (the source hash below) at another repository: a
+# calling git hook or `git -C` exports these.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
+for var in $(compgen -v CARGO_PROFILE_); do unset "$var"; done
+
+# The C toolchain. Valgrind (and its memcheck.h, for the constant-time
+# build) and libsodium (the Ed25519 calibration point) are not on the
+# ubuntu-24.04 runner image: install them where passwordless sudo works
+# (GitHub runners); anywhere else, say what is missing.
+[ "$(uname -s)" = Linux ] ||
+    fail "the mldsa44-verify judge runs on Linux only (gcc-13, clang-18, Valgrind, GNU binutils); this is $(uname -s)"
+missing() {
+    m=""
+    for t in gcc-13 clang-18 valgrind ld objcopy nm objdump; do
+        command -v "$t" >/dev/null 2>&1 || m="$m $t"
+    done
+    [ -f /usr/include/valgrind/memcheck.h ] || m="$m valgrind/memcheck.h"
+    [ -f /usr/include/sodium.h ] || m="$m sodium.h"
+    printf '%s' "$m"
+}
+need=$(missing)
+case "$need" in
+*valgrind* | *sodium*)
+    if sudo -n true 2>/dev/null; then
+        echo "setup.sh: installing valgrind and libsodium-dev"
+        export DEBIAN_FRONTEND=noninteractive
+        sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev ||
+            { sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev; } ||
+            fail "apt-get install valgrind libsodium-dev failed (see stderr)"
+        need=$(missing)
+    fi
+    ;;
+esac
+[ -z "$need" ] ||
+    fail "missing:$need (install gcc-13, clang-18, binutils, valgrind and libsodium-dev; on Ubuntu 24.04: apt-get install gcc-13 clang-18 binutils valgrind libsodium-dev)"
+
+# Toolchain: rustup installs what rust-toolchain.toml names. Either way (with
+# rustup or without it), the rustc and cargo that run here must be exactly
+# that version: the cached binaries are taken as built by it.
+channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' judge/rust-toolchain.toml)
+[ -n "$channel" ] || fail "no channel in judge/rust-toolchain.toml"
+if command -v rustup >/dev/null 2>&1; then
+    (cd judge && rustup toolchain install) || fail "rustup toolchain install failed (see stderr)"
+fi
+for tool in rustc cargo; do
+    got=$(cd judge && "$tool" --version 2>/dev/null) ||
+        fail "$tool is not on PATH: install rustup, or Rust $channel"
+    case "$got" in
+    "$tool $channel "*) ;;
+    *) fail "$tool here is '$got', not $channel (judge/rust-toolchain.toml)" ;;
+    esac
+done
+
+# Key: every source file of judge/ (never target/ or bin/) and of
+# reference/ (relative path + content), in a fixed order, then the OS and
+# machine (`uname -s`, `uname -m`) and the C compilers' version lines (the
+# reference runners are built here); independent of location, file modes and
+# listing order. The interface header is judge/c/include/pqverify.h (a test
+# checks reference/include and baseline/include hold the same bytes). In a
+# git checkout that tracks judge/ and reference/, only the files git lists
+# count, so an untracked or ignored file (.DS_Store, an editor's swap file)
+# never changes the key: `git add` a new file before running setup.sh by
+# hand. Anywhere else (a copy, a scoring workspace), every file counts. Both
+# list the same files of a clean checkout the same way, so they share a
+# cache entry.
+if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] &&
+    git ls-files --error-unmatch judge/Cargo.toml judge/Cargo.lock reference/src/pqverify.c >/dev/null 2>&1; then
+    sources() {
+        git ls-files -z -- judge reference | tr '\0' '\n' | while IFS= read -r f; do
+            case "$f" in judge/target/* | judge/bin/*) continue ;; esac
+            if [ -f "$f" ]; then printf './%s\n' "$f"; fi
+        done
+    }
+else
+    sources() {
+        find ./judge ./reference \( -path ./judge/target -o -path ./judge/bin \) -prune -o -type f -print
+    }
+fi
+key=$({
+    sources | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 &&
+        printf '%s %s\n' "$(uname -s)" "$(uname -m)" &&
+        gcc-13 --version | head -n 1 && clang-18 --version | head -n 1
+} | shasum -a 256 | cut -c1-16) || fail "cannot hash judge/ and reference/ sources"
+case "$key" in
+[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+*) fail "bad judge key '$key'" ;;
+esac
+
+if [ -n "${CB_PQV_CACHE:-}" ]; then
+    cache=$CB_PQV_CACHE
+elif [ -n "${XDG_CACHE_HOME:-}" ]; then
+    cache=$XDG_CACHE_HOME/cb-pqv-judge
+elif [ -n "${HOME:-}" ]; then
+    cache=$HOME/.cache/cb-pqv-judge
+else
+    fail "no cache directory: set CB_PQV_CACHE, XDG_CACHE_HOME or HOME"
+fi
+mkdir -p "$cache" || fail "cannot create cache directory $cache"
+final=$cache/$key
+
+# Cache protocol (as plutus-ml-dsa-44's setup.sh). Runs may race on one key
+# (preflight runs workspaces concurrently), so:
+# - <key>/ is published only by an atomic rename(2) of a complete directory,
+#   and a complete <key>/ is never deleted, moved or replaced by any run;
+#   a run that finds one (before or after building) installs from it.
+# - rename(2) refuses to replace a non-empty directory, so the first run to
+#   publish wins and later ones use its entry.
+# - A non-empty <key>/ without the binaries can only come from outside
+#   interference (never from this script). One run at a time, holding the
+#   <key>.repair lock, moves it aside and publishes over it; a run that
+#   cannot take the lock installs from its own build instead.
+rename() { perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$1" "$2" 2>/dev/null; }
+
+cached=true
+src=$final
+if ! has_bins "$final"; then
+    cached=false
+    tmp=$cache/$key.tmp.$$.$RANDOM
+    mkdir "$tmp" && mkdir "$tmp/bin" || fail "cannot create $tmp"
+    (cd judge && cargo fetch --locked) || fail "cargo fetch --locked failed (see stderr)"
+fi
+if [ "$cached" = false ] && has_bins "$final"; then
+    echo "setup.sh: $key was published by another run while fetching; using it"
+    cached=true
+fi
+if [ "$cached" = false ]; then
+    (cd judge && cargo build --locked --offline --release --target-dir "$tmp/target") ||
+        fail "cargo build --locked --offline --release failed (see stderr)"
+    for b in $BINS; do
+        cp "$tmp/target/release/$b" "$tmp/bin/$b" && chmod 755 "$tmp/bin/$b" ||
+            fail "cannot copy $b into the cache"
+    done
+    rm -rf "$tmp/target" # only the binaries are kept
+    gcc-13 -std=c99 -O2 -Wall -Wextra -Werror judge/c/ed25519_time.c -o "$tmp/bin/ed25519-time" -lsodium &&
+        chmod 755 "$tmp/bin/ed25519-time" ||
+        fail "cannot build judge/c/ed25519_time.c against libsodium (see stderr)"
+    "$tmp/bin/ed25519-time" 1 >/dev/null || fail "ed25519-time does not run (see stderr)"
+    # The reference's runners: the same build (policy, flags, object checks)
+    # a candidate gets, from reference/src.
+    mkdir "$tmp/bin/ref" || fail "cannot create $tmp/bin/ref"
+    "$tmp/bin/cbuild" reference/src "$tmp/bin/ref" ||
+        fail "cannot build the reference's runners from reference/src (see stderr)"
+    if rename "$tmp" "$final"; then
+        echo "setup.sh: published $key"
+        tmp=""
+    elif has_bins "$final"; then
+        echo "setup.sh: $key was published by another run; using it"
+    elif mkdir "$final.repair" 2>/dev/null; then
+        lock=$final.repair
+        # Under the lock an incomplete <key>/ stays incomplete (no plain
+        # rename can replace a non-empty directory), so what is moved aside
+        # here is never a published entry.
+        trash=$cache/$key.trash.$$.$RANDOM
+        if ! has_bins "$final" && rename "$final" "$trash"; then
+            if rename "$tmp" "$final"; then
+                echo "setup.sh: replaced an incomplete $key"
+                tmp=""
+            fi
+            rm -rf "$trash"
+        fi
+        rmdir "$lock"
+        lock=""
+    fi
+    if [ -n "$tmp" ] && ! has_bins "$final"; then
+        echo "setup.sh: $key is incomplete and being repaired elsewhere; using this run's build"
+        src=$tmp
+    fi
+fi
+
+mkdir -p judge/bin/ref && chmod 755 judge/bin judge/bin/ref || fail "cannot create judge/bin/ref"
+for b in $BINS $EXTRA; do
+    cp "$src/bin/$b" "judge/bin/$b.tmp.$$" && chmod 755 "judge/bin/$b.tmp.$$" &&
+        mv -f "judge/bin/$b.tmp.$$" "judge/bin/$b" || fail "cannot install $b into judge/bin"
+done
+for r in $RUNNERS; do
+    cp "$src/bin/ref/$r" "judge/bin/ref/$r.tmp.$$" && chmod 755 "judge/bin/ref/$r.tmp.$$" &&
+        mv -f "judge/bin/ref/$r.tmp.$$" "judge/bin/ref/$r" || fail "cannot install ref/$r into judge/bin"
+done
+
+secs=$(($(date +%s) - start))
+printf '{"ok": true, "judge": "%s", "cached": %s, "secs": %s}\n' "$key" "$cached" "$secs" >&3

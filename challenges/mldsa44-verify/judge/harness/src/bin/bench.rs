@@ -22,13 +22,53 @@ fn counts(exe: &Path, cases: &[MlDsaCase], tag: &str, side: &str) -> Vec<u64> {
     let _ = std::fs::remove_dir_all(&work);
     match r {
         Ok(v) => v,
-        Err(Fail::Candidate(e)) if side == "candidate" => bench_error(false, &format!("callgrind: {e}")),
+        Err(Fail::Candidate(e)) if side == "candidate" => {
+            bench_error(false, &format!("callgrind: {e}"))
+        }
         Err(e) => bench_error(true, &format!("callgrind ({side}): {}", e.text())),
     }
 }
 
 fn mean(v: &[u64]) -> f64 {
     v.iter().map(|&x| x as f64).sum::<f64>() / v.len() as f64
+}
+
+/// `implied_cpu_units` (SCORING.md, a projection, never ranked): Plutus's
+/// Ed25519 intercept scaled by the candidate's wall time per verify over
+/// libsodium's Ed25519 verify, both timed on this machine in this session.
+/// Returns the JSON values of ed25519_us_per_verify, implied_cpu_units and
+/// implied_cpu_units_note (null where they cannot be measured).
+fn implied_cpu_units(root: &Path, candidate_us: f64) -> (String, String, String) {
+    let tool = root.join(judge::ED25519_TIME);
+    let note = |s: &str| ("null".to_string(), "null".to_string(), judge::json_str(s));
+    if !tool.is_file() {
+        return note("judge/bin/ed25519-time is missing (setup.sh builds it against libsodium)");
+    }
+    let o = match ckit::proc::run(
+        &tool.display().to_string(),
+        &["21"],
+        root,
+        &[],
+        judge::NATIVE_LIMIT,
+    ) {
+        Ok(o) if o.ok() => o,
+        Ok(o) => return note(&format!("ed25519-time {}: {}", o.how(), o.stderr_tail(300))),
+        Err(e) => return note(&e),
+    };
+    let ns: f64 = match String::from_utf8_lossy(&o.stdout).trim().parse() {
+        Ok(v) if v > 0.0 => v,
+        _ => return note("ed25519-time printed no time"),
+    };
+    let ed_us = ns / 1000.0;
+    let implied = (judge::ED25519_CPU_UNITS * candidate_us / ed_us).round();
+    (
+        format!("{ed_us:.3}"),
+        format!("{implied:.0}"),
+        judge::json_str(
+            "a projection, not a cost: 53,384,111 (Plutus's verifyEd25519Signature intercept) x \
+             this run's wall time per verify / libsodium Ed25519 verify's on the same machine",
+        ),
+    )
 }
 
 fn main() {
@@ -44,12 +84,18 @@ fn main() {
     // Right answers first (a fast native run): a wrong verifier is not scored.
     match runner::check(&candidate, &bytes, work.len(), &root, judge::NATIVE_LIMIT) {
         Ok(c) => {
-            if let Some((i, (case, got))) =
-                work.iter().zip(&c.answers).enumerate().find(|(_, (k, &g))| g != k.expect as i64)
+            if let Some((i, (case, got))) = work
+                .iter()
+                .zip(&c.answers)
+                .enumerate()
+                .find(|(_, (k, &g))| g != k.expect as i64)
             {
                 bench_error(
                     false,
-                    &format!("workload[{i}] ({}): returned {got}, expected {}", case.what, case.expect as i64),
+                    &format!(
+                        "workload[{i}] ({}): returned {got}, expected {}",
+                        case.what, case.expect as i64
+                    ),
                 );
             }
         }
@@ -71,7 +117,15 @@ fn main() {
     let slope_per_byte =
         (mean(&sc[half..]) - mean(&sc[..half])) / (cases::SLOPE_LONG - cases::SLOPE_SHORT) as f64;
 
-    let g = match guard::guard(&reference, &candidate, &bytes, blocks, 21, &root, judge::NATIVE_LIMIT) {
+    let g = match guard::guard(
+        &reference,
+        &candidate,
+        &bytes,
+        blocks,
+        21,
+        &root,
+        judge::NATIVE_LIMIT,
+    ) {
         Ok(g) => g,
         Err(Fail::Candidate(e)) => bench_error(false, &format!("wall time: {e}")),
         Err(Fail::Infra(e)) => bench_error(true, &format!("wall time: {e}")),
@@ -79,7 +133,11 @@ fn main() {
     let verdict = g.verdict(max_dispersion);
     let per_verify_us = g.ns_candidate / work.len() as f64 / 1000.0;
     let ref_per_verify_us = g.ns_reference / work.len() as f64 / 1000.0;
-    let tools: Vec<String> = toolchain::versions().iter().map(|v| judge::json_str(v)).collect();
+    let (ed_us, implied, implied_note) = implied_cpu_units(&root, per_verify_us);
+    let tools: Vec<String> = toolchain::versions()
+        .iter()
+        .map(|v| judge::json_str(v))
+        .collect();
 
     println!(
         "{{\"metrics\": {{\"speedup\": {speedup:.6}, \
@@ -90,6 +148,8 @@ fn main() {
          \"wall_speedup\": {:.4}, \"wall_rel_mad_candidate\": {:.4}, \"wall_rel_mad_reference\": {:.4}, \
          \"wall_cross_block\": {:.4}, \"guard\": \"{verdict}\", \
          \"wall_us_per_verify\": {per_verify_us:.2}, \"reference_wall_us_per_verify\": {ref_per_verify_us:.2}, \
+         \"ed25519_us_per_verify\": {ed_us}, \"implied_cpu_units\": {implied}, \
+         \"implied_cpu_units_note\": {implied_note}, \
          \"n\": {}, \"tools\": [{}]}}}}",
         g.speedup,
         g.rel_mad_candidate,

@@ -90,23 +90,61 @@ pub struct MlDsaCase {
 impl MlDsaCase {
     /// A case, checked against the crate's verifier: a case it does not
     /// answer as `expect` says is a bug in the generator, and panics.
-    fn new(class: &'static str, what: impl Into<String>, pk: &[u8], msg: &[u8], sig: &[u8], expect: bool) -> Self {
+    fn new(
+        class: &'static str,
+        what: impl Into<String>,
+        pk: &[u8],
+        msg: &[u8],
+        sig: &[u8],
+        expect: bool,
+    ) -> Self {
         let what = what.into();
-        assert_eq!(mldsa::verify(pk, msg, sig), expect, "{class} {what}: the crate disagrees");
-        assert_eq!((pk.len(), sig.len()), (mldsa::PK_LEN, mldsa::SIG_LEN), "{class} {what}: lengths");
-        MlDsaCase { class, what, pk: pk.to_vec(), msg: msg.to_vec(), sig: sig.to_vec(), expect }
+        assert_eq!(
+            mldsa::verify(pk, msg, sig),
+            expect,
+            "{class} {what}: the crate disagrees"
+        );
+        assert_eq!(
+            (pk.len(), sig.len()),
+            (mldsa::PK_LEN, mldsa::SIG_LEN),
+            "{class} {what}: lengths"
+        );
+        MlDsaCase {
+            class,
+            what,
+            pk: pk.to_vec(),
+            msg: msg.to_vec(),
+            sig: sig.to_vec(),
+            expect,
+        }
     }
 
-    fn valid(class: &'static str, what: impl Into<String>, pk: &[u8], msg: &[u8], sig: &[u8]) -> Self {
+    fn valid(
+        class: &'static str,
+        what: impl Into<String>,
+        pk: &[u8],
+        msg: &[u8],
+        sig: &[u8],
+    ) -> Self {
         MlDsaCase::new(class, what, pk, msg, sig, true)
     }
 
-    fn invalid(class: &'static str, what: impl Into<String>, pk: &[u8], msg: &[u8], sig: &[u8]) -> Self {
+    fn invalid(
+        class: &'static str,
+        what: impl Into<String>,
+        pk: &[u8],
+        msg: &[u8],
+        sig: &[u8],
+    ) -> Self {
         MlDsaCase::new(class, what, pk, msg, sig, false)
     }
 
     pub fn input(&self) -> Input {
-        Input { pk: self.pk.clone(), msg: self.msg.clone(), sig: self.sig.clone() }
+        Input {
+            pk: self.pk.clone(),
+            msg: self.msg.clone(),
+            sig: self.sig.clone(),
+        }
     }
 
     pub fn name(&self, index_in_class: usize) -> String {
@@ -165,7 +203,11 @@ fn regions(sig: &[u8]) -> Vec<(String, std::ops::Range<usize>)> {
     r.extend((0..4).map(|p| (format!("z{p}"), z(p)..z(p + 1))));
     for p in 0..4 {
         let a = if p == 0 { 0 } else { c[p - 1] };
-        r.push(if c[p] > a { (format!("h{p}.idx"), h + a..h + c[p]) } else { cnt(p) });
+        r.push(if c[p] > a {
+            (format!("h{p}.idx"), h + a..h + c[p])
+        } else {
+            cnt(p)
+        });
     }
     r.extend((0..4).map(cnt));
     r
@@ -189,10 +231,20 @@ pub fn twin_sources(seed: u64) -> Vec<MlDsaCase> {
     let key = Key::generate(&mut rng);
     (0..TWIN_CASES)
         .map(|i| {
-            let len = if i % 2 == 0 { 32 } else { below(&mut rng, 1025) };
+            let len = if i % 2 == 0 {
+                32
+            } else {
+                below(&mut rng, 1025)
+            };
             let msg = drawn(&mut rng, len);
             let rnd: [u8; 32] = drawn_array(&mut rng);
-            MlDsaCase::valid("twin", format!("len={len}"), &key.pk, &msg, &key.sign_hedged(&msg, &rnd))
+            MlDsaCase::valid(
+                "twin",
+                format!("len={len}"),
+                &key.pk,
+                &msg,
+                &key.sign_hedged(&msg, &rnd),
+            )
         })
         .collect()
 }
@@ -204,7 +256,9 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
 
     // 1. official
     for v in vectors() {
-        out.push(MlDsaCase::new("official", v.name, &v.pk, &v.msg, &v.sig, v.valid));
+        out.push(MlDsaCase::new(
+            "official", v.name, &v.pk, &v.msg, &v.sig, v.valid,
+        ));
     }
 
     // 2. salted
@@ -212,7 +266,11 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
     let key0 = &keys[0];
     let salted_at = out.len();
     for i in 0..16 {
-        let len = if i % 2 == 0 { 32 } else { below(&mut rng, 1025) };
+        let len = if i % 2 == 0 {
+            32
+        } else {
+            below(&mut rng, 1025)
+        };
         let msg = drawn(&mut rng, len);
         let key = &keys[i % 4];
         let (sig, mode) = if (i / 4) % 2 == 1 {
@@ -221,7 +279,13 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         } else {
             (key.sign(&msg), "deterministic")
         };
-        out.push(MlDsaCase::valid("salted", format!("len={len} {mode}"), &key.pk, &msg, &sig));
+        out.push(MlDsaCase::valid(
+            "salted",
+            format!("len={len} {mode}"),
+            &key.pk,
+            &msg,
+            &sig,
+        ));
     }
     let salted: Vec<MlDsaCase> = out[salted_at..].to_vec();
     let (s0, s1) = (&salted[0], &salted[1]);
@@ -229,7 +293,13 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
     // 3. length
     for len in [0, 1, 4096] {
         let msg = drawn(&mut rng, len);
-        out.push(MlDsaCase::valid("length", format!("len={len}"), &key0.pk, &msg, &key0.sign(&msg)));
+        out.push(MlDsaCase::valid(
+            "length",
+            format!("len={len}"),
+            &key0.pk,
+            &msg,
+            &key0.sign(&msg),
+        ));
     }
     let long4k = out[out.len() - 1].clone();
 
@@ -239,7 +309,13 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         let msg = drawn(&mut rng, len);
         let rnd: [u8; 32] = drawn_array(&mut rng);
         let key = &keys[i % 4];
-        out.push(MlDsaCase::valid("long", format!("len={len}"), &key.pk, &msg, &key.sign_hedged(&msg, &rnd)));
+        out.push(MlDsaCase::valid(
+            "long",
+            format!("len={len}"),
+            &key.pk,
+            &msg,
+            &key.sign_hedged(&msg, &rnd),
+        ));
     }
 
     // 5. edge
@@ -262,7 +338,13 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
     ] {
         out.push(MlDsaCase::invalid("foreign", what, &s0.pk, &s0.msg, &sig));
     }
-    out.push(MlDsaCase::invalid("foreign", "wrong_key", &s0.pk, &s1.msg, &s1.sig));
+    out.push(MlDsaCase::invalid(
+        "foreign",
+        "wrong_key",
+        &s0.pk,
+        &s1.msg,
+        &s1.sig,
+    ));
 
     // 7. norm
     for (what, shape) in [
@@ -289,16 +371,34 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         ("tail_last", HintMaul::TailB),
     ] {
         let sig = maul_hint(&base.sig, kind);
-        out.push(MlDsaCase::invalid("hint", format!("{what} salted[{bi}]"), &base.pk, &base.msg, &sig));
+        out.push(MlDsaCase::invalid(
+            "hint",
+            format!("{what} salted[{bi}]"),
+            &base.pk,
+            &base.msg,
+            &sig,
+        ));
     }
     let (msg, sig) = key0.fips().search_count_over_omega_base(&mut rng);
     let sig = maul_hint(&sig, HintMaul::CountAboveOmega);
-    out.push(MlDsaCase::invalid("hint", "count_over_omega", &key0.pk, &msg, &sig));
+    out.push(MlDsaCase::invalid(
+        "hint",
+        "count_over_omega",
+        &key0.pk,
+        &msg,
+        &sig,
+    ));
 
     // 9. ctilde
     for k in [1, 2] {
         let (msg, sig) = grind_ctilde_prefix(key0, k, &mut rng);
-        out.push(MlDsaCase::invalid("ctilde", format!("prefix{k}"), &key0.pk, &msg, &sig));
+        out.push(MlDsaCase::invalid(
+            "ctilde",
+            format!("prefix{k}"),
+            &key0.pk,
+            &msg,
+            &sig,
+        ));
     }
 
     // 10. mutation
@@ -332,7 +432,13 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
         &xored(&s0.msg, at, mask),
         &s0.sig,
     ));
-    out.push(MlDsaCase::invalid("mutation", "msg_extend", &long4k.pk, &with_zero(&long4k.msg), &long4k.sig));
+    out.push(MlDsaCase::invalid(
+        "mutation",
+        "msg_extend",
+        &long4k.pk,
+        &with_zero(&long4k.msg),
+        &long4k.sig,
+    ));
 
     // 11. trap
     let mut trap = |what: String, at: usize, x: u8| {
@@ -367,13 +473,21 @@ pub fn verify_cases(seed: u64) -> Vec<MlDsaCase> {
 /// valid case i with one bit flipped in region `below(13)` (invalid).
 pub fn workload(seed: u64) -> Vec<MlDsaCase> {
     let mut rng = ChaCha20Rng::seed_from_u64(seed ^ WORKLOAD_SALT);
-    let keys: Vec<Key> = (0..WORKLOAD_KEYS).map(|_| Key::generate(&mut rng)).collect();
+    let keys: Vec<Key> = (0..WORKLOAD_KEYS)
+        .map(|_| Key::generate(&mut rng))
+        .collect();
     let mut out: Vec<MlDsaCase> = (0..WORKLOAD_VALID)
         .map(|i| {
             let msg = drawn(&mut rng, 32);
             let rnd: [u8; 32] = drawn_array(&mut rng);
             let key = &keys[i % WORKLOAD_KEYS];
-            MlDsaCase::valid("workload", "len=32", &key.pk, &msg, &key.sign_hedged(&msg, &rnd))
+            MlDsaCase::valid(
+                "workload",
+                "len=32",
+                &key.pk,
+                &msg,
+                &key.sign_hedged(&msg, &rnd),
+            )
         })
         .collect();
     for i in 0..WORKLOAD_INVALID {
@@ -395,7 +509,13 @@ pub fn slope_cases(seed: u64) -> Vec<MlDsaCase> {
         .map(|len| {
             let msg = drawn(&mut rng, len);
             let rnd: [u8; 32] = drawn_array(&mut rng);
-            MlDsaCase::valid("slope", format!("len={len}"), &key.pk, &msg, &key.sign_hedged(&msg, &rnd))
+            MlDsaCase::valid(
+                "slope",
+                format!("len={len}"),
+                &key.pk,
+                &msg,
+                &key.sign_hedged(&msg, &rnd),
+            )
         })
         .collect()
 }

@@ -176,10 +176,18 @@ step() {
 
 step cb-preflight "cb preflight $SLUG" s_cb_preflight
 step setup "challenges/$SLUG/setup.sh" s_setup
-step fetch-uplc "fetch-uplc.sh" s_fetch_uplc
-step run-ci "run-ci.sh" s_run_ci
-step diff-seed-1 "differential.sh, seed 1" s_diff_seed_1
-step diff-fresh "differential.sh, seed $seed" s_diff_fresh
+# The Haskell differential exists only for UPLC challenges (judge/differential/); a C verify
+# kit challenge's verify runs its own reference and oracle on every case.
+if [ -d "$j/differential" ]; then
+  step fetch-uplc "fetch-uplc.sh" s_fetch_uplc
+  step run-ci "run-ci.sh" s_run_ci
+  step diff-seed-1 "differential.sh, seed 1" s_diff_seed_1
+  step diff-fresh "differential.sh, seed $seed" s_diff_fresh
+else
+  for s in fetch-uplc run-ci diff-seed-1 diff-fresh; do
+    row "$s" - - 'skipped: no judge/differential/ (not a UPLC challenge)'
+  done
+fi
 case $nref in
   0) row crosscheck '*_ref.py --check' - 'skipped: no judge/crosscheck/*_ref.py' ;;
   1) step crosscheck "cases --seed 7 --set verify --raw \| ${ref##*/} --check -" s_crosscheck ;;
@@ -190,7 +198,11 @@ case $nref in
     failed="$failed crosscheck"
     ;;
 esac
-step koios "check-koios.sh" s_koios
+if [ -f "$j/cost-model/check-koios.sh" ]; then
+  step koios "check-koios.sh" s_koios
+else
+  row koios - - 'skipped: no judge/cost-model/check-koios.sh'
+fi
 
 {
   echo

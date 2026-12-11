@@ -1,0 +1,32 @@
+mldsa44-verify
+Licensed under the Apache License, Version 2.0 (the repository's LICENSE),
+except as stated below.
+
+baseline/src/mldsa_native/ and reference/src/mldsa_native/
+  mldsa-native v2.1.0, https://github.com/pq-code-package/mldsa-native,
+  commit c9999d77599a9f0f0281ad745ad59a83f177b22c. A fork of the public
+  domain Dilithium reference implementation (pq-crystals/dilithium).
+  Licensed under Apache-2.0 OR ISC OR MIT; each file states its own
+  SPDX-License-Identifier. The full licence text is in
+  baseline/src/mldsa_native/LICENSE.
+  Trimmed to the ML-DSA-44 verify path with the portable C backend by
+  judge/vendor/trim-mldsa-native.py: mldsa/src/ without native/, debug.c
+  and ct.c, with the edits that script lists (each must match exactly once)
+  and a new mldsa_native_config.h. The script is the record of every change.
+
+baseline/src/pqverify.c, reference/src/pqverify.c
+  The mldsa44_verify entry point over mld_sign_verify, written for this
+  challenge. Apache-2.0 OR ISC OR MIT.
+
+judge/harness/src/mldsa.rs, judge/harness/src/mldsa/fips.rs
+  The ML-DSA-44 case generator of plutus-ml-dsa-44 (this repository),
+  copied: RustCrypto ml-dsa 0.1.2 as the generator of record and an
+  ML-DSA-44 written from FIPS 204 for the cases the crate cannot make.
+  Apache-2.0. The ml-dsa crate and the judge's other Rust dependencies are
+  fetched by cargo under their own licences (judge/Cargo.lock).
+
+vectors/
+  NIST ACVP-Server ML-DSA-sigVer vectors (commit
+  c719d09ba78c58c8a2083f0967c23fafb2e088bc), a work of the US government,
+  and the CIP-0206 test vectors (cardano-foundation/CIPs, PR #1300),
+  trimmed to ML-DSA-44. Provenance and checksums: vectors/SOURCE.md.

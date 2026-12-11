@@ -160,8 +160,11 @@ cb changed.
 
 ## More than one challenge
 
-The repository has three challenges, aiken-lms, plutus-ml-dsa-44 and
-plutus-slh-dsa, and every
+The repository has three open challenges, aiken-lms, plutus-ml-dsa-44 and
+plutus-slh-dsa, and one draft, mldsa44-verify (portable C, judged with the
+C verify kit in its `judge/ckit/`, not a cb kit; its judge needs Linux
+x86_64 with Valgrind; its setup.sh installs Valgrind and libsodium with
+`sudo apt-get` on a runner). Every
 workflow takes the slug from the pull request or the dispatch. What is
 shared, or still written for one challenge:
 
@@ -213,5 +216,11 @@ shared, or still written for one challenge:
   site's display fields in `context.toml`) have no plutus-slh-dsa
   counterpart yet; plutus-ml-dsa-44 now has `RULES.md`, `SCORING.md` and
   `SAFETY.md` in that style.
+- The Haskell differential exists only for UPLC challenges (those with a
+  `judge/differential/`). For any other challenge, Accept's differential
+  job writes `not_applicable` and the record job accepts that only when the
+  challenge has no `judge/differential/` on `main`; Preflight lists the
+  `fetch-uplc`, `run-ci`, `diff-*` and `koios` steps as skipped. Such a
+  challenge's verify runs its own reference and oracle on every case.
 - The daily limit counts an account's Submission runs across all
   challenges.

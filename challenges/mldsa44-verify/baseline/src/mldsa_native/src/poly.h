@@ -395,8 +395,8 @@ __contract__(
  * coefficients were reduced by mld_reduce32().
  *
  * @spec{@[FIPS204] defines the infinity norm via signed canonical reduction
- * (mod± MLDSA_Q) prior to applying the bounds check. However,
- * `-B < (a mod± MLDSA_Q) < B` is equivalent to `-B < a < B` under the
+ * (mod+- MLDSA_Q) prior to applying the bounds check. However,
+ * `-B < (a mod+- MLDSA_Q) < B` is equivalent to `-B < a < B` under the
  * assumption that `B <= MLDSA_Q - MLD_REDUCE32_RANGE_MAX` (cf. the assertion in
  * the code). Hence, this contract and implementation are correct without
  * reduction.}

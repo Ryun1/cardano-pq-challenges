@@ -2,5 +2,5 @@
 //! `mldsa`) and the binaries `cbuild`, `verify`, `bench` and `cases`, which
 //! drive the C verify kit (`ckit`).
 pub mod cases;
-pub mod mldsa;
 pub mod judge;
+pub mod mldsa;

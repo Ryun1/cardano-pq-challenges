@@ -23,26 +23,7 @@
 #include "polyvec.h"
 #include "sys.h"
 
-#if defined(MLD_CHECK_APIS)
-/* Include to ensure consistency between internal sign.h
- * and external mldsa_native.h. */
-#include "mldsa_native.h"
-
-#if MLDSA_CRYPTO_SECRETKEYBYTES != \
-    MLDSA_SECRETKEYBYTES(MLD_CONFIG_PARAMETER_SET)
-#error Mismatch for SECRETKEYBYTES between sign.h and mldsa_native.h
-#endif
-
-#if MLDSA_CRYPTO_PUBLICKEYBYTES != \
-    MLDSA_PUBLICKEYBYTES(MLD_CONFIG_PARAMETER_SET)
-#error Mismatch for PUBLICKEYBYTES between sign.h and mldsa_native.h
-#endif
-
-#if MLDSA_CRYPTO_BYTES != MLDSA_BYTES(MLD_CONFIG_PARAMETER_SET)
-#error Mismatch for BYTES between sign.h and mldsa_native.h
-#endif
-
-#endif /* MLD_CHECK_APIS */
+/* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py). */
 
 #define mld_sign_keypair_internal \
   MLD_NAMESPACE_KL(keypair_internal) MLD_CONTEXT_PARAMETERS_3

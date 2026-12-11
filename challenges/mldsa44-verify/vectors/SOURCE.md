@@ -2,7 +2,7 @@
 
 `official.json` holds five published ML-DSA-44 cases (FIPS 204, pure mode, empty context) as `{"vectors": [{"name", "source", "pk", "msg", "sig", "valid"}, ...]}`, lowercase hex, in this order: `acvp2`, `acvp6`, `cip0206.v0`, `cip0206.v1`, `cip0206.v2`, with `valid` `false, false, true, false, false`. Keys are 1,312 B (ρ ‖ t1), signatures 2,420 B (c̃ ‖ z ‖ h).
 
-- `official.json` sha256 `9f348c2d60cf1169d37d324012ffabcd32cc627e4f3de822bf4761555d1340bc` (the harness test `official_vectors` checks it).
+- `official.json` sha256 `9f348c2d60cf1169d37d324012ffabcd32cc627e4f3de822bf4761555d1340bc`. All five files in this directory are byte copies of `challenges/plutus-ml-dsa-44/vectors/`; `judge/harness/tests/vectors.rs` (`official_vectors`) pins this sha256.
 - The upstream files are large, so the repository keeps trimmed copies: `acvp-sigver-ml-dsa-44.json` (the four ML-DSA-44 groups of the ACVP file, 60 cases) and `cip0206-ml-dsa-44.json` (the ML-DSA-44 verification vectors of the CIP file). `python3 -I extract.py` checks their sha256 (below) and rewrites `official.json` from them, offline, byte-identically. `python3 -I extract.py trim ACVP CIP` takes the two upstream files (fetched from the URLs below), checks their upstream sha256, writes the trimmed files deterministically and then re-extracts.
 
 ## Sources
@@ -29,8 +29,15 @@ CIP-0206 encodes keys and signatures as versioned objects. `extract.py` checks t
 
 ## Why these and no others
 
-ML-DSA-44 has 60 `sigVer` cases in ACVP-Server at the commit above, in four groups: tg1 external/pure (tcId 1-15), tg2 external/preHash (16-30), tg7 internal with an external μ (91-105), tg8 internal (106-120). Exactly two fit this challenge's contract (`λpk. λmsg. λsig. b`, pure mode, empty context): **tcId 2 and tcId 6**, the only external pure cases with an empty context (the other 13 in tg1 carry a 46-255 B context). tg2 is HashML-DSA, no tg8 case has an M′ that starts `00 00`, and tg7 gives μ rather than a message. All 60 are still checked, each through its own interface, by the Python reference (`judge/crosscheck/mldsa_ref.py --acvp`): 60 of 60.
+ML-DSA-44 has 60 `sigVer` cases in ACVP-Server at the commit above, in four groups: tg1 external/pure (tcId 1-15), tg2 external/preHash (16-30), tg7 internal with an external μ (91-105), tg8 internal (106-120). Exactly two fit this challenge's contract (`mldsa44_verify(pk, msg, msglen, sig)`, pure mode, empty context): **tcId 2 and tcId 6**, the only external pure cases with an empty context (the other 13 in tg1 carry a 46-255 B context). tg2 is HashML-DSA, no tg8 case has an M′ that starts `00 00`, and tg7 gives μ rather than a message. All 60 are checked, each through its own interface, by plutus-ml-dsa-44's Python reference (`challenges/plutus-ml-dsa-44/judge/crosscheck/mldsa_ref.py --acvp`): 60 of 60. This challenge does not carry that reference.
 
 ## Use
 
-These five are the `official` verify class (`judge/harness/src/iface.rs`), the same in every run, and also self-tests of the judge: the generator, the FIPS 204 module and the Python reference are checked against them by `cargo test` (`judge/harness/tests/mldsa_gen.rs`). As verify cases they catch only a misread of the standard, since a fixed input adds nothing against a program that can memorise it; the salted classes carry the weight.
+`judge/harness/src/mldsa.rs` (`vectors()`) compiles `official.json` in with `include_str!`, and `judge/harness/src/cases.rs` (`verify_cases`) makes the five the `official` verify class: the first five of the 96 cases of every run, the same in every run. As verify cases they catch only a misread of the standard, since a fixed input adds nothing against a program that can memorise it; the salted classes carry the weight. `judge/bin/cases verify <seed>` prints them with the rest.
+
+What checks them:
+
+- **When the cases are made**, every run: `MlDsaCase::new` (`cases.rs`) asserts that the RustCrypto `ml-dsa` crate gives each one its `valid`, and panics otherwise.
+- **Before the candidate is judged**, every run: the frozen reference C (`reference/`, mldsa-native v2.1.0) must answer each as expected, or the run is an infrastructure failure.
+- **Preflight**: `judge/crosscheck/openssl-check.sh` checks OpenSSL ≥ 3.5's verdict on every case of a seed range, these five included.
+- `python3 -I extract.py` rebuilds `official.json` from the two trimmed files and checks it is byte-identical; it is not run by `cargo test` or CI. `judge/harness/tests/vectors.rs` (`official_vectors`) pins the sha256 above, the names, order and expected answers of the five, and checks the crate and the FIPS 204 module agree with each.

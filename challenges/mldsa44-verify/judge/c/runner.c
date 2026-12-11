@@ -35,11 +35,26 @@
 
 #include "pqverify.h"
 
-#if defined(PQV_CT)
+/* Valgrind's client requests: no-ops natively, in every build. */
+#include <valgrind/callgrind.h>
 #include <valgrind/memcheck.h>
+
+#if defined(PQV_CT)
 void pqv_declassify(const void *ptr, size_t len)
 {
   (void)VALGRIND_MAKE_MEM_DEFINED(ptr, len);
+}
+#endif
+
+#if defined(__SANITIZE_ADDRESS__)
+/* The sanitizer build: no leak check. The tree cannot allocate (the object
+ * checks refuse any call but memcpy, memset, memmove and memcmp), and the
+ * runner keeps its cases until it exits; LeakSanitizer also needs ptrace,
+ * which the judge's sandbox may refuse. */
+const char *__asan_default_options(void);
+const char *__asan_default_options(void)
+{
+  return "detect_leaks=0";
 }
 #endif
 
@@ -138,8 +153,8 @@ static struct pqv_case *read_cases(size_t *count)
   return cases;
 }
 
-/* The one frame Callgrind measures (bench: --toggle-collect=pqv_measured
- * --dump-after=pqv_measured): a judge symbol, so nothing the candidate does
+/* The one frame Callgrind measures (bench: --toggle-collect=pqv_measured,
+ * a dump after each call): a judge symbol, so nothing the candidate does
  * inside mldsa44_verify (calling it again, say) can switch collection off. */
 __attribute__((noinline)) int pqv_measured(const struct pqv_case *c);
 __attribute__((noinline)) int pqv_measured(const struct pqv_case *c)
@@ -178,6 +193,10 @@ static void *check_all(void *arg)
     }
 #endif
     r = pqv_measured(c);
+    /* Under Callgrind (bench: --toggle-collect=pqv_measured), one dump per
+     * call: what pqv_measured cost. (--dump-after=pqv_measured dumps only
+     * once in Valgrind 3.22.) Natively a few no-op instructions. */
+    CALLGRIND_DUMP_STATS;
 #if defined(PQV_CT)
     /* Exemption (1): the verdict itself is public. */
     (void)VALGRIND_MAKE_MEM_DEFINED(&r, sizeof r);
@@ -221,6 +240,10 @@ static int check(void)
   {
     die("cannot join the verify thread");
   }
+  /* Under memcheck the dead thread's stack is no longer addressable (and
+   * what lies below its deepest frame is undefined): the scan reads it as
+   * plain bytes. Natively this does nothing. */
+  (void)VALGRIND_MAKE_MEM_DEFINED(stack, STACK_SIZE);
   /* The stack grows down: the lowest byte not holding the pattern. */
   for (i = 0; i < STACK_SIZE && stack[i] == PAINT; i++)
   {

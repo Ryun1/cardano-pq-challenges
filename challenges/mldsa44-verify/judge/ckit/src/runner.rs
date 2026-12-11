@@ -59,7 +59,11 @@ fn parse_check(stdout: &[u8], n: usize) -> Result<Checked, String> {
     }
     let answers = lines[..n]
         .iter()
-        .map(|l| l.trim().parse::<i64>().map_err(|_| format!("bad answer line {l:?}")))
+        .map(|l| {
+            l.trim()
+                .parse::<i64>()
+                .map_err(|_| format!("bad answer line {l:?}"))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let stack = lines[n]
         .strip_prefix("stack ")
@@ -82,18 +86,32 @@ pub fn check_with(
 ) -> Result<(Checked, proc::Out), Fail> {
     let exe_s = exe.display().to_string();
     let (cmd, args): (&str, Vec<&str>) = match wrapper {
-        Some((w, a)) => (w, a.iter().copied().chain([exe_s.as_str(), "check"]).collect()),
+        Some((w, a)) => (
+            w,
+            a.iter().copied().chain([exe_s.as_str(), "check"]).collect(),
+        ),
         None => (exe_s.as_str(), vec!["check"]),
     };
     let o = proc::run(cmd, &args, dir, bytes, limit).map_err(Fail::Infra)?;
     if !o.ok() {
-        return Err(Fail::Candidate(format!("{}\n{}", o.how(), o.stderr_tail(3000))));
+        return Err(Fail::Candidate(format!(
+            "{}\n{}",
+            o.how(),
+            o.stderr_excerpt(3000)
+        )));
     }
-    let c = parse_check(&o.stdout, n).map_err(|e| Fail::Candidate(format!("runner output: {e}")))?;
+    let c =
+        parse_check(&o.stdout, n).map_err(|e| Fail::Candidate(format!("runner output: {e}")))?;
     Ok((c, o))
 }
 
-pub fn check(exe: &Path, bytes: &[u8], n: usize, dir: &Path, limit: Duration) -> Result<Checked, Fail> {
+pub fn check(
+    exe: &Path,
+    bytes: &[u8],
+    n: usize,
+    dir: &Path,
+    limit: Duration,
+) -> Result<Checked, Fail> {
     check_with(None, exe, bytes, n, dir, limit).map(|(c, _)| c)
 }
 
@@ -104,7 +122,13 @@ const MEMCHECK_ERRORS: i32 = 99;
 /// runner marks the inputs undefined, so a branch or index on them is a
 /// memcheck error ("Conditional jump or move depends on uninitialised
 /// value(s)", "Use of uninitialised value").
-pub fn memcheck(exe: &Path, bytes: &[u8], n: usize, dir: &Path, limit: Duration) -> Result<Checked, Fail> {
+pub fn memcheck(
+    exe: &Path,
+    bytes: &[u8],
+    n: usize,
+    dir: &Path,
+    limit: Duration,
+) -> Result<Checked, Fail> {
     let code = format!("--error-exitcode={MEMCHECK_ERRORS}");
     let args = [
         "--tool=memcheck",
@@ -120,17 +144,32 @@ pub fn memcheck(exe: &Path, bytes: &[u8], n: usize, dir: &Path, limit: Duration)
     a.extend([exe_s.as_str(), "check"]);
     let o = proc::run("valgrind", &a, dir, bytes, limit).map_err(Fail::Infra)?;
     if o.status == Some(MEMCHECK_ERRORS) {
-        return Err(Fail::Candidate(format!("memcheck: {}", o.stderr_tail(6000))));
+        return Err(Fail::Candidate(format!(
+            "memcheck: {}",
+            o.stderr_tail(6000)
+        )));
     }
     if !o.ok() {
-        return Err(Fail::Candidate(format!("under memcheck: {}\n{}", o.how(), o.stderr_tail(3000))));
+        return Err(Fail::Candidate(format!(
+            "under memcheck: {}\n{}",
+            o.how(),
+            o.stderr_tail(3000)
+        )));
     }
-    parse_check(&o.stdout, n).map_err(|e| Fail::Candidate(format!("runner output under memcheck: {e}")))
+    parse_check(&o.stdout, n)
+        .map_err(|e| Fail::Candidate(format!("runner output under memcheck: {e}")))
 }
 
 /// Instructions per call of the measured frame (`pqv_measured`), one per
-/// case in order, from Callgrind's dump after each call.
-pub fn callgrind(exe: &Path, bytes: &[u8], n: usize, work: &Path, limit: Duration) -> Result<Vec<u64>, Fail> {
+/// case in order, from Callgrind's dump after each call (the runner's
+/// CALLGRIND_DUMP_STATS in check mode).
+pub fn callgrind(
+    exe: &Path,
+    bytes: &[u8],
+    n: usize,
+    work: &Path,
+    limit: Duration,
+) -> Result<Vec<u64>, Fail> {
     std::fs::create_dir_all(work).map_err(|e| Fail::Infra(e.to_string()))?;
     let out = work.join("cg.out");
     let out_arg = format!("--callgrind-out-file={}", out.display());
@@ -138,7 +177,6 @@ pub fn callgrind(exe: &Path, bytes: &[u8], n: usize, work: &Path, limit: Duratio
     let args = [
         "--tool=callgrind",
         "--toggle-collect=pqv_measured",
-        "--dump-after=pqv_measured",
         "--collect-atstart=no",
         "--separate-threads=no",
         "-q",
@@ -148,7 +186,11 @@ pub fn callgrind(exe: &Path, bytes: &[u8], n: usize, work: &Path, limit: Duratio
     ];
     let o = proc::run("valgrind", &args, work, bytes, limit).map_err(Fail::Infra)?;
     if !o.ok() {
-        return Err(Fail::Candidate(format!("under callgrind: {}\n{}", o.how(), o.stderr_tail(3000))));
+        return Err(Fail::Candidate(format!(
+            "under callgrind: {}\n{}",
+            o.how(),
+            o.stderr_tail(3000)
+        )));
     }
     // cg.out.1 .. cg.out.n, one per call; cg.out (the exit dump) is empty.
     let mut counts = Vec::with_capacity(n);
@@ -158,7 +200,10 @@ pub fn callgrind(exe: &Path, bytes: &[u8], n: usize, work: &Path, limit: Duratio
             .map_err(|e| Fail::Infra(format!("callgrind dump {}: {e}", f.display())))?;
         let v = text
             .lines()
-            .find_map(|l| l.strip_prefix("totals:").or_else(|| l.strip_prefix("summary:")))
+            .find_map(|l| {
+                l.strip_prefix("totals:")
+                    .or_else(|| l.strip_prefix("summary:"))
+            })
             .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
             .ok_or_else(|| Fail::Infra(format!("no totals in {}", f.display())))?;
         counts.push(v);
@@ -171,11 +216,22 @@ pub fn callgrind(exe: &Path, bytes: &[u8], n: usize, work: &Path, limit: Duratio
 }
 
 /// `exe time reps`: nanoseconds per pass over the cases.
-pub fn time(exe: &Path, bytes: &[u8], reps: u32, dir: &Path, limit: Duration) -> Result<Vec<f64>, Fail> {
+pub fn time(
+    exe: &Path,
+    bytes: &[u8],
+    reps: u32,
+    dir: &Path,
+    limit: Duration,
+) -> Result<Vec<f64>, Fail> {
     let r = reps.to_string();
-    let o = proc::run(&exe.display().to_string(), &["time", &r], dir, bytes, limit).map_err(Fail::Infra)?;
+    let o = proc::run(&exe.display().to_string(), &["time", &r], dir, bytes, limit)
+        .map_err(Fail::Infra)?;
     if !o.ok() {
-        return Err(Fail::Candidate(format!("timing run: {}\n{}", o.how(), o.stderr_tail(2000))));
+        return Err(Fail::Candidate(format!(
+            "timing run: {}\n{}",
+            o.how(),
+            o.stderr_tail(2000)
+        )));
     }
     let v: Vec<f64> = String::from_utf8_lossy(&o.stdout)
         .lines()
@@ -193,7 +249,11 @@ mod tests {
 
     #[test]
     fn encoding() {
-        let i = Input { pk: vec![1, 2], msg: vec![9; 3], sig: vec![7] };
+        let i = Input {
+            pk: vec![1, 2],
+            msg: vec![9; 3],
+            sig: vec![7],
+        };
         assert_eq!(encode(&[i]), vec![3, 0, 0, 0, 1, 2, 7, 9, 9, 9]);
     }
 

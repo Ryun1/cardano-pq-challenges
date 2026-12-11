@@ -7,11 +7,10 @@
 //! clang build, the ASan + UBSan build, memcheck on the gcc build, the
 //! constant-time check (the ct build under memcheck, inputs undefined), the
 //! stack limit. The first failure is the verdict.
-use ckit::policy;
 use ckit::runner::{self, Checked, Fail};
+use ckit::{policy, toolchain};
 use harness::cases::{self, MlDsaCase};
 use harness::judge::{self, verdict};
-use std::path::Path;
 
 fn names(cases: &[MlDsaCase]) -> Vec<String> {
     let mut seen = std::collections::HashMap::new();
@@ -47,7 +46,11 @@ fn main() {
     match runner::check(&reference, &bytes, n, &root, judge::NATIVE_LIMIT) {
         Ok(c) => {
             if let Some(w) = first_wrong(&cases, &names, &c.answers) {
-                verdict(false, true, &format!("the reference disagrees with the generator: {w}"));
+                verdict(
+                    false,
+                    true,
+                    &format!("the reference disagrees with the generator: {w}"),
+                );
             }
         }
         Err(e) => verdict(false, true, &format!("the reference failed: {}", e.text())),
@@ -67,10 +70,22 @@ fn main() {
         }
     };
     let exe = |r: &str| bin.join(r);
-    let scored = run("gcc build", runner::check(&exe("gcc"), &bytes, n, &root, judge::NATIVE_LIMIT));
-    run("clang build", runner::check(&exe("clang"), &bytes, n, &root, judge::NATIVE_LIMIT));
-    run("ASan + UBSan build", runner::check(&exe("asan"), &bytes, n, &root, judge::NATIVE_LIMIT));
-    run("memcheck (gcc build)", runner::memcheck(&exe("gcc"), &bytes, n, &root, judge::VALGRIND_LIMIT));
+    let scored = run(
+        "gcc build",
+        runner::check(&exe("gcc"), &bytes, n, &root, judge::NATIVE_LIMIT),
+    );
+    run(
+        "clang build",
+        runner::check(&exe("clang"), &bytes, n, &root, judge::NATIVE_LIMIT),
+    );
+    run(
+        "ASan + UBSan build",
+        runner::check(&exe("asan"), &bytes, n, &root, judge::NATIVE_LIMIT),
+    );
+    run(
+        "memcheck (gcc build)",
+        runner::memcheck(&exe("gcc"), &bytes, n, &root, judge::VALGRIND_LIMIT),
+    );
     run(
         "constant time (inputs undefined under memcheck; RULES.md option B)",
         runner::memcheck(&exe("ct"), &bytes, n, &root, judge::VALGRIND_LIMIT),
@@ -79,13 +94,32 @@ fn main() {
         verdict(
             false,
             false,
-            &format!("stack: {} bytes used, at most {} (RULES.md)", scored.stack, judge::STACK_LIMIT),
+            &format!(
+                "stack: {} bytes used, at most {} (RULES.md)",
+                scored.stack,
+                judge::STACK_LIMIT
+            ),
         );
     }
 
-    let declassify = policy::scan_tree(Path::new(&root.join(judge::CANDIDATE_SRC)))
-        .map(|r| r.declassify)
-        .unwrap_or_default();
+    // The exemptions, for review: where the constant-time build declassifies
+    // (the preprocessed ct build, so a macro wrapping PQV_DECLASSIFY is seen).
+    let src = root.join(judge::CANDIDATE_SRC);
+    let (include, runner_c) = judge::kit(&root);
+    let kit = toolchain::Kit {
+        symbol: judge::SYMBOL,
+        include: &include,
+        runner_c: &runner_c,
+    };
+    let declassify =
+        match policy::scan_tree(&src).map(|r| toolchain::scan_units(&kit, "ct", &src, &r)) {
+            Ok(Ok(sites)) => sites,
+            Ok(Err(e)) | Err(e) => verdict(
+                false,
+                true,
+                &format!("listing PQV_DECLASSIFY: {}", e.join("; ")),
+            ),
+        };
     let listed = if declassify.is_empty() {
         "none".to_string()
     } else {

@@ -119,12 +119,12 @@ __contract__(
   /* check-magic: 11275 == floor(2**24 / 1488) */
   /* check-magic: 1560281088 == 1 / (1 / 1488 - 11275 / 2**24) */
   /*
-   * Compute f1 = round-(f1' / B) ≈ round(f1' * 11275 / 2^24). This is exact for
+   * Compute f1 = round-(f1' / B) ~= round(f1' * 11275 / 2^24). This is exact for
    * 0 <= f1' < 2^16.
    *
    * To see this, consider the (signed) error f1' * (1 / B - 11275 / 2^24)
    * between f1' / B and the (under-)approximation f1' * 11275 / 2^24. Because
-   * eps := 1 / B - 11275 / 2^24 is 1 / 1560281088 ≈ 2^(-30.54) < 2^(-30), we
+   * eps := 1 / B - 11275 / 2^24 is 1 / 1560281088 ~= 2^(-30.54) < 2^(-30), we
    * have 0 <= f1' * eps < 2^16 * 2^(-30) = 1 / 2^14 < 1 / 2^11 < 1 / B (note
    * that f1' is non-negative).
    *
@@ -156,10 +156,10 @@ __contract__(
   /* check-magic: 1025 == floor(2**22 / 4092) */
   /* check-magic: 4290772992 == 1 / (1 / 4092 - 1025 / 2**22) */
   /*
-   * Compute f1 = round-(f1' / B) ≈ round(f1' * 1025 / 2^22). This is exact for
+   * Compute f1 = round-(f1' / B) ~= round(f1' * 1025 / 2^22). This is exact for
    * 0 <= f1' < 2^16. Following the same argument above, it suffices to show
    * that f1' * eps < 1 / B, where eps := 1 / B - 1025 / 2^22. Indeed, we have
-   * eps = 1 / 4290772992 ≈ 2^(-31.99) < 2^(-31), therefore f1' * eps <
+   * eps = 1 / 4290772992 ~= 2^(-31.99) < 2^(-31), therefore f1' * eps <
    * 2^16 * 2^(-31) = 1 / 2^15 < 1 / 2^12 < 1 / B.
    */
   *a1 = (*a1 * 1025 + ((int32_t)1 << 21)) >> 22;
@@ -241,13 +241,16 @@ __contract__(
   }
 
 #if MLD_CONFIG_PARAMETER_SET == 44
-  if (a0 > 0)
+  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
+   * Branch-free: a0 and a1 depend on the inputs (RULES.md option B).
+   *   a0 > 0:  a1 == 43 ? 0 : a1 + 1;   else:  a1 == 0 ? 43 : a1 - 1. */
   {
-    return (a1 == 43) ? 0 : a1 + 1;
-  }
-  else
-  {
-    return (a1 == 0) ? 43 : a1 - 1;
+    const uint32_t a0_pos = mld_ct_cmask_neg_i32(-a0);
+    const int32_t up = mld_ct_sel_int32(
+        a1 + 1, 0, mld_ct_cmask_nonzero_u32((uint32_t)(a1 ^ 43)));
+    const int32_t down =
+        mld_ct_sel_int32(a1 - 1, 43, mld_ct_cmask_nonzero_u32((uint32_t)a1));
+    return mld_ct_sel_int32(up, down, a0_pos);
   }
 #else  /* MLD_CONFIG_PARAMETER_SET == 44 */
   if (a0 > 0)

@@ -14,6 +14,11 @@ pub const REFERENCE_SRC: &str = "reference/src";
 pub const REFERENCE_BIN: &str = "judge/bin/ref";
 pub const INCLUDE: &str = "judge/c/include";
 pub const RUNNER_C: &str = "judge/c/runner.c";
+/// The Ed25519 calibration timer (judge/c/ed25519_time.c), built by setup.sh.
+pub const ED25519_TIME: &str = "judge/bin/ed25519-time";
+/// Plutus's CPU intercept of verifyEd25519Signature (picoseconds on the
+/// Plutus benchmark machine): the calibration point of implied_cpu_units.
+pub const ED25519_CPU_UNITS: f64 = 53_384_111.0;
 /// The stack a verify may use (RULES.md).
 pub const STACK_LIMIT: u64 = 64 * 1024;
 
@@ -29,11 +34,17 @@ pub fn kit(root: &Path) -> (PathBuf, PathBuf) {
 
 /// CB_SEED (cb sets it); 1 if unset, for runs by hand.
 pub fn seed() -> u64 {
-    std::env::var("CB_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1)
+    std::env::var("CB_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1)
 }
 
 pub fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
 }
 
 pub fn json_str(s: &str) -> String {
@@ -44,7 +55,10 @@ pub fn json_str(s: &str) -> String {
 /// failed, 2 the judge or its environment failed.
 pub fn verdict(ok: bool, infra: bool, detail: &str) -> ! {
     if infra {
-        println!("{{\"ok\": false, \"infra\": true, \"detail\": {}}}", json_str(detail));
+        println!(
+            "{{\"ok\": false, \"infra\": true, \"detail\": {}}}",
+            json_str(detail)
+        );
         std::process::exit(2);
     }
     println!("{{\"ok\": {ok}, \"detail\": {}}}", json_str(detail));

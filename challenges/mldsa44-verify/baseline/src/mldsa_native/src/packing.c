@@ -141,6 +141,13 @@ MLD_INTERNAL_API
 int mld_sig_unpack_hints(mld_poly *h, const uint8_t sig[MLDSA_CRYPTO_BYTES],
                          unsigned int i)
 {
+  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
+   * The hint encoding h = sig[2336..2420) is declassified. Exemption (2),
+   * early rejects on a malformed encoding: counts that decrease or exceed
+   * omega, indices not strictly increasing, non-zero padding (FIPS 204
+   * Alg. 21, HintBitUnpack). Exemption (3): HintBitUnpack loops over the
+   * encoded counts and sets h at the encoded positions. */
+  MLD_CT_TESTING_DECLASSIFY(sig + MLDSA_SIG_H_OFFSET, MLDSA_OMEGA + MLDSA_K);
   const uint8_t *packed_hints = sig + MLDSA_SIG_H_OFFSET;
   const unsigned int old_hint_count =
       (i == 0) ? 0 : packed_hints[MLDSA_OMEGA + i - 1];

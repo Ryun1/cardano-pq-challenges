@@ -1274,6 +1274,19 @@ test_record_turns_valid_into_infra_failed_when_the_differential_disagrees() {
   expect "a rejection stays" test "$(jq -r .status fake/run-2.json)" = rejected
 }
 
+# A challenge without judge/differential/ (the C verify kit's) passes with not_applicable; a
+# challenge that has one cannot.
+test_record_accepts_not_applicable_only_without_a_differential() {
+  record_repo
+  echo '{"ran":false,"ok":null,"not_applicable":true,"detail":"no Haskell differential"}' >diff/differential.json
+  expect "exit 0" run_record promotion
+  expect "passed as not applicable" has log 'differential: not applicable'
+  expect "claims passed as they were" test "$(jq -r .status fake/run-1.json)" = valid
+  mkdir -p job/challenges/toy/judge/differential
+  : >fake/cb.log
+  record_could_not_run "not_applicable with a judge/differential/"
+}
+
 # A differential that could not run (no differential.json, or "ran" not true) records nothing:
 # the job fails with an error, nothing is pushed, and the id stays pending.
 record_could_not_run() { # record_could_not_run <what>

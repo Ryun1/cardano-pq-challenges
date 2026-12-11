@@ -44,7 +44,7 @@ challenges/mldsa44-verify/
   baseline/{include/pqverify.h, src/}   mldsa-native v2.1.0, verify path, portable
   reference/      byte copy of baseline/ (frozen)
   vectors/        ACVP sigVer (ML-DSA-44 pure, external, empty ctx) + CIP-0206
-  preflight/broken/{lenient-hint,partial,norm,constant,asm}.patch
+  preflight/broken/{lenient-hint,partial,off-by-one,constant}.patch, preflight/policy/asm.patch
   judge/
     Cargo.toml rust-toolchain.toml
     ckit/     the kit: C source policy, compiler pins and flags, runner

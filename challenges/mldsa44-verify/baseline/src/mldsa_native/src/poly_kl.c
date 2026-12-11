@@ -14,7 +14,7 @@
  *
  * - [REF]
  *   CRYSTALS-Dilithium reference implementation
- *   Bai, Ducas, Kiltz, Lepoint, Lyubashevsky, Schwabe, Seiler, Stehlé
+ *   Bai, Ducas, Kiltz, Lepoint, Lyubashevsky, Schwabe, Seiler, Stehle
  *   https://github.com/pq-crystals/dilithium/tree/master/ref
  */
 

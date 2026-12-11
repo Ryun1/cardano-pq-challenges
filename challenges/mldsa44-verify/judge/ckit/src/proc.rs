@@ -35,6 +35,32 @@ impl Out {
         }
     }
 
+    /// Up to `n` bytes of stderr for a failure message: from the first line
+    /// that names the error (a sanitizer's `ERROR:` or `runtime error:`
+    /// headline) when there is one, else the tail.
+    pub fn stderr_excerpt(&self, n: usize) -> String {
+        let s = String::from_utf8_lossy(&self.stderr);
+        let at = s
+            .lines()
+            .find(|l| l.contains("ERROR: ") || l.contains("runtime error:"))
+            .map(|l| l.as_ptr() as usize - s.as_ptr() as usize);
+        match at {
+            Some(k) => {
+                let rest = s[k..].trim();
+                let mut end = rest.len().min(n);
+                while !rest.is_char_boundary(end) {
+                    end -= 1;
+                }
+                if end < rest.len() {
+                    format!("{}...", &rest[..end])
+                } else {
+                    rest.to_string()
+                }
+            }
+            None => self.stderr_tail(n),
+        }
+    }
+
     /// What went wrong, in a few words: a status, a signal or the time limit.
     pub fn how(&self) -> String {
         if self.timed_out {

@@ -93,7 +93,10 @@ pub fn guard(
         speedup: 1.0 / g,
         rel_mad_candidate: rel_mad(&all_c),
         rel_mad_reference: rel_mad(&all_b),
-        cross_block: ratios.iter().map(|r| (r / g - 1.0).abs()).fold(0.0, f64::max),
+        cross_block: ratios
+            .iter()
+            .map(|r| (r / g - 1.0).abs())
+            .fold(0.0, f64::max),
         ns_candidate: median(&all_c),
         ns_reference: median(&all_b),
     })

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Scores the candidate's .bin/gcc against the reference's judge/bin/ref/gcc:
+# `cb` runs this from the challenge directory with CB_SEED set (and
+# CB_PERF_BLOCKS, CB_PERF_MAX_DISPERSION for the wall-time guard). The judge
+# binary (judge/bin/bench) prints the one JSON object ({"metrics": {...}} or
+# {"error": ...}) and sets the exit code: 0 scored, 1 the candidate failed,
+# 2 the judge or its environment failed ("infra": true).
+# This script runs the judge and waits for it, its stdout held in a
+# temporary file. The candidate's code never runs inside the judge: each
+# runner is a child process whose crash, hang or signal the judge reports
+# as the candidate's failure. So a judge that is itself killed by a signal,
+# that cannot be started, or that exits 0 having printed nothing is the
+# environment's failure: this script then prints an object of the same
+# shape, "infra": true, and exits 2. Otherwise it prints what the judge
+# printed and exits with the judge's status: one JSON object on stdout on
+# every path but its own death (a kill sent to it is passed on to the
+# judge; then it exits 143 and prints nothing).
+set -euo pipefail
+infra() {
+    printf '{"error": "bench/run: %s", "infra": true}\n' "$1"
+    exit 2
+}
+CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null || infra "cannot enter the challenge directory"
+[ -f judge/bin/bench ] && [ -x judge/bin/bench ] ||
+    infra "judge/bin/bench is missing or not executable: run ./setup.sh first"
+out=$(mktemp "${TMPDIR:-/tmp}/pqv-bench.XXXXXX" 2>/dev/null) ||
+    infra "cannot create a temporary file"
+trap 'rm -f -- "$out"' EXIT
+# A kill sent to this script (cb's timeout) is passed on to the judge, which
+# must not run on: the judge runs in the background so that the trap runs at
+# once, and the script waits for the judge before it exits. The trap exits,
+# so a `wait` it interrupted never reaches the judge-died path below.
+pid=""
+trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' TERM INT HUP
+set +e
+./judge/bin/bench >"$out" &
+pid=$!
+wait "$pid"
+status=$?
+set -e
+if [ "$status" -ge 128 ]; then
+    infra "judge-died: judge/bin/bench was killed by signal $((status - 128))"
+fi
+case $status in
+126 | 127) infra "judge/bin/bench could not be started" ;;
+esac
+# Exit 0 with nothing printed is no verdict (a full disk, a judge cut
+# short): the judge's environment failed.
+if [ "$status" -eq 0 ] && [ ! -s "$out" ]; then
+    infra "the judge printed nothing"
+fi
+cat -- "$out" || infra "cannot read the judge's output"
+exit "$status"

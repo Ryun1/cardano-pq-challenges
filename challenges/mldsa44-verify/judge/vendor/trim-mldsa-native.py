@@ -106,6 +106,88 @@ cut("ct.h", "#if !defined(MLD_CONFIG_CUSTOM_ZEROIZE)", "#endif /* !MLD_CONFIG_CU
     "  assigns(memory_slice(ptr, len))\n  ensures(array_zeroized_u8((uint8_t *)ptr, len)))\n"
     "{\n  mld_memset(ptr, 0, len);\n}\n#endif /* !MLD_CONFIG_CUSTOM_ZEROIZE */")
 
+# sign.h: the API consistency check includes the public header, which is not
+# vendored (the kit refuses an include of a file outside src/, even unused).
+cut("sign.h", "#if defined(MLD_CHECK_APIS)", "#endif /* MLD_CHECK_APIS */", PQV)
+
+# Constant time, RULES.md option B: the verify path declassifies (through
+# MLD_CT_TESTING_DECLASSIFY, i.e. PQV_DECLASSIFY) only where a branch, loop
+# bound or index on input contents is one of the rule's exemptions. Upstream
+# already declassifies the final c~ comparison (exemption 1).
+edit("sign.c", "  if (mld_polyvecl_chknorm(z, MLDSA_GAMMA1 - MLDSA_BETA))\n  {",
+     "  /* " + PQV[3:-3].strip() + "\n"
+     "   * Exemption (2), an early reject: z out of range, ||z||_inf >= gamma1 -\n"
+     "   * beta (FIPS 204 Alg. 8 line 13, a conjunct of the verdict). Only the\n"
+     "   * one-bit result of the constant-time norm check is declassified. */\n"
+     "  z_invalid = mld_polyvecl_chknorm(z, MLDSA_GAMMA1 - MLDSA_BETA);\n"
+     "  MLD_CT_TESTING_DECLASSIFY(&z_invalid, sizeof(z_invalid));\n"
+     "  if (z_invalid)\n  {")
+edit("sign.c", "  int ret, cmp;\n  unsigned int i;\n\n  MLD_ALLOC(buf,",
+     "  int ret, cmp;\n  unsigned int i;\n  uint32_t z_invalid;\n\n  MLD_ALLOC(buf,")
+edit("sign.c", "  mld_polyvecl_ntt(z);\n  mld_polyvec_matrix_expand(mat, pk);\n  mld_poly_challenge(cp, c);\n",
+     "  mld_polyvecl_ntt(z);\n"
+     "  /* " + PQV[3:-3].strip() + "\n"
+     "   * Exemption (3), spec-mandated data-dependent loops: ExpandA (FIPS 204\n"
+     "   * Alg. 32, RejNTTPoly) samples A by rejection from SHAKE128(rho), so how\n"
+     "   * many bytes it squeezes depends on rho = pk[0..32). */\n"
+     "  MLD_CT_TESTING_DECLASSIFY(pk, MLDSA_SEEDBYTES);\n"
+     "  mld_polyvec_matrix_expand(mat, pk);\n"
+     "  /* " + PQV[3:-3].strip() + "\n"
+     "   * Exemption (3): SampleInBall (FIPS 204 Alg. 29) rejection-samples the\n"
+     "   * positions of c from SHAKE256(c~), and writes c at those positions, so\n"
+     "   * its loop bound and indices depend on c~ = sig[0..32). */\n"
+     "  MLD_CT_TESTING_DECLASSIFY(c, MLDSA_CTILDEBYTES);\n"
+     "  mld_poly_challenge(cp, c);\n")
+edit("packing.c", "  const uint8_t *packed_hints = sig + MLDSA_SIG_H_OFFSET;\n",
+     "  /* " + PQV[3:-3].strip() + "\n"
+     "   * The hint encoding h = sig[2336..2420) is declassified. Exemption (2),\n"
+     "   * early rejects on a malformed encoding: counts that decrease or exceed\n"
+     "   * omega, indices not strictly increasing, non-zero padding (FIPS 204\n"
+     "   * Alg. 21, HintBitUnpack). Exemption (3): HintBitUnpack loops over the\n"
+     "   * encoded counts and sets h at the encoded positions. */\n"
+     "  MLD_CT_TESTING_DECLASSIFY(sig + MLDSA_SIG_H_OFFSET, MLDSA_OMEGA + MLDSA_K);\n"
+     "  const uint8_t *packed_hints = sig + MLDSA_SIG_H_OFFSET;\n")
+
+# rounding.h: UseHint (FIPS 204 Alg. 40) branched on a0 > 0 and on a1, the
+# decomposition of w'_approx = A z - c t1 2^d: values computed from the
+# inputs that no exemption covers (upstream's constant-time tests do not run
+# verify). Made branch-free with upstream's own ct.h selectors; the same
+# function. The branch on the hint bit stays: h is declassified (packing.c).
+edit("rounding.h", """#if MLD_CONFIG_PARAMETER_SET == 44
+  if (a0 > 0)
+  {
+    return (a1 == 43) ? 0 : a1 + 1;
+  }
+  else
+  {
+    return (a1 == 0) ? 43 : a1 - 1;
+  }
+#else""", """#if MLD_CONFIG_PARAMETER_SET == 44
+  /* """ + PQV[3:-3].strip() + """
+   * Branch-free: a0 and a1 depend on the inputs (RULES.md option B).
+   *   a0 > 0:  a1 == 43 ? 0 : a1 + 1;   else:  a1 == 0 ? 43 : a1 - 1. */
+  {
+    const uint32_t a0_pos = mld_ct_cmask_neg_i32(-a0);
+    const int32_t up = mld_ct_sel_int32(
+        a1 + 1, 0, mld_ct_cmask_nonzero_u32((uint32_t)(a1 ^ 43)));
+    const int32_t down =
+        mld_ct_sel_int32(a1 - 1, 43, mld_ct_cmask_nonzero_u32((uint32_t)a1));
+    return mld_ct_sel_int32(up, down, a0_pos);
+  }
+#else""")
+
+# The kit accepts ASCII sources only: transliterate the few non-ASCII
+# characters of mldsa-native's comments.
+ASCII = {"é": "e", "±": "+-", "≈": "~="}
+for f in sorted(dst.rglob("*")):
+    if f.is_file() and f.suffix in (".c", ".h", ".inc"):
+        t = f.read_text()
+        u = "".join(ASCII.get(c, c) for c in t)
+        if not u.isascii():
+            sys.exit(f"{f}: a non-ASCII character the trim does not map")
+        if u != t:
+            f.write_text(u)
+
 (dst / "mldsa_native_config.h").write_text("""\
 /*
  * pqverify: mldsa-native's configuration for the C verify kit.

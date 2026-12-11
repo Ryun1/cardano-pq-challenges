@@ -3,7 +3,8 @@
 //!
 //! **Source pass** ([`scan_tree`]), on every file of the editable tree after
 //! line splicing and with comments removed:
-//! - only `.c`, `.h` and `.inc` files, at most [`MAX_FILES`], no symlinks;
+//! - only `.c`, `.h` and `.inc` files (and files named `LICENSE`, which are
+//!   neither scanned nor includable), at most [`MAX_FILES`], no symlinks;
 //! - no trigraph (`??=` and friends: C99 turns them into `#`, `\`, ...) and no
 //!   `%:` digraph (another spelling of `#`);
 //! - directives only from [`DIRECTIVES`] (no `pragma`, `line`, `embed`,
@@ -64,7 +65,11 @@ pub const ATTRIBUTES: [&str; 9] = [
     "noreturn",
     "nonnull",
 ];
-const REFUSED_WORDS: [&str; 12] = [
+const REFUSED_WORDS: [&str; 13] = [
+    // The judge's measured frame: Callgrind toggles collection on any
+    // function of this name, so a function of the tree with it could switch
+    // counting off inside a verify.
+    "pqv_measured",
     "asm",
     "__asm",
     "__asm__",
@@ -94,6 +99,8 @@ pub const BUILD_DETECTION: [&str; 9] = [
 ];
 pub const MAX_FILES: usize = 512;
 pub const INTERFACE_HEADER: &str = "pqverify.h";
+/// The one other file name allowed in the tree (a vendored licence).
+pub const LICENSE_FILE: &str = "LICENSE";
 
 /// What the source pass found: the top-level `.c` files to compile and the
 /// `PQV_DECLASSIFY` uses to list for review.
@@ -276,7 +283,9 @@ pub fn scan_source(
     let dir = rel.parent().unwrap_or(Path::new(""));
     for (n, line) in stripped.lines().enumerate() {
         let at = format!("{name}:{}", n + 1);
-        for tri in ["??=", "??(", "??/", "??)", "??'", "??<", "??!", "??>", "??-"] {
+        for tri in [
+            "??=", "??(", "??/", "??)", "??'", "??<", "??!", "??>", "??-",
+        ] {
             if line.contains(tri) {
                 problems.push(format!("{at}: trigraph {tri}"));
             }
@@ -290,7 +299,9 @@ pub fn scan_source(
             let word: String = rest.chars().take_while(|&c| is_ident(c)).collect();
             if word.is_empty() {
                 if !rest.is_empty() {
-                    problems.push(format!("{at}: a directive that is not a name (line markers are refused)"));
+                    problems.push(format!(
+                        "{at}: a directive that is not a name (line markers are refused)"
+                    ));
                 }
             } else if word == "include" {
                 let arg = rest[word.len()..].trim();
@@ -345,6 +356,10 @@ pub fn scan_tree(root: &Path) -> Result<Report, Vec<String>> {
                 problems.push(format!("{}: a symlink", r.display()));
             } else if ft.is_dir() {
                 stack.push(r);
+            } else if e.file_name() == LICENSE_FILE && ft.is_file() {
+                // A vendored library's licence text: kept beside its code, never
+                // scanned and never includable (it is not in `files`).
+                continue;
             } else {
                 let ext = r.extension().and_then(|x| x.to_str()).unwrap_or("");
                 if !matches!(ext, "c" | "h" | "inc") {
@@ -408,7 +423,12 @@ pub fn scan_preprocessed(unit: &str, pre: &str, inside: impl Fn(&str) -> bool) -
                 // # <line> "<file>" <flags>: the literal's contents were blanked,
                 // so read the name from the original output line.
                 let name = orig.split('"').nth(1).unwrap_or("").to_string();
-                let flags: Vec<&str> = orig.rsplit('"').next().unwrap_or("").split_whitespace().collect();
+                let flags: Vec<&str> = orig
+                    .rsplit('"')
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .collect();
                 counting = inside(&name) && !flags.contains(&"3");
                 file = name;
             } else if counting && rest.starts_with("pragma") {
@@ -429,13 +449,51 @@ pub fn scan_preprocessed(unit: &str, pre: &str, inside: impl Fn(&str) -> bool) -
                 for a in attribute_names(&line[off + w.len()..]) {
                     let bare = a.trim_matches('_');
                     if !ATTRIBUTES.contains(&bare) {
-                        problems.insert(format!("{file}: __attribute__(({a})) (allowed: RULES.md)"));
+                        problems
+                            .insert(format!("{file}: __attribute__(({a})) (allowed: RULES.md)"));
                     }
                 }
             }
         }
     }
     problems.into_iter().collect()
+}
+
+/// Where the constant-time build calls `pqv_declassify` (what
+/// `PQV_DECLASSIFY` expands to under `PQV_CT`), as `file:line` of the tree
+/// (`file` with `prefix` taken off), from `cc -E` output `pre` of one unit:
+/// every use, through any macro that wraps it, at the line it is expanded on.
+pub fn declassify_sites(pre: &str, inside: impl Fn(&str) -> bool, prefix: &str) -> Vec<String> {
+    let mut sites = Vec::new();
+    let (mut file, mut line, mut counting) = (String::new(), 0usize, false);
+    let text = strip(pre, false).unwrap_or_default();
+    for (l, orig) in text.lines().zip(pre.lines()) {
+        let t = l.trim_start();
+        if let Some(rest) = t.strip_prefix('#') {
+            let rest = rest.trim_start();
+            if rest.starts_with(|c: char| c.is_ascii_digit()) {
+                let n: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                file = orig.split('"').nth(1).unwrap_or("").to_string();
+                let flags: Vec<&str> = orig
+                    .rsplit('"')
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .collect();
+                counting = inside(&file) && !flags.contains(&"3");
+                line = n.parse().unwrap_or(0);
+                continue;
+            }
+        }
+        if counting && idents(l).iter().any(|&(_, w)| w == "pqv_declassify") {
+            sites.push(format!(
+                "{}:{line}",
+                file.strip_prefix(prefix).unwrap_or(&file)
+            ));
+        }
+        line += 1;
+    }
+    sites
 }
 
 /// The attribute names in `((a, b(1), c))` at the start of `s` (the rest of
@@ -481,7 +539,10 @@ mod tests {
     use super::*;
 
     fn src(text: &str) -> Vec<String> {
-        let files: BTreeSet<PathBuf> = ["a.c", "inc/x.h", "y.h"].iter().map(PathBuf::from).collect();
+        let files: BTreeSet<PathBuf> = ["a.c", "inc/x.h", "y.h"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
         let (mut p, mut d) = (Vec::new(), Vec::new());
         scan_source(Path::new("a.c"), text, &files, &mut p, &mut d);
         p
@@ -497,7 +558,11 @@ mod tests {
         assert!(src("#include <stdint.h>\n#include <string.h>\n#include \"y.h\"\n#include \"inc/x.h\"\n#include \"pqverify.h\"\n").is_empty());
         assert_eq!(src("#include <stdio.h>\n").len(), 1);
         assert_eq!(src("#  include <stdlib.h>\n").len(), 1);
-        assert_eq!(src("#include \"stdio.h\"\n").len(), 1, "falls back to the system header");
+        assert_eq!(
+            src("#include \"stdio.h\"\n").len(),
+            1,
+            "falls back to the system header"
+        );
         assert_eq!(src("#include \"../judge/x.h\"\n").len(), 1);
         assert_eq!(src("#include \"/etc/passwd\"\n").len(), 1);
         assert_eq!(src("#include HDR\n").len(), 1);
@@ -508,19 +573,33 @@ mod tests {
 
     #[test]
     fn directives() {
-        for bad in ["#pragma once", "#line 3", "# 33 \"x\" 3", "#embed \"y.h\"", "#include_next <stdint.h>", "#warning x", "#ident \"x\"", "#import \"y.h\""] {
+        for bad in [
+            "#pragma once",
+            "#line 3",
+            "# 33 \"x\" 3",
+            "#embed \"y.h\"",
+            "#include_next <stdint.h>",
+            "#warning x",
+            "#ident \"x\"",
+            "#import \"y.h\"",
+        ] {
             assert_eq!(src(bad).len(), 1, "{bad}");
         }
         assert_eq!(src("??=include <stdio.h>\n").len(), 1);
         assert_eq!(src("%:include <stdio.h>\n").len(), 1);
-        assert!(src("#if X\n#elif Y\n#else\n#endif\n#error no\n#define A 1\n#undef A\n#\n").is_empty());
+        assert!(
+            src("#if X\n#elif Y\n#else\n#endif\n#error no\n#define A 1\n#undef A\n#\n").is_empty()
+        );
     }
 
     #[test]
     fn build_detection_is_refused() {
         assert_eq!(src("#ifdef PQV_CT\n#endif\n").len(), 1);
         assert_eq!(src("#if defined(__SANITIZE_ADDRESS__)\n#endif\n").len(), 1);
-        assert_eq!(src("#if __has_feature(address_sanitizer)\n#endif\n").len(), 1);
+        assert_eq!(
+            src("#if __has_feature(address_sanitizer)\n#endif\n").len(),
+            1
+        );
         assert_eq!(src("int x = __OPTIMIZE__;\n").len(), 1);
         assert!(src("#if defined(__GNUC__) || defined(__clang__)\n#endif\n").is_empty());
     }
@@ -529,7 +608,13 @@ mod tests {
     fn declassify_uses_are_listed() {
         let files: BTreeSet<PathBuf> = BTreeSet::new();
         let (mut p, mut d) = (Vec::new(), Vec::new());
-        scan_source(Path::new("a.c"), "int f(int x) {\n  PQV_DECLASSIFY(&x, 4);\n  return x; }\n", &files, &mut p, &mut d);
+        scan_source(
+            Path::new("a.c"),
+            "int f(int x) {\n  PQV_DECLASSIFY(&x, 4);\n  return x; }\n",
+            &files,
+            &mut p,
+            &mut d,
+        );
         assert_eq!(d, vec!["a.c:2"]);
     }
 
@@ -541,10 +626,22 @@ mod tests {
         assert_eq!(pre("int x = __builtin_ia32_rdtsc();").len(), 1);
         assert_eq!(pre("#pragma GCC optimize(\"O3\")").len(), 1);
         assert_eq!(pre("static __thread int x;").len(), 1);
+        assert_eq!(pre("static int pqv_measured(void) { return 0; }").len(), 1);
+        assert_eq!(
+            pre("#define M(a, b) a##b\nstatic int pqv_measured(void);").len(),
+            1,
+            "after pasting"
+        );
         assert!(pre("static int f(void) __attribute__((always_inline, unused));").is_empty());
         assert!(pre("static int a[4] __attribute__((aligned(32)));").is_empty());
-        assert_eq!(pre("int f(void) __attribute__((target(\"avx2\")));").len(), 1);
-        assert_eq!(pre("typedef int v __attribute__((vector_size(32)));").len(), 1);
+        assert_eq!(
+            pre("int f(void) __attribute__((target(\"avx2\")));").len(),
+            1
+        );
+        assert_eq!(
+            pre("typedef int v __attribute__((vector_size(32)));").len(),
+            1
+        );
         assert_eq!(pre("void f(void) __attribute__((constructor));").len(), 1);
         assert_eq!(pre("int x = 0x1asm;").len(), 0, "inside a number");
         assert!(pre("const char *s = \"asm __asm__ #pragma\";").is_empty());
@@ -555,13 +652,32 @@ mod tests {
         let out = "# 1 \"/usr/include/stdint.h\" 1 3 4\n__extension__ typedef long long x;\n# 2 \"src/a.c\" 2\nint y;\n";
         assert!(scan_preprocessed("a.c", out, |f| f.starts_with("src/")).is_empty());
         let out = "# 1 \"src/a.c\"\n__extension__ int y;\n";
-        assert_eq!(scan_preprocessed("a.c", out, |f| f.starts_with("src/")).len(), 1);
+        assert_eq!(
+            scan_preprocessed("a.c", out, |f| f.starts_with("src/")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn declassify_sites_through_macros() {
+        let out = "# 1 \"src/a.c\"\nint x;\n# 7 \"src/b.h\" 1\nvoid g(void) { pqv_declassify(p, 4); }\nint y;\n\
+                   # 1 \"/usr/include/x.h\" 1 3\npqv_declassify(q, 1);\n# 3 \"src/a.c\" 2\n\npqv_declassify(r, 2);\n";
+        assert_eq!(
+            declassify_sites(out, |f| f.starts_with("src/"), "src/"),
+            vec!["b.h:7", "a.c:4"]
+        );
     }
 
     #[test]
     fn resolve_stays_inside() {
-        assert_eq!(resolve(Path::new("a/b"), "../c.h"), Some(PathBuf::from("a/c.h")));
+        assert_eq!(
+            resolve(Path::new("a/b"), "../c.h"),
+            Some(PathBuf::from("a/c.h"))
+        );
         assert_eq!(resolve(Path::new(""), "../c.h"), None);
-        assert_eq!(resolve(Path::new("a"), "./x/../y.h"), Some(PathBuf::from("a/y.h")));
+        assert_eq!(
+            resolve(Path::new("a"), "./x/../y.h"),
+            Some(PathBuf::from("a/y.h"))
+        );
     }
 }
