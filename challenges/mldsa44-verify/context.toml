@@ -67,6 +67,8 @@ links = [
   { label = "CIP-0206: post-quantum signature builtins", url = "https://github.com/cardano-foundation/CIPs/tree/master/CIP-0206", note = "Specifies verifyMlDsaSignature; leaves the implementation and cost model to the Plutus maintainers." },
   { label = "CPS-0027: Approaches to post-quantum signatures", url = "https://github.com/cardano-foundation/CIPs/tree/master/CPS-0027", note = "The Cardano problem statement this challenge works on." },
   { label = "mldsa-native", url = "https://github.com/pq-code-package/mldsa-native", note = "The baseline and reference: v2.1.0, portable C plus its x86_64 AVX2 and aarch64 backends, trimmed to the verify path." },
+  # TODO(deploy): refresh the names and the record from history/v1/results.jsonl as moved.
+  { label = "Round 1 (portable C, instructions): record 2.69x by cardanobikes; records also by Ennyw, Schonalf and lisicky", url = "https://github.com/Ryun1/improve.blue/tree/main/challenges/mldsa44-verify/history/v1", note = "The first round's results and landed patches, kept as they were judged: portable C99 ranked by Callgrind instructions, messages of any length." },
   { label = "cardano-crypto-class", url = "https://github.com/IntersectMBO/cardano-base/tree/master/cardano-crypto-class", note = "Where a builtin's C lives (cbits), beside libsodium's and libsecp256k1's bindings." },
 ]
 judge_note = "The judge compiles the tree with the runner's gcc-13 and clang-18, disassembles every object against an instruction allowlist, checks every answer on both code paths in four builds and under Valgrind, and times the native path against the reference on one pinned core. It is not the Plutus evaluator: the builtin, its FFI call and its cost model do not exist yet."
