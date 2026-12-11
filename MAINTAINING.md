@@ -113,7 +113,8 @@ reference it runs) decides scores. A change:
   run (dispatch it) judges it with the new judge.
 
 Run `scripts/ci/check-challenges.sh` before the pull request (CI's
-challenges job runs it with `--skip-preflight aiken-lms --skip-preflight
+challenges job runs it in three legs, `--shard 1/3` to `--shard 3/3`, each
+with `--skip-preflight aiken-lms --skip-preflight
 plutus-ml-dsa-44`: the rehearsal's R01 runs aiken-lms's `cb preflight` in
 the same CI run, and plutus-ml-dsa-44's runs only in the Preflight
 workflow), and dispatch Preflight after the merge. For plutus-ml-dsa-44,
@@ -174,10 +175,16 @@ shared, or still written for one challenge:
   touches only its own `results.jsonl` and is rebuilt on the `main` it
   fetched, so neither is lost. A baseline record (`-f baseline=<slug>`)
   shares that challenge's group.
-- CI's challenges job checks every challenge's judge in one job
-  (`scripts/ci/check-challenges.sh --skip-preflight aiken-lms
-  --skip-preflight plutus-ml-dsa-44`). It skips aiken-lms's `cb preflight`,
-  which the rehearsal's R01 runs in the same CI run, and plutus-ml-dsa-44's,
+- CI's challenges job checks every challenge's judge in three legs side by
+  side (`scripts/ci/check-challenges.sh --shard I/3 --skip-preflight
+  aiken-lms --skip-preflight plutus-ml-dsa-44`, I = 1, 2, 3). Leg I takes
+  the challenges at positions I-1, I+2, ... of `challenges/*/`, so a new
+  challenge always lands in some leg; with three challenges each leg has
+  one, and the job takes as long as the slowest judge (about 16 minutes on
+  2026-12-10), not the three in a row (36). Add a leg to the matrix when a
+  fourth challenge would make a leg check two slow judges. The docs test
+  runs in a job of its own. It skips aiken-lms's `cb preflight`, which the
+  rehearsal's R01 runs in the same CI run, and plutus-ml-dsa-44's,
   which takes about 37 minutes on a laptop: it runs only in the Preflight
   workflow, so dispatch Preflight for plutus-ml-dsa-44 after any change to
   its judge (a pull request that changes it passes CI without one).
@@ -188,8 +195,8 @@ shared, or still written for one challenge:
   as slow plus the cold build, with each estimate at most 0.6 of its
   limit. CI's challenges job: the script with CI's flags took 29.2 min
   (judges warm-built; a cold build adds about a minute per judge), so
-  about 68 min on a runner: 120 minutes. `cb preflight plutus-ml-dsa-44`
-  took 37.0 min (verify 5.4 min, scoring 5.1 min, seven broken patches,
+  about 68 min on a runner: 120 minutes, kept for each leg. `cb preflight
+  plutus-ml-dsa-44` took 37.0 min (verify 5.4 min, scoring 5.1 min, seven broken patches,
   determinism, hostable). Preflight adds the Haskell differential
   (`run-ci.sh` and two `differential.sh` runs), which cannot run on a
   laptop: estimated as the judge's own time on those cases, doubled for
@@ -201,6 +208,11 @@ shared, or still written for one challenge:
   a runner: 75 minutes. Accept's differential: one differential, 28, plus
   the 30-minute allowance: 105 minutes. After the first Preflight run of
   plutus-ml-dsa-44 on a runner, replace the estimates with its step times.
+  `cb score` prints nothing until it is done, so `scripts/ci/score.sh`
+  logs a phase timeline on stderr: `score.sh: +<secs>s <processes>` each
+  time the set of judge processes running changes (sampled every 5 s), and
+  `+<secs>s done`. Read a Submission or Accept score job's log for where its
+  minutes go (the judge's build, verify, bench, the record's bench).
 - `scripts/dev/rehearse.sh` rehearses aiken-lms only (its slug is fixed in
   the script). `scripts/test/docs.test.sh` checks every challenge's
   `SUBMITTING.md` and `PROMPT.md`, and `RULES.md`, `SCORING.md` and

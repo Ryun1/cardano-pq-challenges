@@ -1,5 +1,6 @@
 # Lint (with the web/ type-check and tests), the web/ parity check against cb, the docs test,
-# the challenges' own tests, and the end-to-end rehearsal (which runs cb preflight, R01).
+# the challenges' own tests (three legs side by side), and the end-to-end rehearsal (which runs
+# cb preflight, R01).
 # A fork PR's CI runs the PR's own copy of these files with a read-only token and no secrets:
 # that is the standard pull_request model, and it is why CI may run PR code. A submission PR
 # never triggers CI (paths-ignore). On the runner, the rehearsal runs the real Haskell
@@ -47,9 +48,9 @@ jobs:
       # With cb on PATH, the web tests that need it run instead of skipping.
       - run: node --test "web/test/*.test.*"
       - run: scripts/test/web-parity.sh --all
-  challenges:
+  docs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,9 +60,26 @@ jobs:
       - run: scripts/test/docs.test.sh
         env:
           CB_REQUIRE_ZSH: "1"
+  # Three legs side by side: leg I checks the challenges at positions I-1, I+2, ... of
+  # challenges/*/ (check-challenges.sh --shard), so a new challenge is never left out. With
+  # three challenges each leg has one, and CI takes as long as the slowest judge, not all three.
+  challenges:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/get-cb.sh --github-path
       # aiken-lms's cb preflight runs in the rehearsal (R01); plutus-ml-dsa-44's (about 37 minutes
       # on a laptop) only in the Preflight workflow; every other challenge's runs here.
-      - run: scripts/ci/check-challenges.sh --skip-preflight aiken-lms --skip-preflight plutus-ml-dsa-44
+      - run: scripts/ci/check-challenges.sh --shard "$SHARD/3" --skip-preflight aiken-lms --skip-preflight plutus-ml-dsa-44
+        env:
+          SHARD: ${{ matrix.shard }}
   rehearsal:
     runs-on: ubuntu-24.04
     timeout-minutes: 75

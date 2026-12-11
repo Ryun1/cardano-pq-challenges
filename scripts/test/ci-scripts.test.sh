@@ -1845,8 +1845,9 @@ test_rehearsal_setup_from_an_already_pristine_main() {
 
 # check-challenges.sh takes only `--skip-preflight SLUG`, any number of times (CI's challenges
 # job skips aiken-lms, whose cb preflight the rehearsal's R01 runs, and plutus-ml-dsa-44, whose
-# cb preflight runs in the Preflight workflow; every other challenge still runs it). Anything
-# else is a usage error before any rustup or cargo runs.
+# cb preflight runs in the Preflight workflow; every other challenge still runs it), and at most
+# one `--shard I/N` with 1 <= I <= N <= 9. Anything else is a usage error before any rustup or
+# cargo runs.
 test_check_challenges_refuses_unknown_arguments() {
   mkdir bin
   for tool in rustup cargo; do
@@ -1856,14 +1857,16 @@ test_check_challenges_refuses_unknown_arguments() {
   local args rc
   for args in --bogus --no-preflight --skip-preflight '--skip-preflight Bad/slug' \
     '--skip-preflight aiken-lms extra' '--skip-preflight aiken-lms --skip-preflight' \
-    '--skip-preflight aiken-lms --skip-preflight Bad/slug' '--skip-preflight aiken-lms --bogus x'; do
+    '--skip-preflight aiken-lms --skip-preflight Bad/slug' '--skip-preflight aiken-lms --bogus x' \
+    --shard '--shard 0/3' '--shard 4/3' '--shard 1/0' '--shard 1/10' '--shard 1' '--shard 1/3/3' \
+    '--shard a/b' '--shard 1/3 --shard 2/3' '--shard 1/3 extra'; do
     set +e
     # shellcheck disable=SC2086 # the words of $args are the arguments
     PATH=$PWD/bin:$PATH "$ROOT/scripts/ci/check-challenges.sh" $args >out 2>err
     rc=$?
     set -e
     expect "$args: exit 2 (got $rc)" test "$rc" = 2
-    expect "$args: usage on stderr" has err '^usage: scripts/ci/check-challenges.sh \[--skip-preflight SLUG\]\.\.\.$'
+    expect "$args: usage on stderr" has err '^usage: scripts/ci/check-challenges.sh \[--shard I/N\] \[--skip-preflight SLUG\]\.\.\.$'
   done
   # A slug with a newline: a line-wise check would accept its first line.
   set +e
@@ -1871,6 +1874,11 @@ test_check_challenges_refuses_unknown_arguments() {
   rc=$?
   set -e
   expect "a slug with a newline: exit 2 (got $rc)" test "$rc" = 2
+  set +e
+  PATH=$PWD/bin:$PATH "$ROOT/scripts/ci/check-challenges.sh" --shard $'1/3\n' >out 2>err
+  rc=$?
+  set -e
+  expect "a shard with a newline: exit 2 (got $rc)" test "$rc" = 2
   expect "no rustup or cargo ran" test -z "$(ls ran-* 2>/dev/null)"
 }
 
@@ -1899,6 +1907,46 @@ test_check_challenges_skips_preflight_for_the_named_slugs_only() {
       fi
     done
   done
+}
+
+# The legs of `--shard I/N` together check every challenge exactly once (judge and preflight),
+# and --skip-preflight still applies within a leg.
+test_check_challenges_shards_cover_every_challenge_once() {
+  mkdir bin
+  for tool in rustup cargo cb; do
+    printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$tool" "$PWD" >"bin/$tool"
+    chmod +x "bin/$tool"
+  done
+  local all n i slug count
+  all=$(cd "$ROOT/challenges" && for d in */; do printf '%s\n' "${d%/}"; done)
+  for n in 1 2 3 4 9; do
+    : >tested
+    : >preflighted
+    for i in $(seq 1 "$n"); do
+      : >calls
+      PATH=$PWD/bin:$PATH CB_BIN=$PWD/bin/cb "$ROOT/scripts/ci/check-challenges.sh" \
+        --shard "$i/$n" --skip-preflight plutus-ml-dsa-44 >out 2>&1
+      expect "$i/$n: says its shard" has out "^check-challenges.sh: [0-9]* challenge(s) passed (shard $i/$n)$"
+      sed -n 's/^=== \([a-z0-9-]*\): judge$/\1/p' out >>tested
+      sed -n 's/^cb preflight \([a-z0-9-]*\) .*/\1/p' calls >>preflighted
+    done
+    expect "$n legs: every challenge's judge, once" test "$(LC_ALL=C sort tested)" = "$(printf '%s\n' "$all" | LC_ALL=C sort)"
+    expect "$n legs: every preflight but the skipped one, once" \
+      test "$(LC_ALL=C sort preflighted)" = "$(printf '%s\n' "$all" | grep -vx plutus-ml-dsa-44 | LC_ALL=C sort)"
+  done
+  # Position 0 goes to leg 1; with more legs than challenges, the spare legs check none and pass.
+  slug=$(printf '%s\n' "$all" | head -n 1)
+  : >calls
+  PATH=$PWD/bin:$PATH CB_BIN=$PWD/bin/cb "$ROOT/scripts/ci/check-challenges.sh" --shard 1/9 >out 2>&1
+  expect "1/9: the first challenge" has out "^=== $slug: judge$"
+  count=$(printf '%s\n' "$all" | wc -l | tr -d ' ')
+  if [ "$count" -lt 9 ]; then
+    : >calls
+    PATH=$PWD/bin:$PATH CB_BIN=$PWD/bin/cb "$ROOT/scripts/ci/check-challenges.sh" --shard 9/9 >out 2>&1
+    expect "9/9: no judge checked" hasnt out '^=== [a-z0-9-]*: judge$'
+    expect "9/9: nothing ran" test ! -s calls
+    expect "9/9: passes with none" has out '^check-challenges.sh: 0 challenge(s) passed (shard 9/9)$'
+  fi
 }
 
 # Every test_ function, in the order of the file: none can be left out of a list.

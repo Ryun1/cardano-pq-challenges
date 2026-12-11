@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks every challenge (CI's challenges job; run it locally before a PR that touches one).
 #
-#   scripts/ci/check-challenges.sh [--skip-preflight SLUG]...
+#   scripts/ci/check-challenges.sh [--shard I/N] [--skip-preflight SLUG]...
 #
 # For each challenges/<slug>/, in judge/: `rustup toolchain install` (what rust-toolchain.toml
 # names), `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings`,
@@ -17,6 +17,11 @@
 # plutus-ml-dsa-44, whose preflight takes about 37 minutes on a laptop: it runs only in the
 # Preflight workflow (MAINTAINING.md, "More than one challenge"). Run it without flags locally.
 #
+# --shard I/N (1 <= I <= N <= 9) checks only the challenges whose position in the sorted list of
+# challenges/*/ (counting from 0) is I-1 modulo N. CI's challenges job runs N legs side by side,
+# one per I, so together they check every challenge, a new one included, with no list to keep.
+# A leg that gets no challenge passes.
+#
 # Stops at the first failure. Needs rustup, cargo and the pinned cb (CB_BIN, or cb on PATH:
 # scripts/get-cb.sh).
 set -euo pipefail
@@ -24,14 +29,30 @@ here=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/ci/lib.sh
 . "$here/lib.sh"
 usage() {
-  echo "usage: scripts/ci/check-challenges.sh [--skip-preflight SLUG]..." >&2
+  echo "usage: scripts/ci/check-challenges.sh [--shard I/N] [--skip-preflight SLUG]..." >&2
   exit 2
 }
 # The slugs to skip, each followed by a space (a valid slug holds none).
 skip_preflight=' '
+shard_i=1
+shard_n=1
+sharded=false
 while [ "$#" -gt 0 ]; do
-  [ "$#" -ge 2 ] && [ "$1" = --skip-preflight ] && valid "$2" "$RE_SLUG" || usage
-  skip_preflight="$skip_preflight$2 "
+  [ "$#" -ge 2 ] || usage
+  case $1 in
+    --skip-preflight)
+      valid "$2" "$RE_SLUG" || usage
+      skip_preflight="$skip_preflight$2 "
+      ;;
+    --shard)
+      ! $sharded && valid "$2" '^[1-9]/[1-9]$' || usage
+      shard_i=${2%/*}
+      shard_n=${2#*/}
+      [ "$shard_i" -le "$shard_n" ] || usage
+      sharded=true
+      ;;
+    *) usage ;;
+  esac
   shift 2
 done
 runner_hygiene
@@ -46,6 +67,7 @@ in_judge() {
 }
 
 n=0
+pos=-1
 for dir in challenges/*/; do
   [ -d "$dir" ] || continue
   slug=$(basename "$dir")
@@ -53,6 +75,11 @@ for dir in challenges/*/; do
     # The name, quoted, on stderr only: never inside a workflow command.
     printf 'check-challenges.sh: challenges/%q is not a valid slug (%s)\n' "$slug" "$RE_SLUG" >&2
     die "challenges/: a directory name is not a valid slug"
+  fi
+  pos=$((pos + 1))
+  if [ $((pos % shard_n)) -ne $((shard_i - 1)) ]; then
+    echo "=== $slug: in another shard (--shard $shard_i/$shard_n)"
+    continue
   fi
   judge=challenges/$slug/judge
   # Every challenge so far has a Rust judge; a kit without one must change this check.
@@ -74,5 +101,5 @@ for dir in challenges/*/; do
   command "${CB_BIN:-cb}" preflight "$slug" --out preflight-out || die "$slug: cb preflight failed"
   n=$((n + 1))
 done
-[ "$n" -gt 0 ] || die "no challenges/*/ found"
-echo "check-challenges.sh: $n challenge(s) passed"
+[ "$pos" -ge 0 ] || die "no challenges/*/ found"
+echo "check-challenges.sh: $n challenge(s) passed (shard $shard_i/$shard_n)"
