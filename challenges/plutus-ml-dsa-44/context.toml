@@ -1,7 +1,7 @@
 # Why this challenge matters, shown on the public site. The site is
 # public: write to be published.
 
-one_line = "Verify ML-DSA-44 (FIPS 204) signatures in a Plutus V3 script as cheaply as possible; the secondary goal is a program that fits one transaction."
+one_line = "Verify ML-DSA-44 (FIPS 204) signatures in a Plutus V3 script (raw UPLC, on-chain) as cheaply as possible; the secondary goal is a program that fits one transaction."
 
 stakes = "ML-DSA is NIST's lattice-based post-quantum signature scheme (FIPS 204), the one CIP-0206 lists first, the leaf of the post-quantum KES proposed in CIPs PR #1341, and a scheme Ethereum (EIP-8355) and others are proposing or adopting. CIP-0206 proposes native ML-DSA and SLH-DSA builtins, which need a hard fork and a calibrated cost model; until then a script is the only way to check an ML-DSA signature on Cardano. ML-DSA hashes with SHAKE128 and SHAKE256, and Plutus has no SHAKE builtin, so a verifier builds Keccak-f[1600] from the bitwise builtins: the problem CPS-0027 calls difficult, inefficient and risky. A plain verifier costs about 114 ADA a signature and about 85 times one transaction's memory, so the challenge has a secondary goal beside the ranked score: a program that fits one transaction (`fits_tx` true; reported, never ranked). The best result tells CIP-0206 what an ML-DSA builtin would save, next to the SLH-DSA figure from plutus-slh-dsa."
 
@@ -33,10 +33,10 @@ sources = [
 # Display fields for the redesigned site (cb >= 0.4.0 for links; docs/site.md, "Display fields in
 # context.toml"). Published: write to be read by anyone.
 
-name = "ML-DSA-44"
-title = "ML-DSA-44 signatures in Plutus V3"
-headline = "Reduce the cost of verifying ML-DSA-44 signatures on Cardano."
-params = "FIPS 204 · ML-DSA-44 · SHAKE128/256"
+name = "ML-DSA-44 in Plutus (UPLC)"
+title = "ML-DSA-44 signatures in a Plutus V3 script (raw UPLC)"
+headline = "Reduce the cost of verifying ML-DSA-44 signatures on-chain, in a Plutus script."
+params = "FIPS 204 · ML-DSA-44 · Plutus V3 · raw UPLC"
 plain = [
   "Every Cardano wallet today proves ownership with a signature (Ed25519) that a large enough quantum computer could forge.",
   "ML-DSA is NIST's main standard for quantum-safe signatures, built on lattice problems that quantum computers are not expected to solve. Its keys and signatures are small enough for a Cardano transaction, but Plutus has no SHAKE hash, so a smart contract must build one from bit operations. The starting program costs about 114 ₳ per check and about 85 times the memory one transaction allows.",

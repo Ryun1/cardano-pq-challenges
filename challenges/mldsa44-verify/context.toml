@@ -30,7 +30,7 @@ sources = [
 # Display fields for the site (docs/site.md, "Display fields in context.toml"). Published:
 # write to be read by anyone.
 
-name = "ML-DSA-44 in C"
+name = "ML-DSA-44 builtin in C"
 title = "A native ML-DSA-44 verify for Plutus"
 headline = "Make the C behind a post-quantum Plutus builtin faster."
 params = "FIPS 204 · ML-DSA-44 · portable C99 · x86-64"
