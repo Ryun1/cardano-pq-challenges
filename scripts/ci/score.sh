@@ -40,10 +40,41 @@ if [ "$(uname -s)" = Linux ]; then
   args+=(--sandbox)
 fi
 
+# The phase timeline, on stderr only (never in score.json): `cb score` prints nothing until it is
+# done, so the log alone cannot say where a job's minutes went (the judge's build, verify, bench,
+# the record's bench). Every 5 s, the set of the judge's processes running is sampled from ps, and
+# a line `score.sh: +<secs>s <names>` is printed whenever that set changes, and `+<secs>s done`
+# when scoring ends. It reads process names only, and stops with the script.
+timeline_start=$SECONDS
+timeline() {
+  local start=$timeline_start last='' now
+  while sleep 5; do
+    now=$(ps -e -o comm= 2>/dev/null | sed 's#.*/##' |
+      grep -xE 'setup\.sh|rustup|cargo|rustc|verify|bench|uplc-judge|wrapper-cases|cases' |
+      LC_ALL=C sort -u | tr '\n' ' ') || now=''
+    if [ "$now" != "$last" ]; then
+      printf 'score.sh: +%ss %s\n' "$((SECONDS - start))" "${now:-(no judge process)}" >&2
+      last=$now
+    fi
+  done
+}
+timeline_pid=''
+stop_timeline() {
+  if [ -n "$timeline_pid" ]; then
+    kill "$timeline_pid" 2>/dev/null || true
+    wait "$timeline_pid" 2>/dev/null || true
+    timeline_pid=''
+    printf 'score.sh: +%ss done\n' "$((SECONDS - timeline_start))" >&2
+  fi
+}
+trap stop_timeline EXIT
+
 score() {
   rm -f score.json
   cb score "$slug" "${args[@]}" --out score.json || true
 }
+timeline &
+timeline_pid=$!
 score
 if [ "$mode" != pr ] && [ -f score.json ] && [ "$(jq -r '.status' score.json)" = infra_failed ]; then
   warn "infra_failed; scoring once more from scratch"
@@ -55,5 +86,6 @@ if [ "$mode" != pr ] && [ -f score.json ] && [ "$(jq -r '.status' score.json)" =
   fi
   score
 fi
+stop_timeline
 [ -f score.json ] || die "cb score wrote no score.json"
 jq -c '{status, value, reason}' score.json
