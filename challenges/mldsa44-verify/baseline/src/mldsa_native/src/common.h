@@ -26,7 +26,9 @@
 #endif
 
 /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py). */
+#if !defined(__ASSEMBLER__)
 #include "pqverify.h"
+#endif
 #define MLD_CT_TESTING_SECRET(ptr, len) \
   do                                    \
   {                                     \
@@ -156,9 +158,11 @@
 #endif
 
 /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py). */
+/* The native backends are included by src/x86_64/backend.h and
+ * src/aarch64/backend.h, after this file, not configured here. */
 #if defined(MLD_CONFIG_USE_NATIVE_BACKEND_ARITH) || \
     defined(MLD_CONFIG_USE_NATIVE_BACKEND_FIPS202)
-#error "portable C only"
+#error "native backends come from src/<arch>/backend.h"
 #endif
 
 #if !defined(MLD_CONFIG_FIPS202_CUSTOM_HEADER)

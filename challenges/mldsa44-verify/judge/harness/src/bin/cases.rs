@@ -1,9 +1,9 @@
 //! Prints cases as JSON lines, for the cross-checks and for a person:
 //!
-//!   cases verify <seed>     the 96 verify cases
-//!   cases workload <seed>   the 512 scored cases
-//!   cases slope <seed>      the 32 slope cases
-//!   cases --raw verify <seed>   the runner's binary encoding instead
+//!   cases verify <seed>         the 102 verify cases
+//!   cases workload <seed>       the 512 scored cases
+//!   cases differential <seed>   the 10,031 differential cases
+//!   cases --raw verify <seed>   the runner's binary encoding instead (`ckit::runner::encode`)
 //!
 //! A line: {"class", "what", "pk", "msg", "sig" (hex), "expect": 0 or 1}.
 use harness::cases::{self, MlDsaCase};
@@ -22,7 +22,7 @@ fn main() {
     let list: Vec<MlDsaCase> = match which {
         "verify" => cases::verify_cases(seed),
         "workload" => cases::workload(seed),
-        "slope" => cases::slope_cases(seed),
+        "differential" => cases::differential(seed),
         _ => usage(),
     };
     let mut out = std::io::stdout().lock();
@@ -45,6 +45,6 @@ fn main() {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cases [--raw] verify|workload|slope <seed>");
+    eprintln!("usage: cases [--raw] verify|workload|differential <seed>");
     std::process::exit(2);
 }

@@ -575,9 +575,13 @@ pub fn sign_loop(
 }
 
 pub fn sign_internal(sk: &Sk, mp: &[&[u8]], rnd: &[u8; 32]) -> Vec<u8> {
-    let mu = mu_of(&sk.tr, mp);
+    sign_mu(sk, &mu_of(&sk.tr, mp), rnd)
+}
+
+/// Alg 7 from a given μ (any length; the honest one is 64 bytes, H(tr ‖ M′)).
+pub fn sign_mu(sk: &Sk, mu: &[u8], rnd: &[u8; 32]) -> Vec<u8> {
     let mut out = None;
-    sign_loop(sk, &mu, rnd, true, &mut |c| {
+    sign_loop(sk, mu, rnd, true, &mut |c| {
         out = Some(c.encode());
         true
     })
@@ -626,6 +630,10 @@ pub fn ct_prime(p: &Pk, mu: &[u8], ct: &[u8], azh: &Vecp<K>, h: &Hint) -> Vec<u8
     shake256(&[mu, &w1_encode(&w1)], CT_LEN)
 }
 pub fn verify_internal(pk: &[u8], mp: &[&[u8]], sig: &[u8], lax: Lax) -> bool {
+    pk.len() == PK_LEN && verify_mu(pk, &mu_of(&shake256(&[pk], 64), mp), sig, lax)
+}
+/// Alg 8 from a given μ (any length; the honest one is 64 bytes, H(tr ‖ M′)).
+pub fn verify_mu(pk: &[u8], mu: &[u8], sig: &[u8], lax: Lax) -> bool {
     if pk.len() != PK_LEN || sig.len() != SIG_LEN {
         return false;
     }
@@ -635,8 +643,7 @@ pub fn verify_internal(pk: &[u8], mp: &[&[u8]], sig: &[u8], lax: Lax) -> bool {
         return false;
     };
     let p = pk_expand(pk);
-    let mu = mu_of(&p.tr, mp);
-    let ctp = ct_prime(&p, &mu, ct, &az_hat(&p, &z), &h);
+    let ctp = ct_prime(&p, mu, ct, &az_hat(&p, &z), &h);
     let zn = z.iter().flatten().map(|x| x.abs()).max().unwrap();
     let n = lax.prefix.unwrap_or(CT_LEN);
     (lax.no_norm || zn < GAMMA1 - BETA) && ct[..n] == ctp[..n]
@@ -750,6 +757,38 @@ impl Sk {
             sign_loop(self, &mu, &rnd32(rng), false, &mut |c: &Cand| {
                 let zmax = c.z.iter().flatten().map(|x| x.abs()).max().unwrap();
                 let hit = c.z.iter().flatten().any(|&x| pred(x)) && (!exact || zmax == ZB);
+                if hit {
+                    out = Some(c.encode());
+                }
+                hit
+            });
+            if let Some(s) = out {
+                return (msg, s);
+            }
+        }
+    }
+
+    /// Candidates of the signing loop over one fresh 32-byte message (drawn first; new hedging randomness
+    /// whenever the loop runs out) until one has ‖z‖∞ in `lo..=hi`. `z_check` keeps the ‖z‖∞ < γ1−β
+    /// rejection (so `hi` must be below γ1−β and the signature is valid); without it the band may sit at or
+    /// over γ1−β (a signature only the norm check rejects). The r0, ct0 and ω checks are always kept, and z
+    /// stays in BitPack's range. Bands 16 wide next to γ1−β hit about one candidate in eight. Returns (msg, sig).
+    pub fn search_z_band(
+        &self,
+        lo: i64,
+        hi: i64,
+        z_check: bool,
+        rng: &mut ChaCha20Rng,
+    ) -> (Vec<u8>, Vec<u8>) {
+        assert!(lo <= hi && hi <= GAMMA1 && (!z_check || hi < ZB));
+        let mut msg = vec![0u8; 32];
+        rng.fill_bytes(&mut msg);
+        let mu = mu_pure(self, &msg);
+        loop {
+            let mut out = None;
+            sign_loop(self, &mu, &rnd32(rng), z_check, &mut |c: &Cand| {
+                let zmax = c.z.iter().flatten().map(|x| x.abs()).max().unwrap();
+                let hit = (lo..=hi).contains(&zmax);
                 if hit {
                     out = Some(c.encode());
                 }

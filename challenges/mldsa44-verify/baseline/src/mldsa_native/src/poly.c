@@ -982,7 +982,6 @@ uint32_t mld_poly_chknorm(const mld_poly *a, int32_t B)
 {
 #if defined(MLD_USE_NATIVE_POLY_CHKNORM)
   int ret;
-  int success;
   mld_assert_bound(a->coeffs, MLDSA_N, -MLD_REDUCE32_RANGE_MAX,
                    MLD_REDUCE32_RANGE_MAX);
   /* The native backend returns 0 if all coefficients are within the bound,
@@ -992,20 +991,11 @@ uint32_t mld_poly_chknorm(const mld_poly *a, int32_t B)
    */
   ret = mld_poly_chknorm_native(a->coeffs, B);
 
-  success = (ret != MLD_NATIVE_FUNC_FALLBACK);
-  /* Constant-time: It would be fine to leak the return value of chknorm
-   * entirely (as it is fine to leak if any coefficient exceeded the bound or
-   * not). However, it is cleaner to perform declassification in sign.c.
-   * Hence, here we only declassify if the native function returned
-   * MLD_NATIVE_FUNC_FALLBACK or not (which solely depends on system
-   * capabilities).
-   */
-  MLD_CT_TESTING_DECLASSIFY(&success, sizeof(int));
-  if (success)
-  {
-    /* Convert 0 / 1 to 0 / 0xFFFFFFFF here */
-    return mld_ct_cmask_nonzero_u32((uint32_t)ret);
-  }
+  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
+   * The backends never fall back (no runtime capability check), so no
+   * branch on ret and nothing to declassify: 0 / 1 becomes 0 / 0xFFFFFFFF,
+   * and a fallback (-1) would read as out of range (fail closed). */
+  return mld_ct_cmask_nonzero_u32((uint32_t)ret);
 #endif /* MLD_USE_NATIVE_POLY_CHKNORM */
   return mld_poly_chknorm_c(a, B);
 }

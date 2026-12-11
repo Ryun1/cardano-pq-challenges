@@ -1,6 +1,6 @@
 //! ML-DSA-44 test material for the cases: deterministic keys and signatures over RustCrypto `ml-dsa`
 //! 0.1.2 (FIPS 204, pure mode, empty context unless a function says otherwise), the patched signers,
-//! malformed-hint and c̃-prefix generators that the crate cannot give, and the five official vectors.
+//! malformed-hint and c̃-prefix generators that the crate cannot give, and the fifteen official vectors.
 //!
 //! The crate is the generator of record: every valid signature a case relies on is made by it. It
 //! exposes no signer with a replaceable acceptance test and none of a candidate's internals, so the
@@ -19,6 +19,8 @@ use sha2::{Digest as _, Sha512};
 
 /// A public key: ρ ‖ t1 (32 + 4 × 320 B).
 pub const PK_LEN: usize = 1312;
+/// A message: the interface takes exactly 32 bytes (a transaction hash's size).
+pub const MSG_LEN: usize = 32;
 /// A signature: c̃ ‖ z ‖ h (32 + 4 × 576 + 80 + 4 B).
 pub const SIG_LEN: usize = 2420;
 /// ω, the most ones a hint holds.
@@ -109,6 +111,13 @@ impl Key {
     /// Deterministic ML-DSA.Sign_internal over M′ given as parts (concatenated).
     pub fn sign_internal(&self, m_prime: &[&[u8]]) -> Vec<u8> {
         self.sign_with(m_prime, &[0u8; 32])
+    }
+
+    /// Deterministic Sign_internal from a given μ of any length, by the FIPS 204 module (the crate
+    /// takes only M′): c̃ = H(μ ‖ w1Encode(w1), 32). With the true μ = H(tr ‖ M′, 64) this is the honest
+    /// signature; with another μ it is a signature a verifier that computes μ that way accepts.
+    pub fn sign_mu(&self, mu: &[u8]) -> Vec<u8> {
+        fips::sign_mu(&self.fsk, mu, &[0u8; 32])
     }
 
     fn sign_with(&self, m_prime: &[&[u8]], rnd: &[u8; 32]) -> Vec<u8> {
@@ -308,14 +317,18 @@ pub fn grind_ctilde_prefix(
 #[derive(Debug, Clone, PartialEq)]
 pub struct Vector {
     pub name: &'static str,
+    /// Upstream's comment on the case.
+    pub comment: &'static str,
     pub pk: Vec<u8>,
     pub msg: Vec<u8>,
     pub sig: Vec<u8>,
     pub valid: bool,
 }
 
-/// The five official cases, from include_str!("../../../vectors/official.json"): acvp2, acvp6, cip0206.v0,
-/// cip0206.v1, cip0206.v2, expecting false, false, true, false, false.
+/// The fifteen official cases, from include_str!("../../../vectors/official.json") (Wycheproof's
+/// `mldsa_44_verify_test.json`, `vectors/SOURCE.md`): `wycheproof.15` to `.19` (invalid hint encodings,
+/// expecting false), then `.56` to `.63`, `.79`, `.80` (valid signatures at signing-side boundaries,
+/// expecting true). Every message is 32 bytes.
 pub fn vectors() -> Vec<Vector> {
     let v: Value = serde_json::from_str(include_str!("../../../vectors/official.json"))
         .expect("the vectors file is JSON");
@@ -329,9 +342,15 @@ pub fn vectors() -> Vec<Vector> {
                         .unwrap_or_else(|| panic!("{key} is missing")),
                 )
             };
-            let name = e["name"].as_str().expect("a name").to_owned();
+            let text = |key: &str| -> &'static str {
+                let s = e[key]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{key} is missing"));
+                Box::leak(s.to_owned().into_boxed_str())
+            };
             Vector {
-                name: Box::leak(name.into_boxed_str()),
+                name: text("name"),
+                comment: text("comment"),
                 pk: field("pk"),
                 msg: field("msg"),
                 sig: field("sig"),
