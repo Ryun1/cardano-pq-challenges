@@ -1,6 +1,6 @@
 # Lint (with the web/ type-check and tests), the web/ parity check against cb, the docs test,
-# the challenges' own tests (four legs side by side), and the end-to-end rehearsal (which runs
-# cb preflight, R01).
+# the challenges' own tests (four legs side by side), the end-to-end rehearsal (which runs
+# cb preflight, R01), and mldsa44-verify's unranked aarch64 check.
 # A fork PR's CI runs the PR's own copy of these files with a read-only token and no secrets:
 # that is the standard pull_request model, and it is why CI may run PR code. A submission PR
 # never triggers CI (paths-ignore). On the runner, the rehearsal runs the real Haskell
@@ -80,6 +80,17 @@ jobs:
       - run: scripts/ci/check-challenges.sh --shard "$SHARD/4" --skip-preflight aiken-lms --skip-preflight plutus-ml-dsa-44
         env:
           SHARD: ${{ matrix.shard }}
+  # mldsa44-verify on aarch64 (its src/aarch64/ backend and the portable path), checked and
+  # never ranked: setup, build, verify and bench on the baseline, without cb
+  # (scripts/ci/check-arm.sh). The one job on another runner image (workflows.test.sh, W4).
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci/check-arm.sh mldsa44-verify
   rehearsal:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
