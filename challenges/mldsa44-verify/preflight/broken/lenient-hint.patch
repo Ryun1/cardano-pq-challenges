@@ -1,0 +1,18 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: broken: HintBitUnpack skips the strictly-increasing index check
+
+diff --git a/src/mldsa_native/src/packing.c b/src/mldsa_native/src/packing.c
+--- a/src/mldsa_native/src/packing.c
++++ b/src/mldsa_native/src/packing.c
+@@ -174,10 +174,6 @@
+     decreases(new_hint_count - j)
+   )
+   {
+-    if (j > old_hint_count && packed_hints[j] <= packed_hints[j - 1])
+-    {
+-      return MLD_ERR_FAIL;
+-    }
+     /* Safety: packed_hints[j] is uint8_t (<= 255) and MLDSA_N == 256. */
+     h->coeffs[packed_hints[j]] = 1;
+   }

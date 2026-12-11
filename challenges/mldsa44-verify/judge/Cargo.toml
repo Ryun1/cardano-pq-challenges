@@ -1,0 +1,24 @@
+[workspace]
+members = ["ckit", "harness"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+
+# Panics unwind so the judge can catch and report them; never "abort".
+[profile.release]
+panic = "unwind"
+
+# Tests only (`cargo test` without `--release`): the ML-DSA-44 generator's
+# FIPS 204 signer (NTTs and SHAKE) is slow unoptimised.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.sha3]
+opt-level = 3
+
+[profile.dev.package.ml-dsa]
+opt-level = 3
+
+[profile.dev.package.harness]
+opt-level = 3

@@ -1,0 +1,1 @@
+C verify kit v0 (judge/ckit + judge/c), in this repository, not embedded in cb; cb 0.6.3 knows only the rust and uplc kits, so challenge.toml names no kit

@@ -1,0 +1,18 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: broken: __has_include inside #if (refused by the source policy)
+
+diff --git a/src/pqverify.c b/src/pqverify.c
+index 0cfed41..f402d75 100644
+--- a/src/pqverify.c
++++ b/src/pqverify.c
+@@ -21,6 +21,9 @@ int mldsa44_verify(const uint8_t pk[1312], const uint8_t *msg, size_t msglen,
+                    const uint8_t sig[2420])
+ {
+   static const uint8_t empty[1] = {0};
++#if __has_include("mldsa_native/src/common.h")
++  (void)msglen;
++#endif
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+   return mld_sign_verify(sig, msg != NULL ? msg : empty, msglen, NULL, 0, pk,
+                          NULL) == 0;

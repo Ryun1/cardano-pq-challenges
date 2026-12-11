@@ -13,6 +13,13 @@ wordmark = """
 █ █ ▀ █ █▀▀ █▀▄ █▄█ ▀▄▀ ██▄ ▄ █▄█ █▄▄ █▄█ ██▄"""
 
 [[upcoming]]
+slug = "mldsa44-verify"
+title = "A native ML-DSA-44 verify for Plutus (CIP-0206)"
+one_line = "Write the portable C a post-quantum Plutus builtin would call, in as few instructions as possible."
+when = "Soon"
+link = "https://github.com/Ryun1/improve.blue/issues/73"
+
+[[upcoming]]
 slug = "zkposp-guest-cycles"
 title = "Cheaper key-ownership proofs in OpenVM (CIP-0197)"
 one_line = "Cut the zkVM execution cost of proving you own a Cardano key without revealing it."

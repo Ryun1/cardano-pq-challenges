@@ -20,6 +20,17 @@ need ID "$RE_ID"
 rt=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 rt=${rt%/}
 
+# A challenge without judge/differential/ (the C verify kit's) has no Haskell evaluator to
+# compare with: its verify already runs a frozen reference and an independent oracle on every
+# case. Say so; accept-record.sh accepts this only for such a challenge.
+if [ ! -d "challenges/$SLUG/judge/differential" ]; then
+  note "$SLUG has no judge/differential/: no Haskell differential applies"
+  jq -n --arg slug "$SLUG" \
+    '{ran: false, ok: null, not_applicable: true, detail: ("no Haskell differential: " + $slug + " is not a UPLC challenge (no judge/differential/)")}' \
+    >differential.json
+  exit 0
+fi
+
 cb work "$SLUG" --from "$ID" --force
 (cd "challenges/$SLUG" && ./setup.sh)
 # fetch-uplc.sh refuses anywhere but a Linux x86_64 runner; differential.sh then reports

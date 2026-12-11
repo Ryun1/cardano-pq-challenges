@@ -1,0 +1,16 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: broken: the z bound is off by one (accepts ||z||inf = gamma1 - beta)
+
+diff --git a/src/mldsa_native/src/sign.c b/src/mldsa_native/src/sign.c
+--- a/src/mldsa_native/src/sign.c
++++ b/src/mldsa_native/src/sign.c
+@@ -1304,7 +1304,7 @@
+    * Exemption (2), an early reject: z out of range, ||z||_inf >= gamma1 -
+    * beta (FIPS 204 Alg. 8 line 13, a conjunct of the verdict). Only the
+    * one-bit result of the constant-time norm check is declassified. */
+-  z_invalid = mld_polyvecl_chknorm(z, MLDSA_GAMMA1 - MLDSA_BETA);
++  z_invalid = mld_polyvecl_chknorm(z, MLDSA_GAMMA1 - MLDSA_BETA + 1);
+   MLD_CT_TESTING_DECLASSIFY(&z_invalid, sizeof(z_invalid));
+   if (z_invalid)
+   {

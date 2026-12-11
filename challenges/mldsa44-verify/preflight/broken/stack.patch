@@ -1,0 +1,31 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: broken: a 512 KiB frame written only at its top (refused by the stack guard)
+
+diff --git a/src/pqverify.c b/src/pqverify.c
+index 0cfed41..97bc841 100644
+--- a/src/pqverify.c
++++ b/src/pqverify.c
+@@ -6,6 +6,14 @@
+  */
+ #include "pqverify.h"
+ 
++/* 512 KiB of frame, written only at its top. */
++static __attribute__((noinline)) unsigned pqv_big(uint8_t x)
++{
++  volatile uint8_t big[512 * 1024];
++  big[sizeof big - 1] = x;
++  return big[sizeof big - 1];
++}
++
+ #include "mldsa_native/src/common.h"
+ #include "mldsa_native/src/packing.c"
+ #include "mldsa_native/src/poly.c"
+@@ -21,6 +29,7 @@ int mldsa44_verify(const uint8_t pk[1312], const uint8_t *msg, size_t msglen,
+                    const uint8_t sig[2420])
+ {
+   static const uint8_t empty[1] = {0};
++  (void)pqv_big((uint8_t)msglen);
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+   return mld_sign_verify(sig, msg != NULL ? msg : empty, msglen, NULL, 0, pk,
+                          NULL) == 0;

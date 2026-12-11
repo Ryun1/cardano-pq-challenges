@@ -1,0 +1,82 @@
+[challenge]
+slug      = "mldsa44-verify"
+family    = "perf"
+direction = "maximise"
+status    = "draft"          # draft | open | closed
+# No kit: cb 0.6.3 knows only rust and uplc. The C verify kit is judge/ckit/ and judge/c/
+# (judge/ckit/README.md, KIT_VERSION); nothing here depends on cb knowing it.
+runner    = "ubuntu-24.04"   # pinned image: gcc-13, clang-18, valgrind
+
+[submissions]
+mode            = "patch"
+base            = "baseline"
+editable        = ["src/"]   # C sources and private headers; include/pqverify.h is frozen
+max_patch_bytes = 524288     # baseline/src is 458,915 bytes in 34 files
+max_tree_bytes  = 1048576
+
+[commands]
+setup  = "./setup.sh"        # builds judge/ (trusted) and the reference's runners
+build  = "./build.sh"        # the only step that compiles submission bytes: source policy, then four builds
+verify = "./verifier/run"    # exit 0 + JSON {ok, detail}
+score  = "./bench/run"       # JSON {metrics: {...}}
+
+[objective]
+expr                 = "speedup"   # reference cost / candidate cost, cost = 0.5 mean + 0.5 max Callgrind instructions per verify
+min_improvement_bips = 100         # TODO(spike): placeholder; the spike's cross-seed spread of an optimised variant settles it
+
+[perf]
+blocks         = 4      # mirrored BCCB/CBBC blocks of the wall-time guard
+max_dispersion = 0.08   # rel-MAD cap per side (provably.fast v3)
+
+# The build in CI: home, /opt, /usr/local and the workspace read-only, no network. cbuild
+# works in the system temp dir (/tmp, left writable by the sandbox) and copies each runner over
+# its output file, which cb creates before the build.
+[build_sandbox]
+writable = []
+outputs  = [".bin/gcc", ".bin/clang", ".bin/asan", ".bin/ct"]
+
+[inputs]
+salted = true
+
+# Reference points for the site, never ranked. Values are in `speedup` units: the reference's
+# cost divided by the target's. None has been measured yet: every value below is a placeholder
+# (0.0) until the spike measures it on the runner.
+[[targets]]
+id         = "mldsa-native-avx2"
+label      = "mldsa-native v2.1.0 with its AVX2 backend"
+source     = "pq-code-package/mldsa-native v2.1.0, MLD_CONFIG_USE_NATIVE_BACKEND_ARITH and _FIPS202 on x86_64; to be measured on this harness"
+year       = 2026
+status     = "measured-here"
+comparable = "different"
+value      = 0.0
+note       = "TODO(spike): placeholder value. Hand-written AVX2 and assembly, which the rules refuse: not portable to the aarch64 and Windows builds of cardano-node. Shows what the same code gains from SIMD."
+
+[[targets]]
+id         = "openssl-ml-dsa-44"
+label      = "OpenSSL ML-DSA-44 verify"
+source     = "OpenSSL 3.5 or later, EVP_PKEY_verify_message_init with ML-DSA-44; to be measured by wall time against the reference on one machine"
+year       = 2026
+status     = "measured-here"
+comparable = "different"
+value      = 0.0
+note       = "TODO(spike): placeholder value. A wall-time ratio, not instructions; OpenSSL's Keccak has assembly on x86_64. The ubuntu-24.04 runner ships OpenSSL 3.0, which has no ML-DSA."
+
+[[targets]]
+id         = "libsodium-ed25519"
+label      = "libsodium Ed25519 verify, for scale"
+source     = "libsodium crypto_sign_ed25519_verify_detached, the C behind verifyEd25519Signature; wall time against the reference on the same runner"
+year       = 2026
+status     = "measured-here"
+comparable = "different"
+value      = 0.0
+note       = "TODO(spike): placeholder value. A different scheme: what today's cheapest-priced verify builtin costs, as a speedup over the ML-DSA-44 reference. Its CPU intercept is 53,384,111 units."
+
+[[targets]]
+id         = "cip-0206-time"
+label      = "CIP-0206's indicative ML-DSA-44 time"
+source     = "CIP-0206 (cardano-foundation/CIPs PR #1300), Sizes and cost: ML-DSA-44 verify about 0.84 ms"
+year       = 2026
+status     = "derived"
+comparable = "different"
+value      = 0.0
+note       = "TODO(spike): placeholder value. 0.84 ms against the reference's wall time per verify on the runner. CIP-0206 calls its times indicative and says a native builtin would be faster."

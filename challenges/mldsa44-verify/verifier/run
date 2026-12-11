@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Verifies the candidate's runners (.bin/, built by build.sh): `cb` runs this
+# from the challenge directory with CB_SEED set. The judge binary
+# (judge/bin/verify) prints the one JSON object ({"ok": ..., "detail": ...})
+# and sets the exit code: 0 passed, 1 the candidate failed, 2 the judge or
+# its environment failed ("infra": true).
+# This script runs the judge and waits for it, its stdout held in a
+# temporary file. The candidate's code never runs inside the judge: each
+# runner is a child process whose crash, hang or signal the judge reports
+# as the candidate's failure. So a judge that is itself killed by a signal,
+# that cannot be started, or that exits 0 having printed nothing is the
+# environment's failure: this script then prints an object of the same
+# shape, "infra": true, and exits 2. So is a judge that exits with any status
+# having printed nothing: the judge prints its object on every path it
+# chooses (a panic included: its hook prints the infra object and exits 2),
+# so empty stdout means it never got to. Otherwise it prints what the judge
+# printed and exits with the judge's status: one JSON object on stdout on
+# every path but its own death (a kill sent to it is passed on to the
+# judge; then it exits 143 and prints nothing).
+set -euo pipefail
+infra() {
+    printf '{"ok": false, "infra": true, "detail": "verifier/run: %s"}\n' "$1"
+    exit 2
+}
+CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null || infra "cannot enter the challenge directory"
+[ -f judge/bin/verify ] && [ -x judge/bin/verify ] ||
+    infra "judge/bin/verify is missing or not executable: run ./setup.sh first"
+out=$(mktemp "${TMPDIR:-/tmp}/pqv-verify.XXXXXX" 2>/dev/null) ||
+    infra "cannot create a temporary file"
+trap 'rm -f -- "$out"' EXIT
+# A kill sent to this script (cb's timeout) is passed on to the judge, which
+# must not run on: the judge runs in the background so that the trap runs at
+# once, and the script waits for the judge before it exits. The trap exits,
+# so a `wait` it interrupted never reaches the judge-died path below.
+pid=""
+trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' TERM INT HUP
+set +e
+./judge/bin/verify >"$out" &
+pid=$!
+wait "$pid"
+status=$?
+set -e
+if [ "$status" -ge 128 ]; then
+    infra "judge-died: judge/bin/verify was killed by signal $((status - 128))"
+fi
+case $status in
+126 | 127) infra "judge/bin/verify could not be started" ;;
+esac
+# Nothing printed, whatever the status (a full disk, a judge cut short, a
+# panic before its hook was set): no verdict, the judge's environment failed.
+if [ ! -s "$out" ]; then
+    infra "the judge printed nothing (exit $status)"
+fi
+cat -- "$out" || infra "cannot read the judge's output"
+exit "$status"

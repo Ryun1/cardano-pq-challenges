@@ -76,6 +76,11 @@ if [ "$STAGE" = promotion ]; then
     [ "$(jq -r '.ran == true' "$f")" = true ] && ran=true
     if [ "$(jq -r '.ran == true and .ok == true' "$f")" = true ]; then
       pass=true
+    elif [ "$(jq -r '.not_applicable == true' "$f")" = true ] &&
+      [ ! -d "challenges/$SLUG/judge/differential" ]; then
+      # Only a challenge that has no differential (accept-differential.sh) may skip it.
+      pass=true
+      passed_as='not applicable (no judge/differential/)'
     elif [ "${CB_REHEARSAL:-}" = 1 ] && [ "$(uname -s)" = Darwin ] &&
       [ "$(jq -r '.ran == false' "$f")" = true ]; then
       warn "differential not run (macOS rehearsal)"
