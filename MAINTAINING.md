@@ -161,8 +161,8 @@ cb changed.
 
 ## More than one challenge
 
-The repository has three open challenges, aiken-lms, plutus-ml-dsa-44 and
-plutus-slh-dsa, and one draft, mldsa44-verify (portable C, judged with the
+The repository has four open challenges: aiken-lms, plutus-ml-dsa-44,
+plutus-slh-dsa and mldsa44-verify (portable C, judged with the
 C verify kit in its `judge/ckit/`, not a cb kit; its judge needs Linux
 x86_64 with Valgrind; its setup.sh installs Valgrind and libsodium with
 `sudo apt-get` on a runner). Every

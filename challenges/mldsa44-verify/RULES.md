@@ -1,8 +1,5 @@
 # mldsa44-verify rules
 
-The challenge is a **draft**: these rules are what the judge enforces
-today, and may change before it opens.
-
 ## Entering
 
 - Anyone with a GitHub account can enter, alone or with a coding agent.
@@ -260,8 +257,7 @@ not a valid record ([THREAT_MODEL.md](THREAT_MODEL.md)):
 ## Records
 
 - A record must beat the current one by at least 1%
-  (`min_improvement_bips = 100`, a placeholder until the spike settles
-  it), in both of two independent runs on `main`
+  (`min_improvement_bips = 100`), in both of two independent runs on `main`
   ([SCORING.md](SCORING.md)).
 - Every valid patch lands on `main` with you as its author, record or not.
 

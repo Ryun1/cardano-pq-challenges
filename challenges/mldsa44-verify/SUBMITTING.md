@@ -1,8 +1,5 @@
 # Submitting to mldsa44-verify, by hand
 
-The challenge is a **draft**: it is not open yet, and a pull request now
-would not be judged. These steps are how it will work.
-
 The task, in short: portable C99 that verifies one ML-DSA-44 signature
 (FIPS 204, pure mode, empty context) in fewer instructions than the
 current record, measured by `speedup`. It is the C a future Plutus
@@ -115,7 +112,8 @@ submission it does not find `valid` will not be valid in CI.
 Verify runs your code in four builds and twice under Valgrind (memcheck,
 then the constant-time check), and score runs Callgrind over 512 cases for
 the reference and for you, then the wall-time guard: expect minutes, not
-seconds. Run-time measurements are to come with the spike.
+seconds. On the runner, Preflight's verify took 4 to 5 s and its
+score 15 to 22 s.
 
 ## 4. Submit
 
@@ -166,8 +164,7 @@ it are on the challenge's page of the site and in
 `submission` id, `by` and `value` (`speedup` against the reference).
 `jq -c 'select(.status == "promoted" or .status == "baseline") | {submission, by, value}' challenges/mldsa44-verify/results.jsonl | tail -n 1`
 prints it. A submission becomes the record only if Accept measures it at
-least 1.01 times the record on the same cases (the bar is a placeholder
-until the spike). `cb score` reports `speedup` against the reference;
+least 1.01 times the record on the same cases. `cb score` reports `speedup` against the reference;
 `cb score mldsa44-verify --against-record` also writes `paired.ratio` to
 `score.json`, your verify against the record's on the same cases, which
 must be at least 1.01 (this needs the clone's history, which an ordinary

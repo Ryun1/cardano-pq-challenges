@@ -8,9 +8,6 @@ model. Unlike the other challenges here, a submission is C that the judge
 compiles and runs: the second promise rests on the build sandbox and the
 unprivileged judge, below.
 
-The challenge is a **draft**: the evidence that the cases bite (the broken
-patches, the OpenSSL cross-check) is planned and listed as such.
-
 ## Can a wrong verifier win?
 
 Not by being right only on cases it has seen. Every run draws a fresh seed
@@ -41,12 +38,13 @@ UBSan, and pass Valgrind's memcheck, the constant-time check and the
 64 KiB stack limit ([RULES.md](RULES.md)). The scored workload's 512
 answers must be right too.
 
-Planned before launch: five broken verifiers in `preflight/broken/` (a
-lenient hint decoder, a partial `c̃` comparison, the norm bound off by
-one, a constant 1, and one `__asm__`), each of which `cb preflight` must
-see refused ([THREAT_MODEL.md](THREAT_MODEL.md) has which case refuses
-each), and a 100,000-case cross-check of the reference against
-OpenSSL 3.5.
+Five broken verifiers in `preflight/broken/` (a lenient hint decoder, a
+partial `c̃` comparison, the norm bound off by one, a constant 1, and a
+stack frame over the limit) are refused by verify in every `cb preflight`,
+and the patches in `preflight/policy/` are refused at build
+([THREAT_MODEL.md](THREAT_MODEL.md) has which case refuses each). The
+reference agrees with OpenSSL on 100,320 cases
+(`judge/crosscheck/openssl-check.sh`).
 
 Three shortcuts can't be caught by any case a run can afford, so a person
 checks them: comparing three or more but fewer than all 32 bytes of `c̃`;
