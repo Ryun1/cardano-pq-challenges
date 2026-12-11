@@ -70,10 +70,17 @@ for var in $(compgen -v CARGO_PROFILE_); do unset "$var"; done
 # (GitHub runners); anywhere else, say what is missing.
 [ "$(uname -s)" = Linux ] ||
     fail "the mldsa44-verify judge runs on Linux only (gcc-13, clang-18, Valgrind, GNU binutils); this is $(uname -s)"
+# The other architecture's tools (cbuild, ckit::emulate): on x86_64 the
+# aarch64 build and the emulator verify runs its native path under; on
+# aarch64 a disassembler for the x86_64 cross objects.
+case "$(uname -m)" in
+x86_64) CROSS="aarch64-linux-gnu-gcc-13 aarch64-linux-gnu-objdump qemu-aarch64" PKGS="gcc-13-aarch64-linux-gnu qemu-user" ;;
+*) CROSS="x86_64-linux-gnu-objdump" PKGS="binutils-x86-64-linux-gnu" ;;
+esac
 missing() {
     m=""
     # cc: the linker cargo drives for the Rust binaries.
-    for t in cc gcc-13 clang-18 valgrind ld objcopy nm objdump; do
+    for t in cc gcc-13 clang-18 valgrind ld objcopy nm objdump readelf $CROSS; do
         command -v "$t" >/dev/null 2>&1 || m="$m $t"
     done
     [ -f /usr/include/valgrind/memcheck.h ] || m="$m valgrind/memcheck.h"
@@ -82,19 +89,19 @@ missing() {
 }
 need=$(missing)
 case "$need" in
-*valgrind* | *sodium*)
+*valgrind* | *sodium* | *-linux-gnu-* | *qemu*)
     if sudo -n true 2>/dev/null; then
-        echo "setup.sh: installing valgrind and libsodium-dev"
+        echo "setup.sh: installing valgrind libsodium-dev $PKGS"
         export DEBIAN_FRONTEND=noninteractive
-        sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev ||
-            { sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev; } ||
-            fail "apt-get install valgrind libsodium-dev failed (see stderr)"
+        sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev $PKGS ||
+            { sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev $PKGS; } ||
+            fail "apt-get install valgrind libsodium-dev $PKGS failed (see stderr)"
         need=$(missing)
     fi
     ;;
 esac
 [ -z "$need" ] ||
-    fail "missing:$need (install a cc, gcc-13, clang-18, binutils, valgrind and libsodium-dev; on Ubuntu 24.04: apt-get install gcc gcc-13 clang-18 binutils valgrind libsodium-dev)"
+    fail "missing:$need (install a cc, gcc-13, clang-18, binutils, valgrind and libsodium-dev; on Ubuntu 24.04: apt-get install gcc gcc-13 clang-18 binutils valgrind libsodium-dev $PKGS)"
 
 # Toolchain: rustup installs what rust-toolchain.toml names. Either way (with
 # rustup or without it), the rustc and cargo that run here must be exactly

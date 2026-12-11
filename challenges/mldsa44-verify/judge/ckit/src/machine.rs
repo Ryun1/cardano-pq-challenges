@@ -35,9 +35,30 @@
 //!
 //! `(bad)`, `.inst` and other undecodable bytes in an executable section are
 //! refused. A message names the instruction, the unit, the symbol and the
-//! offset. The check is a linear sweep: an indirect jump to a computed
-//! address inside another instruction's bytes is not seen (x86_64); review
-//! reads the assembly.
+//! offset.
+//!
+//! **Twice.** Each unit's object is checked ([`check_disassembly`]: good
+//! messages), and then the tree's code as it is in every linked runner
+//! ([`check_linked`]), because an object's bytes are not final: a relocation
+//! (an ordinary one, or one a `.reloc` directive put anywhere) is resolved
+//! only by the link, and a direct branch to another section or symbol shows
+//! in the object as a placeholder. In the linked code every executable byte
+//! of the tree is decoded in one linear sweep, every direct branch must land
+//! on an instruction boundary of that sweep or on an allowed function the
+//! judge links (a PLT entry or a defined symbol of
+//! [`crate::toolchain::may_call`]), and the bytes are searched at every
+//! offset for Valgrind's client-request preamble ([`VALGRIND_PREAMBLES`]),
+//! which no compiler emits and which would let the tree talk to memcheck or
+//! Callgrind.
+//!
+//! **What stays unenforceable statically.** The check is a linear sweep: an
+//! indirect jump or call (`jmp reg`, `br xN`, a `ret` to an address the code
+//! pushed) to a computed address inside another instruction's bytes is not
+//! seen, and on x86_64 any byte pair (`0f 05` is `syscall`) can hide inside a
+//! longer instruction. A general every-offset scan for short opcodes would
+//! refuse honest code at random, so it is not done. That rule is review's
+//! (RULES.md); the runner's sandbox bounds what such code could do at run
+//! time.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -867,11 +888,12 @@ pub struct Insn {
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
     let mut v = Vec::new();
     for w in s.split_whitespace() {
-        // aarch64 prints one 32-bit word (`d65f03c0`), x86 single bytes.
+        // aarch64 prints one 32-bit word's value (`d65f03c0`, the bytes
+        // c0 03 5f d6 in memory: little-endian), x86 single bytes.
         if w.len() % 2 != 0 || !w.chars().all(|c| c.is_ascii_hexdigit()) {
             return None;
         }
-        for k in (0..w.len()).step_by(2) {
+        for k in (0..w.len()).step_by(2).rev() {
             v.push(u8::from_str_radix(&w[k..k + 2], 16).ok()?);
         }
     }
@@ -1160,6 +1182,172 @@ fn x86_bad_targets(insns: &[Insn]) -> Vec<String> {
     out
 }
 
+/// The target address of a direct branch or call (`jmp`, `j<cc>`, `call`,
+/// `loop*`, `jrcxz` on x86_64; `b`, `bl`, `b.<cond>`, `cbz`, `cbnz`, `tbz`,
+/// `tbnz` on aarch64), as objdump prints it; None for any other instruction
+/// and for an indirect one (a register or memory operand).
+pub fn branch_target(arch: &str, insn: &Insn) -> Option<u64> {
+    let target = match arch {
+        "x86_64" => {
+            let (_, m, ops) = x86_split(&insn.text);
+            let direct = m.starts_with('j') || m == "call" || m.starts_with("loop");
+            if !direct {
+                return None;
+            }
+            ops.split_whitespace().next()?
+        }
+        _ => {
+            let (m, ops) = insn.text.split_once(char::is_whitespace)?;
+            let branch =
+                matches!(m, "b" | "bl" | "cbz" | "cbnz" | "tbz" | "tbnz") || m.starts_with("b.");
+            if !branch {
+                return None;
+            }
+            // `tbz w0, #3, 40 <f+0x40>  // ...`: the last operand.
+            let ops = ops.split("//").next()?.split('<').next()?;
+            ops.rsplit(',').next()?.split_whitespace().next()?
+        }
+    };
+    u64::from_str_radix(target, 16).ok()
+}
+
+/// Valgrind's client-request preamble (`valgrind.h` 3.22,
+/// `__SPECIAL_INSTRUCTION_PREAMBLE`; memcheck's, Callgrind's and every other
+/// tool's requests are this sequence followed by a marker instruction):
+/// x86_64 `rol rdi,3; rol rdi,13; rol rdi,61; rol rdi,51`, aarch64
+/// `ror x12,x12,#3; #13; #51; #61`.
+pub const VALGRIND_PREAMBLES: [(&str, [u8; 16]); 2] = [
+    (
+        "x86_64",
+        [
+            0x48, 0xc1, 0xc7, 0x03, 0x48, 0xc1, 0xc7, 0x0d, 0x48, 0xc1, 0xc7, 0x3d, 0x48, 0xc1,
+            0xc7, 0x33,
+        ],
+    ),
+    (
+        "aarch64",
+        [
+            0x8c, 0x0d, 0xcc, 0x93, 0x8c, 0x35, 0xcc, 0x93, 0x8c, 0xcd, 0xcc, 0x93, 0x8c, 0xf5,
+            0xcc, 0x93,
+        ],
+    ),
+];
+
+/// The offsets in `bytes` (code of architecture `arch`) at which Valgrind's
+/// client-request preamble starts, searched at every offset.
+pub fn valgrind_preambles(arch: &str, bytes: &[u8]) -> Vec<usize> {
+    let Some((_, p)) = VALGRIND_PREAMBLES.iter().find(|(a, _)| *a == arch) else {
+        return Vec::new();
+    };
+    bytes
+        .windows(p.len())
+        .enumerate()
+        .filter(|(_, w)| w == p)
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// The check of the tree's code as linked into a runner: `text` is the
+/// disassembly (`objdump -d -z` with [`objdump_args`], `--start-address` and
+/// `--stop-address`) of the half-open range `begin..end` that holds every
+/// executable byte of the tree; `external(target)` names an allowed function
+/// outside the tree at that address (a PLT entry or a judge-linked symbol of
+/// an allowed name), if there is one. Refuses: a range the disassembly does
+/// not cover exactly, every instruction [`check_disassembly`] refuses, a
+/// direct branch to an address that is neither an instruction boundary of
+/// the range nor an allowed function, and Valgrind's client-request preamble
+/// at any offset.
+pub fn check_linked(
+    arch: &str,
+    text: &str,
+    begin: u64,
+    end: u64,
+    external: &dyn Fn(u64) -> Option<String>,
+) -> Vec<String> {
+    let insns: Vec<Insn> = parse_objdump(text)
+        .into_iter()
+        .filter(|i| i.addr >= begin && i.addr < end)
+        .collect();
+    let mut out = Vec::new();
+    let at = |i: &Insn| {
+        format!(
+            "{}+0x{:x} (0x{:x})",
+            if i.symbol.is_empty() { "?" } else { &i.symbol },
+            i.addr - i.sym_addr,
+            i.addr
+        )
+    };
+    // Every byte, once, in order.
+    let mut next = begin;
+    let mut bytes = Vec::new();
+    for i in &insns {
+        if i.addr != next {
+            out.push(format!(
+                "the disassembly of the tree's linked code skips or repeats bytes at 0x{next:x} \
+                 (an instruction at 0x{:x})",
+                i.addr
+            ));
+            return out;
+        }
+        next += i.bytes.len() as u64;
+        bytes.extend_from_slice(&i.bytes);
+    }
+    if next != end {
+        out.push(format!(
+            "the disassembly of the tree's linked code ends at 0x{next:x}, not 0x{end:x}"
+        ));
+        return out;
+    }
+    let mut seen = BTreeSet::new();
+    let starts: BTreeSet<u64> = insns.iter().map(|i| i.addr).collect();
+    for i in &insns {
+        let p = match arch {
+            "x86_64" => x86_problem(i),
+            "aarch64" => a64_problem(i),
+            _ => Some(format!("no allowlist for architecture {arch}")),
+        };
+        if let Some(p) = p {
+            if seen.insert((i.symbol.clone(), p.clone())) {
+                out.push(format!("linked, at {}: {p}", at(i)));
+            }
+        }
+        let Some(t) = branch_target(arch, i) else {
+            continue;
+        };
+        if (begin..end).contains(&t) {
+            if !starts.contains(&t) {
+                out.push(format!(
+                    "linked, at {}: `{}` jumps to 0x{t:x}, inside another instruction",
+                    at(i),
+                    i.text
+                ));
+            }
+        } else if external(t).is_none() {
+            out.push(format!(
+                "linked, at {}: `{}` jumps to 0x{t:x}, outside the tree's code and not an \
+                 allowed function ({})",
+                at(i),
+                i.text,
+                crate::toolchain::LIBC_ALLOWED.join(", ")
+            ));
+        }
+    }
+    for k in valgrind_preambles(arch, &bytes) {
+        let a = begin + k as u64;
+        let sym = insns
+            .iter()
+            .rev()
+            .find(|i| i.addr <= a)
+            .map(|i| format!("{}+0x{:x}", i.symbol, a - i.sym_addr))
+            .unwrap_or_default();
+        out.push(format!(
+            "linked, at {sym} (0x{a:x}): Valgrind's client-request preamble (the tree may not \
+             talk to Valgrind)"
+        ));
+    }
+    out
+}
+
 /// Checks the disassembly `text` of one object of architecture `arch`
 /// (`x86_64` or `aarch64`): problems as `<section> at <symbol>+0x<off>:
 /// <why>`, one per distinct reason and symbol.
@@ -1396,5 +1584,154 @@ Disassembly of section .text:
         let i = parse_objdump(t);
         assert_eq!(i.len(), 1);
         assert_eq!(i[0].bytes.len(), 9);
+    }
+
+    /// The review's exploit-hidden as linked (x86_64): a jump from another
+    /// section into the immediate of a `mov` that holds `rdtsc; ret`.
+    const X86_LINKED: &str = "
+Disassembly of section .text:
+
+0000000000001200 <pqv_tree_text_begin>:
+    1200:\t52                                              \tpush   rdx
+    1201:\te8 0b 00 00 00                                  \tcall   1211 <pqv_poc_entry>
+    1206:\t5a                                              \tpop    rdx
+    1207:\tc3                                              \tret
+
+0000000000001208 <pqv_poc_hidden>:
+    1208:\tb8 0f 31 c3 90                                  \tmov    eax,0x90c3310f
+    120d:\tc3                                              \tret
+    120e:\t66 90                                           \txchg   ax,ax
+    1210:\t90                                              \tnop
+
+0000000000001211 <pqv_poc_entry>:
+    1211:\te9 f3 ff ff ff                                  \tjmp    1209 <pqv_poc_hidden+0x1>
+    1216:\te8 15 fe ff ff                                  \tcall   1030 <memcpy@plt>
+    121b:\tc3                                              \tret
+";
+
+    fn plt(t: u64) -> Option<String> {
+        (t == 0x1030).then(|| "memcpy".to_string())
+    }
+
+    #[test]
+    fn linked_hidden_jump_is_refused() {
+        let p = check_linked("x86_64", X86_LINKED, 0x1200, 0x121c, &plt);
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(
+            p[0].contains("pqv_poc_entry+0x0") && p[0].contains("inside another instruction"),
+            "{p:?}"
+        );
+        // To the instruction boundary, it passes.
+        let ok = X86_LINKED.replace(
+            "jmp    1209 <pqv_poc_hidden+0x1>",
+            "jmp    1208 <pqv_poc_hidden>",
+        );
+        assert!(check_linked("x86_64", &ok, 0x1200, 0x121c, &plt).is_empty());
+        // A call to anything but an allowed function outside the tree.
+        let far = ok.replace("call   1030 <memcpy@plt>", "call   1040 <getpid@plt>");
+        let p = check_linked("x86_64", &far, 0x1200, 0x121c, &plt);
+        assert!(
+            p.len() == 1 && p[0].contains("outside the tree's code"),
+            "{p:?}"
+        );
+        // The range must be covered exactly: a skipped byte, a short end.
+        let gap = ok.replace(
+            "    1206:\t5a                                              \tpop    rdx\n",
+            "",
+        );
+        assert!(check_linked("x86_64", &gap, 0x1200, 0x121c, &plt)[0].contains("skips"));
+        assert!(check_linked("x86_64", &ok, 0x1200, 0x1220, &plt)[0].contains("ends at"));
+        // Instructions outside the range are not the tree's.
+        assert!(check_linked("x86_64", &ok, 0x1208, 0x1211, &plt).is_empty());
+    }
+
+    #[test]
+    fn valgrind_preamble_at_any_offset() {
+        let p = VALGRIND_PREAMBLES[0].1;
+        let mut code = vec![0x90, 0x48, 0xb8];
+        code.extend_from_slice(&p);
+        assert_eq!(valgrind_preambles("x86_64", &code), vec![3]);
+        assert!(valgrind_preambles("aarch64", &code).is_empty());
+        // As four `rol rdi` in a linked listing, and split across a movabs.
+        let rols = "Disassembly of section .text:\n\n0000000000001000 <f>:\n\
+                    \x20   1000:\t48 c1 c7 03 \trol    rdi,0x3\n    1004:\t48 c1 c7 0d \trol    rdi,0xd\n\
+                    \x20   1008:\t48 c1 c7 3d \trol    rdi,0x3d\n    100c:\t48 c1 c7 33 \trol    rdi,0x33\n\
+                    \x20   1010:\t48 87 db \txchg   rbx,rbx\n";
+        let e = check_linked("x86_64", rols, 0x1000, 0x1013, &plt);
+        assert!(
+            e.len() == 1 && e[0].contains("client-request preamble"),
+            "{e:?}"
+        );
+        let hidden = "Disassembly of section .text:\n\n0000000000001000 <f>:\n\
+                      \x20   1000:\t48 b8 48 c1 c7 03 48 c1 c7 0d \tmovabs rax,0xdc7c14803c7c148\n\
+                      \x20   100a:\t48 c1 c7 3d \trol    rdi,0x3d\n    100e:\t48 c1 c7 33 \trol    rdi,0x33\n";
+        let e = check_linked("x86_64", hidden, 0x1000, 0x1012, &plt);
+        assert!(e.len() == 1 && e[0].contains("f+0x2"), "{e:?}");
+        // aarch64: ror x12, x12, #3, #13, #51, #61.
+        let words = [0x93cc0d8cu32, 0x93cc358c, 0x93cccd8c, 0x93ccf58c];
+        let b: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert_eq!(b.as_slice(), VALGRIND_PREAMBLES[1].1.as_slice());
+        let a64 = "Disassembly of section .text:\n\n0000000000001000 <f>:\n\
+                   \x20   1000:\t93cc0d8c \tror\tx12, x12, #3\n    1004:\t93cc358c \tror\tx12, x12, #13\n\
+                   \x20   1008:\t93cccd8c \tror\tx12, x12, #51\n    100c:\t93ccf58c \tror\tx12, x12, #61\n";
+        let e = check_linked("aarch64", a64, 0x1000, 0x1010, &plt);
+        assert!(
+            e.len() == 1 && e[0].contains("client-request preamble"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn linked_relocated_word_is_checked() {
+        // exploit-reloc: a `nop` in the object, `mrs x0, cntvct_el0` linked.
+        let a64 = "Disassembly of section .text:\n\n0000000000400600 <pqv_poc_timer>:\n\
+                   \x20 400600:\td53be040 \tmrs\tx0, cntvct_el0\n  400604:\td65f03c0 \tret\n\
+                   \x20 400608:\t94000002 \tbl\t400610 <pqv_poc_timer+0x10>\n\
+                   \x20 40060c:\t97ffff7d \tbl\t400400 <memcpy@plt>\n\
+                   \x20 400610:\t36180040 \ttbz\tw0, #3, 400618 <pqv_poc_timer+0x18>\n\
+                   \x20 400614:\t54000000 \tb.eq\t400614 <pqv_poc_timer+0x14>  // b.none\n";
+        let ext = |t: u64| (t == 0x400400).then(|| "memcpy".to_string());
+        let e = check_linked("aarch64", a64, 0x400600, 0x400618, &ext);
+        assert!(e.len() == 2, "{e:?}");
+        assert!(e[0].contains("`mrs`"), "{e:?}");
+        assert!(
+            e[1].contains("tbz") && e[1].contains("outside the tree"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn branch_targets() {
+        let i = |t: &str| Insn {
+            section: ".text".into(),
+            symbol: "f".into(),
+            sym_addr: 0,
+            addr: 0,
+            bytes: vec![],
+            text: t.into(),
+        };
+        for (arch, t, want) in [
+            ("x86_64", "jmp    1209 <f+0x1>", Some(0x1209)),
+            ("x86_64", "jne    20 <f+0x20>", Some(0x20)),
+            ("x86_64", "call   1030 <memcpy@plt>", Some(0x1030)),
+            ("x86_64", "notrack jmp rax", None),
+            (
+                "x86_64",
+                "jmp    QWORD PTR [rip+0x2fe2]        # 4018 <x>",
+                None,
+            ),
+            ("x86_64", "call   rax", None),
+            ("x86_64", "mov    eax,0x1234", None),
+            ("aarch64", "b\t40 <f+0x40>", Some(0x40)),
+            ("aarch64", "bl\t0 <memcpy>", Some(0)),
+            ("aarch64", "b.ne\t1c <f+0x1c>  // b.any", Some(0x1c)),
+            ("aarch64", "cbz\tx0, 30 <f+0x30>", Some(0x30)),
+            ("aarch64", "tbnz\tw1, #31, 44 <f+0x44>", Some(0x44)),
+            ("aarch64", "br\tx16", None),
+            ("aarch64", "blr\tx3", None),
+            ("aarch64", "adr\tx0, 40 <f+0x40>", None),
+        ] {
+            assert_eq!(branch_target(arch, &i(t)), want, "{t}");
+        }
     }
 }

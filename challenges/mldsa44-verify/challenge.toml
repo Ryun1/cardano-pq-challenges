@@ -42,10 +42,11 @@ max_dispersion = 0.02   # "unstable" (infra, retried) above this within-phase sp
 # The build in CI: home, /opt, /usr/local and the workspace read-only, no network. cbuild
 # works in the system temp dir (/tmp, left writable by the sandbox) and copies each runner over
 # its output file, which cb creates before the build. gcc-16, gcc-32 and gcc-48 are the scored
-# runner linked at the other three code-layout phases.
+# runner linked at the other three code-layout phases; gcc-aarch64 is the aarch64 build, whose
+# native path verify runs under qemu-aarch64 (x86_64 judges only; elsewhere it stays empty).
 [build_sandbox]
 writable = []
-outputs  = [".bin/gcc", ".bin/clang", ".bin/asan", ".bin/ct", ".bin/gcc-16", ".bin/gcc-32", ".bin/gcc-48"]
+outputs  = [".bin/gcc", ".bin/clang", ".bin/asan", ".bin/ct", ".bin/gcc-16", ".bin/gcc-32", ".bin/gcc-48", ".bin/gcc-aarch64"]
 
 [inputs]
 salted = true

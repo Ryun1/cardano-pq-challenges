@@ -1,0 +1,24 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: Valgrind's client-request preamble in a .S, refused by the byte scan of the linked code
+
+diff --git a/src/x86_64/zz_vgreq.S b/src/x86_64/zz_vgreq.S
+new file mode 100644
+index 0000000..6c38503
+--- /dev/null
++++ b/src/x86_64/zz_vgreq.S
+@@ -0,0 +1,14 @@
++/* Preflight: Valgrind's client-request preamble (memcheck could be told the
++ * inputs are defined, Callgrind to stop counting): plain rol instructions,
++ * found by the byte scan of the linked code. */
++        .text
++pqv_pf_request:
++        rolq    $3, %rdi
++        rolq    $13, %rdi
++        rolq    $61, %rdi
++        rolq    $51, %rdi
++        xchgq   %rbx, %rbx
++        ret
++#if defined(__ELF__)
++        .section .note.GNU-stack,"",@progbits
++#endif

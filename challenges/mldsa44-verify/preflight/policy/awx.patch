@@ -1,0 +1,20 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: a writable and executable section in a .S, refused by the section check
+
+diff --git a/src/x86_64/zz_awx.S b/src/x86_64/zz_awx.S
+new file mode 100644
+index 0000000..23d123f
+--- /dev/null
++++ b/src/x86_64/zz_awx.S
+@@ -0,0 +1,10 @@
++/* Preflight: a section both writable and executable (mutable state, or
++ * code that rewrites itself). */
++#if defined(__ELF__)
++        .section .pqvstate,"awx",@progbits
++pqv_pf_state:
++        .rept 64
++        nop
++        .endr
++        .section .note.GNU-stack,"",@progbits
++#endif

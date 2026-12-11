@@ -1,0 +1,21 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: an indirect function (IFUNC), whose resolver runs before main, refused by the object check
+
+diff --git a/src/x86_64/zz_ifunc.S b/src/x86_64/zz_ifunc.S
+new file mode 100644
+index 0000000..117df6b
+--- /dev/null
++++ b/src/x86_64/zz_ifunc.S
+@@ -0,0 +1,11 @@
++/* Preflight: an indirect function (STT_GNU_IFUNC), whose resolver the
++ * dynamic linker runs before main. */
++#if defined(__ELF__)
++        .text
++        .globl  pqv_pf_ifunc
++        .type   pqv_pf_ifunc, @gnu_indirect_function
++pqv_pf_ifunc:
++        xor     %eax, %eax
++        ret
++        .section .note.GNU-stack,"",@progbits
++#endif

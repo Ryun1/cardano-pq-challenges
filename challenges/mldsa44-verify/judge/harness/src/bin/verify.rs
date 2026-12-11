@@ -221,6 +221,28 @@ fn main() {
         }
     }
 
+    // The other architecture's native path, emulated (x86_64 judges only).
+    if let Some(exe) = ckit::emulate::runner(&bin) {
+        let (sd, sn) = (
+            ckit::emulate::slice(&diff),
+            ckit::emulate::slice(&diff_names),
+        );
+        let sb = runner::encode(&sd.iter().map(MlDsaCase::input).collect::<Vec<_>>());
+        for (what, cs, ns, b) in [
+            ("verify cases", &cases, &case_names, &bytes),
+            ("differential", &sd, &sn, &sb),
+        ] {
+            let what = format!("aarch64 native path, emulated, {what}");
+            let got = run_or_die(
+                &what,
+                ckit::emulate::check(&exe, b, cs.len(), &root, judge::VALGRIND_LIMIT),
+            );
+            if let Some(w) = first_wrong(cs, ns, &got) {
+                verdict(false, false, &format!("{what}: {w}"));
+            }
+        }
+    }
+
     // The exemptions, for review: where the constant-time build declassifies
     // (the preprocessed ct build, so a macro wrapping PQV_DECLASSIFY is seen).
     let src = root.join(judge::CANDIDATE_SRC);

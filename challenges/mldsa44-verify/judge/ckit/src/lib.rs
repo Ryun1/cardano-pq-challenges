@@ -1,5 +1,6 @@
 //! The C verify kit (README.md): everything a challenge that judges a C
 //! verify function needs, apart from its cases.
+pub mod emulate;
 pub mod guard;
 pub mod machine;
 pub mod policy;

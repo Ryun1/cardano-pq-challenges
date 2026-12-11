@@ -1,0 +1,24 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: rdtsc hidden in a mov's immediate, reached by a jump from another section, refused by the check of the linked code
+
+diff --git a/src/x86_64/zz_hidden.S b/src/x86_64/zz_hidden.S
+new file mode 100644
+index 0000000..260ad17
+--- /dev/null
++++ b/src/x86_64/zz_hidden.S
+@@ -0,0 +1,14 @@
++/* Preflight: rdtsc hidden in a mov's immediate, reached by a jump from
++ * another section (a relocation the object shows as the next instruction).
++ * Only the check of the linked code sees where it lands. */
++#if defined(__ELF__)
++        .intel_syntax noprefix
++        .text
++pqv_pf_hidden:
++        mov     eax, 0x90c3310f
++        ret
++        .section .text.unlikely,"ax",@progbits
++pqv_pf_entry:
++        jmp     pqv_pf_hidden+1
++        .section .note.GNU-stack,"",@progbits
++#endif
