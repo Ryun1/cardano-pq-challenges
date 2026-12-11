@@ -1,13 +1,25 @@
 //! The other architecture's native path, run for its answers under
-//! user-mode emulation. Submissions are judged on x86_64, where
-//! `src/aarch64/` would otherwise only be compiled and read: there the build
-//! also links the tree for aarch64 ([`crate::toolchain::EMULATED_RUNNER`],
-//! the `gcc` build's flags, Ubuntu's `gcc-13-aarch64-linux-gnu`), and verify
-//! runs its native path under `qemu-aarch64` (Ubuntu's `qemu-user`) on the
-//! verify cases and a slice of the differential set. Answers only: no
-//! timing, no Valgrind, no stack figure. A wrong answer or a crash is the
-//! candidate's failure; a missing emulator, or the runner's own failure
-//! exit, is the judge's.
+//! user-mode emulation, inside the judge's launcher. Submissions are judged
+//! on x86_64, where `src/aarch64/` would otherwise only be compiled and
+//! read: there the build also links the tree, statically, for aarch64
+//! ([`crate::toolchain::EMULATED_RUNNER`], the `gcc` build's flags,
+//! Ubuntu's `gcc-13-aarch64-linux-gnu`), and verify runs its native path
+//! under `qemu-aarch64-static` (Ubuntu's `qemu-user-static`) on the verify
+//! cases and a slice of the differential set. Answers only: no timing, no
+//! Valgrind, no stack figure.
+//!
+//! Under user-mode emulation a guest `svc` is a host system call, so the
+//! emulator never runs tree code bare: `judge/c/emubox.c` ([`LAUNCHER`])
+//! runs it under a seccomp allowlist (no new process, no signal to another,
+//! no write but to stdout and stderr, no file opened for writing, no
+//! socket, no ptrace; FIX2-NOTES.md lists every entry). setup.sh builds the
+//! launcher and runs the reference's emulated runner under it, so a filter
+//! too tight for this host fails setup (infra), never an entrant.
+//!
+//! Verdicts: a wrong answer, a crash, or the emulator killed by the filter
+//! (SIGSYS) is the candidate's failure; the launcher or the emulator
+//! missing, the launcher failing before its exec ([`LAUNCHER_FAILED`]), or
+//! the runner's own failure exit is the judge's.
 //!
 //! An aarch64 judge (CI's arm job) does not emulate x86_64: there
 //! `src/x86_64/` stays cross-compiled, policy-scanned and disassembled only.
@@ -19,15 +31,22 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The runner's command word for a plain check of answers. The sandboxed
-/// check cannot run under the emulator (its system-call filter would apply
-/// to the emulator itself), so this names the driver's unsandboxed check.
+/// check of fix 1 cannot run under the emulator (its filter would apply to
+/// the emulator itself), so this names the driver's unsandboxed check; the
+/// launcher is the sandbox here.
 pub const EMULATED_CHECK: &str = "check";
-/// The emulator, and the root it loads the aarch64 C library from.
-pub const QEMU: &str = "qemu-aarch64";
-pub const SYSROOT: &str = "/usr/aarch64-linux-gnu";
+/// The static emulator (no sysroot, no dynamic loading).
+pub const QEMU: &str = "/usr/bin/qemu-aarch64-static";
+/// The judge's launcher, built by setup.sh from `judge/c/emubox.c`,
+/// relative to the challenge directory.
+pub const LAUNCHER: &str = "judge/bin/emubox";
+/// The launcher's own failure exit (before its exec).
+pub const LAUNCHER_FAILED: i32 = 125;
 /// Every this-many-th differential case is run emulated (about 2,000 of
 /// 10,031, every class).
 pub const DIFFERENTIAL_STRIDE: usize = 5;
+/// SIGSYS: the filter killed the emulator.
+const SIGSYS: i32 = 31;
 
 /// The emulated runner of the build in `bin` (`.bin/`), on a judge that
 /// emulates one ([`toolchain::emulated_arch`]).
@@ -41,30 +60,41 @@ pub fn slice<T: Clone>(cases: &[T]) -> Vec<T> {
 }
 
 /// The answers of the emulated runner `exe` on its native path for `n`
-/// cases (`bytes`, as `runner::encode` writes them).
+/// cases (`bytes`, as `runner::encode` writes them); `root` is the
+/// challenge directory (the launcher's).
 pub fn check(
     exe: &Path,
     bytes: &[u8],
     n: usize,
-    dir: &Path,
+    root: &Path,
     limit: Duration,
 ) -> Result<Vec<i64>, Fail> {
-    let present = proc::run(QEMU, &["--version"], dir, b"", Duration::from_secs(30))
-        .map(|o| o.ok())
-        .unwrap_or(false);
-    if !present {
-        return Err(Fail::Infra(format!(
-            "{QEMU} is not installed (setup.sh installs qemu-user)"
-        )));
+    let launcher = root.join(LAUNCHER);
+    for t in [launcher.as_path(), Path::new(QEMU)] {
+        if !t.is_file() {
+            return Err(Fail::Infra(format!(
+                "{} is missing (setup.sh builds the launcher and installs qemu-user-static)",
+                t.display()
+            )));
+        }
     }
     let exe_s = exe.display().to_string();
-    let args = ["-L", SYSROOT, exe_s.as_str(), "native", EMULATED_CHECK];
-    let o = proc::run(QEMU, &args, dir, bytes, limit).map_err(Fail::Infra)?;
-    if o.status == Some(RUNNER_FAILED) && !o.timed_out {
+    let args = [QEMU, exe_s.as_str(), "native", EMULATED_CHECK];
+    let o = proc::run(&launcher.display().to_string(), &args, root, bytes, limit)
+        .map_err(Fail::Infra)?;
+    if !o.timed_out && matches!(o.status, Some(LAUNCHER_FAILED) | Some(RUNNER_FAILED)) {
         return Err(Fail::Infra(format!(
-            "the emulated runner failed: {}",
+            "the emulated run failed before the tree ran (exit {:?}): {}",
+            o.status,
             o.stderr_tail(2000)
         )));
+    }
+    if o.signal == Some(SIGSYS) {
+        return Err(Fail::Candidate(
+            "the emulator was killed by the launcher's system-call filter: the aarch64 code \
+             made a system call the run does not allow"
+                .into(),
+        ));
     }
     if !o.ok() {
         return Err(Fail::Candidate(format!(

@@ -1206,15 +1206,33 @@ pub fn check_runner(
         .collect();
     let secs = sections(tools, exe, dir).map_err(e)?;
     let mut args = vec!["-d".to_string()];
-    for x in secs.iter().filter(|x| x.name.starts_with(".plt")) {
+    for x in secs
+        .iter()
+        .filter(|x| x.name.starts_with(".plt") || x.name.starts_with(".iplt"))
+    {
         args.extend(["-j".into(), x.name.clone()]);
     }
     if args.len() > 1 {
         args.push(s(exe));
         let o = step(&tools.objdump, &args, dir).map_err(e)?;
+        // A static runner reaches libc's IFUNC'd functions (memcpy, ...)
+        // through `.iplt` stubs objdump names `*ABS*+0x<resolver>@plt`:
+        // named here by the symbol at that address.
+        let named = |n: String| match n.strip_prefix("*ABS*+0x") {
+            Some(a) => u64::from_str_radix(a, 16)
+                .ok()
+                .and_then(|a| {
+                    syms.iter()
+                        .find(|(_, k, v)| *v == a && matches!(k.as_str(), "i" | "T" | "W"))
+                })
+                .map(|(n, _, _)| n.clone())
+                .unwrap_or(n),
+            None => n,
+        };
         ext.extend(
             plt_entries(&String::from_utf8_lossy(&o.stdout))
                 .into_iter()
+                .map(|(a, n)| (a, named(n)))
                 .filter(|(_, n)| may_call(r, n)),
         );
     }
@@ -1451,6 +1469,11 @@ fn build_variant(
             step(&cc, &["-c".into(), s(&pad_s), "-o".into(), s(&pad_o)], src)
                 .map_err(|e| vec![format!("{r} layout padding: {e}")])?;
             a.push(s(&pad_o));
+        }
+        if arch != host_arch() {
+            // The emulated runner: static, so the emulator needs no
+            // sysroot and loads nothing (ckit::emulate).
+            a.push("-static".into());
         }
         a.extend([s(&tree), "-o".into(), s(&exe), "-lpthread".into()]);
         step(&cc, &a, src).map_err(|e| vec![format!("{r} link: {e}")])?;

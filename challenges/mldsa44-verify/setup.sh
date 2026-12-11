@@ -71,10 +71,15 @@ for var in $(compgen -v CARGO_PROFILE_); do unset "$var"; done
 [ "$(uname -s)" = Linux ] ||
     fail "the mldsa44-verify judge runs on Linux only (gcc-13, clang-18, Valgrind, GNU binutils); this is $(uname -s)"
 # The other architecture's tools (cbuild, ckit::emulate): on x86_64 the
-# aarch64 build and the emulator verify runs its native path under; on
-# aarch64 a disassembler for the x86_64 cross objects.
+# static aarch64 build, the emulator verify runs its native path under, and
+# the launcher that sandboxes it (judge/c/emubox.c); on aarch64 a
+# disassembler for the x86_64 cross objects.
 case "$(uname -m)" in
-x86_64) CROSS="aarch64-linux-gnu-gcc-13 aarch64-linux-gnu-objdump qemu-aarch64" PKGS="gcc-13-aarch64-linux-gnu qemu-user" ;;
+x86_64)
+    CROSS="aarch64-linux-gnu-gcc-13 aarch64-linux-gnu-objdump qemu-aarch64-static"
+    PKGS="gcc-13-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static"
+    EXTRA="$EXTRA emubox" RUNNERS="$RUNNERS gcc-aarch64"
+    ;;
 *) CROSS="x86_64-linux-gnu-objdump" PKGS="binutils-x86-64-linux-gnu" ;;
 esac
 missing() {
@@ -210,6 +215,10 @@ if [ "$cached" = false ]; then
         chmod 755 "$tmp/bin/ed25519-time" ||
         fail "cannot build judge/c/ed25519_time.c against libsodium (see stderr)"
     "$tmp/bin/ed25519-time" 1 >/dev/null || fail "ed25519-time does not run (see stderr)"
+    case "$EXTRA" in *emubox*)
+        gcc-13 -std=c99 -O2 -Wall -Wextra -Werror judge/c/emubox.c -o "$tmp/bin/emubox" &&
+            chmod 755 "$tmp/bin/emubox" || fail "cannot build judge/c/emubox.c (see stderr)" ;;
+    esac
     # The reference's runners: the same build (policy, flags, object checks)
     # a candidate gets, from reference/src.
     mkdir "$tmp/bin/ref" || fail "cannot create $tmp/bin/ref"
@@ -251,6 +260,18 @@ for r in $RUNNERS; do
     cp "$src/bin/ref/$r" "judge/bin/ref/$r.tmp.$$" && chmod 755 "judge/bin/ref/$r.tmp.$$" &&
         mv -f "judge/bin/ref/$r.tmp.$$" "judge/bin/ref/$r" || fail "cannot install ref/$r into judge/bin"
 done
+
+# The emulated run's self-test (x86_64): the reference's aarch64 native path
+# under the launcher's filter gives the host reference's portable answers on
+# the verify cases, so a filter too tight for this host is the judge's
+# failure here, never an entrant's at verify.
+case "$EXTRA" in *emubox*)
+    want=$(judge/bin/cases --raw verify 1 | judge/bin/ref/gcc portable check | sed '$d') &&
+        got=$(judge/bin/cases --raw verify 1 |
+            judge/bin/emubox /usr/bin/qemu-aarch64-static judge/bin/ref/gcc-aarch64 native check | sed '$d') &&
+        [ -n "$want" ] && [ "$got" = "$want" ] ||
+        fail "the emulated aarch64 run of the reference failed under judge/bin/emubox's filter on this host (see stderr)" ;;
+esac
 
 secs=$(($(date +%s) - start))
 printf '{"ok": true, "judge": "%s", "cached": %s, "secs": %s}\n' "$key" "$cached" "$secs" >&3
