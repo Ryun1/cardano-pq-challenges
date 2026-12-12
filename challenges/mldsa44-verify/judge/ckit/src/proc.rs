@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[derive(Debug)]
 pub struct Out {
     pub status: Option<i32>,
     /// Killed by a signal (the signal number), the time limit's included.

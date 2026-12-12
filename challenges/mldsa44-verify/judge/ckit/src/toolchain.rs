@@ -734,6 +734,7 @@ pub fn cross_check(
                 Ok(out) => problems.extend(
                     machine::check_disassembly(arch, &String::from_utf8_lossy(&out.stdout))
                         .into_iter()
+                        .chain(elf_object_problems(arch, &o, src))
                         .map(|p| format!("{triple}: {}: {p}", u.rel.display())),
                 ),
                 Err(e) => problems.push(fail(u, "disassembling: ", e)),
@@ -787,10 +788,66 @@ pub fn assembled_as_elf(arch: &'static str, text: &str, at: &Path, dir: &Path) -
         .map(|x| x.to_string())
         .collect();
     d.push(s(&o_file));
-    match step(&objdump_for(arch), &d, dir) {
+    let mut p = match step(&objdump_for(arch), &d, dir) {
         Ok(out) => machine::check_disassembly(arch, &String::from_utf8_lossy(&out.stdout)),
         Err(e) => vec![format!("disassembling: {e}")],
+    };
+    p.extend(elf_object_problems(arch, &o_file, dir));
+    p
+}
+
+/// The object checks a cross-built ELF object of `arch` gets besides its
+/// disassembly (it is never linked): its sections ([`section_problems`], as
+/// in the `gcc` build), IFUNC and unique symbols, and Valgrind's
+/// client-request preamble at any offset of its code
+/// ([`machine::valgrind_preambles`]).
+pub fn elf_object_problems(arch: &'static str, obj: &Path, dir: &Path) -> Vec<String> {
+    let tools = Tools::cross(arch);
+    let mut p = Vec::new();
+    match sections(&tools, obj, dir) {
+        Ok(secs) => {
+            p.extend(section_problems("gcc", &secs));
+            for x in secs.iter().filter(|x| x.flags.contains('X') && x.size > 0) {
+                let bin = obj.with_extension(format!("bin{}", x.name.replace('.', "-")));
+                let a = [
+                    "-O".into(),
+                    "binary".into(),
+                    "-j".into(),
+                    x.name.clone(),
+                    s(obj),
+                    s(&bin),
+                ];
+                match step(&tools.objcopy, &a, dir)
+                    .and_then(|_| std::fs::read(&bin).map_err(|e| e.to_string()))
+                {
+                    Ok(b) => p.extend(machine::valgrind_preambles(arch, &b).into_iter().map(|k| {
+                        format!(
+                            "{} at +0x{k:x}: Valgrind's client-request preamble (the tree may \
+                             not talk to the tools that check it)",
+                            x.name
+                        )
+                    })),
+                    Err(e) => p.push(format!("reading {}: {e}", x.name)),
+                }
+            }
+        }
+        Err(e) => p.push(e),
     }
+    match nm_with(&tools.nm, obj, dir) {
+        Ok(syms) => {
+            for (n, k, _) in syms {
+                match k.as_str() {
+                    "i" => p.push(format!(
+                        "{n}: an indirect function (STT_GNU_IFUNC), whose resolver runs before main"
+                    )),
+                    "u" => p.push(format!("{n}: a unique global symbol")),
+                    _ => {}
+                }
+            }
+        }
+        Err(e) => p.push(e),
+    }
+    p
 }
 
 /// What the sanitizer build adds on its own.
@@ -1232,6 +1289,96 @@ pub fn plt_entries(text: &str) -> Vec<(u64, String)> {
         .collect()
 }
 
+/// The GOT slot each PLT entry of `objdump -d` (AT&T syntax) output of a
+/// runner's `.plt*`/`.iplt` sections jumps through: (entry address, slot).
+/// An entry starts on a 16-byte boundary (both architectures' PLT entries
+/// are 16 bytes, their sections 16-aligned); x86_64 jumps `*off(%rip)` with
+/// the slot in objdump's comment, aarch64 forms it with `adrp x16` and
+/// `ldr x17, [x16, #off]`.
+pub fn plt_slots(arch: &str, text: &str) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let mut page: Option<u64> = None;
+    for l in text.lines() {
+        let Some((a, rest)) = l.trim().split_once(':') else {
+            continue;
+        };
+        let Ok(at) = u64::from_str_radix(a.trim(), 16) else {
+            continue;
+        };
+        let insn = rest
+            .split('\t')
+            .filter(|x| !x.trim().is_empty())
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let words: Vec<&str> = insn.split_whitespace().collect();
+        if arch == "x86_64" {
+            if insn.contains("jmp") && insn.contains("(%rip)") {
+                if let Some(c) = insn.split('#').nth(1) {
+                    if let Some(slot) = c
+                        .split_whitespace()
+                        .next()
+                        .and_then(|h| u64::from_str_radix(h, 16).ok())
+                    {
+                        out.push((at & !15, slot));
+                    }
+                }
+            }
+        } else if words.first() == Some(&"adrp") && words.get(1) == Some(&"x16,") {
+            page = words.get(2).and_then(|h| u64::from_str_radix(h, 16).ok());
+        } else if words.first() == Some(&"ldr") && words.get(1) == Some(&"x17,") {
+            let off = insn
+                .split("#")
+                .nth(1)
+                .and_then(|x| {
+                    let x = x.trim_end_matches(']').trim();
+                    match x.strip_prefix("0x") {
+                        Some(h) => u64::from_str_radix(h, 16).ok(),
+                        None => x.parse::<u64>().ok(),
+                    }
+                })
+                .or(if insn.contains("[x16]") {
+                    Some(0)
+                } else {
+                    None
+                });
+            if let (Some(p), Some(o)) = (page, off) {
+                out.push((at & !15, p + o));
+            }
+        }
+    }
+    out
+}
+
+/// What each GOT slot of `readelf -rW` output resolves to: a `JUMP_SLOT` or
+/// `GLOB_DAT` relocation's symbol, or for an `IRELATIVE` one (a static
+/// runner's IFUNC'd libc functions) the name of the IFUNC symbol (`syms`,
+/// type `i`) at its resolver address that `keep` accepts.
+pub fn slot_names(
+    text: &str,
+    syms: &[(String, String, u64)],
+    keep: &dyn Fn(&str) -> bool,
+) -> Vec<(u64, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            let slot = u64::from_str_radix(t.first()?, 16).ok()?;
+            let kind = t.get(2)?;
+            if kind.ends_with("_IRELATIVE") {
+                let a = u64::from_str_radix(t.last()?, 16).ok()?;
+                syms.iter()
+                    .find(|(n, k, v)| *v == a && k == "i" && keep(n))
+                    .map(|(n, _, _)| (slot, n.clone()))
+            } else if kind.ends_with("_JUMP_SLOT") || kind.ends_with("_GLOB_DAT") {
+                let n = t.get(4)?.split('@').next()?;
+                Some((slot, n.to_string()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// The checks of one linked runner of build `r`: its program headers
 /// ([`segment_problems`]), and the tree's code as linked, `tree_size`
 /// bytes between the judge's markers ([`tree_range`]), through
@@ -1294,12 +1441,27 @@ pub fn check_runner(
                 .unwrap_or(n),
             None => n,
         };
+        let text = String::from_utf8_lossy(&o.stdout);
         ext.extend(
-            plt_entries(&String::from_utf8_lossy(&o.stdout))
+            plt_entries(&text)
                 .into_iter()
                 .map(|(a, n)| (a, named(n)))
                 .filter(|(_, n)| may_call(r, n)),
         );
+        // Entries objdump leaves unnamed (`<.plt+0x30>`: aarch64's static
+        // IFUNC stubs): named by the relocation of the GOT slot they jump
+        // through.
+        let rel = step(&tools.readelf, &["-rW".into(), s(exe)], dir).map_err(e)?;
+        let slots = slot_names(&String::from_utf8_lossy(&rel.stdout), &syms, &|n| {
+            may_call(r, n)
+        });
+        for (entry, slot) in plt_slots(tools.arch, &text) {
+            if let Some((_, n)) = slots.iter().find(|(x, _)| *x == slot) {
+                if may_call(r, n) && !ext.iter().any(|(a, _)| *a == entry) {
+                    ext.push((entry, n.clone()));
+                }
+            }
+        }
     }
     let mut args: Vec<String> = machine::objdump_args(tools.arch)
         .iter()
@@ -2106,5 +2268,28 @@ Program Headers:
         assert!(!assembled_as_elf(arch, bad, &d.join("bad"), &d).is_empty());
         let m = assembled_as_elf(arch, macho, &d.join("m"), &d);
         assert!(m.len() == 1 && m[0].contains("assemble as ELF"), "{m:?}");
+    }
+
+    #[test]
+    fn plt_slots_and_their_names() {
+        let a64 = "0000000000410020 <.plt>:\n  410020:\t90000090 \tadrp\tx16, 420000 <_GLOBAL_OFFSET_TABLE_>\n  410024:\tf9400611 \tldr\tx17, [x16, #8]\n  410028:\t91002210 \tadd\tx16, x16, #0x8\n  41002c:\td61f0220 \tbr\tx17\n  410030:\t90000090 \tadrp\tx16, 420000 <_GLOBAL_OFFSET_TABLE_>\n  410034:\tf9400a11 \tldr\tx17, [x16, #16]\n";
+        assert_eq!(
+            plt_slots("aarch64", a64),
+            vec![(0x410020, 0x420008), (0x410030, 0x420010)]
+        );
+        let x86 = "0000000000401020 <memcpy@plt>:\n  401020:\tf3 0f 1e fa          \tendbr64\n  401024:\tf2 ff 25 ed 2f 00 00 \tbnd jmp *0x2fed(%rip)        # 404018 <memcpy@GLIBC_2.14>\n";
+        assert_eq!(plt_slots("x86_64", x86), vec![(0x401020, 0x404018)]);
+        let syms = vec![
+            ("__memcpy".to_string(), "i".to_string(), 0x4004d0),
+            ("memcpy".to_string(), "i".to_string(), 0x4004d0),
+        ];
+        let rel = "Relocation section '.rela.plt' at offset 0x1f0 contains 2 entries:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000420008  0000000000000408 R_AARCH64_IRELATIVE                       4004d0\n0000000000404018  0000000300000007 R_X86_64_JUMP_SLOT     0000000000000000 memcmp@GLIBC_2.2.5 + 0\n";
+        assert_eq!(
+            slot_names(rel, &syms, &|n| may_call("gcc", n)),
+            vec![
+                (0x420008, "memcpy".to_string()),
+                (0x404018, "memcmp".to_string())
+            ]
+        );
     }
 }
