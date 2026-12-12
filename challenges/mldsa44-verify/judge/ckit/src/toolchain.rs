@@ -647,6 +647,7 @@ pub fn cross_check(
             asm: false,
         })
         .collect();
+    let mut n = 0;
     for (k, (arch, triple)) in CROSS_TARGETS.iter().enumerate() {
         let dir: Vec<Unit> = report
             .arch(arch)
@@ -683,16 +684,23 @@ pub fn cross_check(
                 format!("{triple} ({})", view.join(" "))
             };
             match step(CLANG, &e, src) {
-                Ok(o) => problems.extend(
-                    scan_text_with(
-                        u,
-                        &String::from_utf8_lossy(&o.stdout),
-                        &inside,
-                        target_attributes(triple),
-                    )
-                    .into_iter()
-                    .map(|p| format!("{tag}: {}", p.replace(&prefix, ""))),
-                ),
+                Ok(o) => {
+                    let text = String::from_utf8_lossy(&o.stdout);
+                    problems.extend(
+                        scan_text_with(u, &text, &inside, target_attributes(triple))
+                            .into_iter()
+                            .map(|p| format!("{tag}: {}", p.replace(&prefix, ""))),
+                    );
+                    if u.asm {
+                        n += 1;
+                        let at = tmp.join(format!("xs{k}-{n}"));
+                        problems.extend(
+                            assembled_as_elf(arch, &text, &at, src)
+                                .into_iter()
+                                .map(|p| format!("{tag}: {}: {p}", u.rel.display())),
+                        );
+                    }
+                }
                 Err(e) => problems.push(fail(u, "preprocessing: ", e)),
             }
         }
@@ -709,6 +717,12 @@ pub fn cross_check(
             ]);
             if let Err(e) = step(CLANG, &args, src) {
                 problems.push(fail(u, "", e));
+                continue;
+            }
+            // Only ELF objects are disassembled (GNU objdump here reads no
+            // Mach-O or COFF); a `.S`'s code for every target was checked
+            // above, assembled as ELF, and a C unit holds no assembly.
+            if u.asm || !triple.contains("linux") {
                 continue;
             }
             let mut d: Vec<String> = machine::objdump_args(arch)
@@ -730,6 +744,52 @@ pub fn cross_check(
         Ok(())
     } else {
         Err(problems)
+    }
+}
+
+/// A `.S` unit as preprocessed for some target (`text`), assembled as ELF
+/// for the same architecture (`arch`) and put through the machine check, so
+/// code a `.S` shows only to macOS or Windows is held to the allowlist like
+/// the rest. `at` names the scratch files. The problems, empty if it passes;
+/// a Mach-O- or COFF-only directive fails the assembly, and that is refused.
+pub fn assembled_as_elf(arch: &'static str, text: &str, at: &Path, dir: &Path) -> Vec<String> {
+    // Line markers (`# 1 "file"`) are all that starts with `#` after
+    // preprocessing (the policy refuses any other such line).
+    let body: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let (s_file, o_file) = (at.with_extension("s"), at.with_extension("o"));
+    if let Err(e) = std::fs::write(&s_file, body) {
+        return vec![e.to_string()];
+    }
+    let args = [
+        "-target".into(),
+        linux_triple(arch).to_string(),
+        "-c".into(),
+        "-x".into(),
+        "assembler".into(),
+        s(&s_file),
+        "-o".into(),
+        s(&o_file),
+    ];
+    if let Err(e) = step(CLANG, &args, dir) {
+        return vec![format!(
+            "its assembly for this target does not assemble as ELF for {arch}: every `.S` \
+             must assemble as ELF for its architecture whatever the target (no Mach-O- or \
+             COFF-only directives), so that its code is checked: {}",
+            e.lines().take(3).collect::<Vec<_>>().join(" ")
+        )];
+    }
+    let mut d: Vec<String> = machine::objdump_args(arch)
+        .iter()
+        .map(|x| x.to_string())
+        .collect();
+    d.push(s(&o_file));
+    match step(&objdump_for(arch), &d, dir) {
+        Ok(out) => machine::check_disassembly(arch, &String::from_utf8_lossy(&out.stdout)),
+        Err(e) => vec![format!("disassembling: {e}")],
     }
 }
 
@@ -2006,5 +2066,45 @@ Program Headers:
                 "aarch64-linux-gnu-gcc-13".to_string()
             }
         );
+    }
+
+    /// Needs clang-18 and the objdumps (Linux judges); elsewhere says so.
+    #[test]
+    fn non_elf_assembly_is_checked_as_elf() {
+        let arch = host_arch();
+        let tools_here = std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+            && std::process::Command::new(objdump_for(arch))
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success());
+        if !tools_here {
+            eprintln!("skipped: no {CLANG} or {}", objdump_for(arch));
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("pqv-elf-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (ok, bad, macho) = if arch == "x86_64" {
+            (
+                "# 1 \"a.S\"\n.text\nf: addq %rdi, %rax\n ret\n",
+                ".text\nf: cpuid\n ret\n",
+                ".section __TEXT,__text,regular,pure_instructions\nf: ret\n.subsections_via_symbols\n",
+            )
+        } else {
+            (
+                "# 1 \"a.S\"\n.text\nf: add x0, x0, x1\n ret\n",
+                ".text\nf: svc #0\n ret\n",
+                ".section __TEXT,__text,regular,pure_instructions\nf: ret\n.subsections_via_symbols\n",
+            )
+        };
+        assert_eq!(
+            assembled_as_elf(arch, ok, &d.join("ok"), &d),
+            Vec::<String>::new()
+        );
+        assert!(!assembled_as_elf(arch, bad, &d.join("bad"), &d).is_empty());
+        let m = assembled_as_elf(arch, macho, &d.join("m"), &d);
+        assert!(m.len() == 1 && m[0].contains("assemble as ELF"), "{m:?}");
     }
 }

@@ -1,0 +1,24 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: cpuid in a .S only macOS assembles (x86_64), refused by the machine check of the macOS-preprocessed assembly assembled as ELF
+
+diff --git a/src/x86_64/zz_apple.S b/src/x86_64/zz_apple.S
+new file mode 100644
+index 0000000..9d3de00
+--- /dev/null
++++ b/src/x86_64/zz_apple.S
+@@ -0,0 +1,14 @@
++/* Preflight: an instruction off the allowlist that only macOS assembles.
++ * The Linux builds never see it; the cross-check assembles the macOS
++ * preprocessed text as ELF and the machine check refuses cpuid. */
++#if defined(__APPLE__)
++        .text
++        .p2align 2
++        .globl  _pqv_pf_apple
++_pqv_pf_apple:
++        cpuid
++        ret
++#endif
++#if defined(__ELF__)
++        .section .note.GNU-stack,"",%progbits
++#endif
