@@ -1,0 +1,4306 @@
+Challenge: mldsa44-verify
+Builds-on: aravasio-shared-keccak-middle
+Summary: Unroll paired Keccak and specialize SHAKE256 for 32-byte messages with full variable-length support
+
+diff --git a/src/keccak2.inc b/src/keccak2.inc
+new file mode 100644
+--- /dev/null
++++ b/src/keccak2.inc
+@@ -0,0 +1,1263 @@
++/*
++ * Copyright (c) The mlkem-native project authors
++ * Copyright (c) The mldsa-native project authors
++ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
++ */
++
++/* References
++ * ==========
++ *
++ * - [mupq]
++ *   Common files for pqm4, pqm3, pqriscv
++ *   Kannwischer, Petri, Rijneveld, Schwabe, Stoffelen
++ *   https://github.com/mupq/mupq
++ *
++ * - [supercop]
++ *   SUPERCOP benchmarking framework
++ *   Daniel J. Bernstein
++ *   http://bench.cr.yp.to/supercop.html
++ *
++ * - [tweetfips]
++ *   'tweetfips202' FIPS202 implementation
++ *   Van Assche, Bernstein, Schwabe
++ *   https://keccak.team/2015/tweetfips202.html
++ */
++
++/* Based on the CC0 implementation from @[mupq] and the public domain
++ * implementation @[supercop, crypto_hash/keccakc512/simple/]
++ * by Ronny Van Keer, and the public domain @[tweetfips] implementation. */
++
++#include <string.h>
++
++#if !defined(MLD_CONFIG_MULTILEVEL_NO_SHARED)
++
++#define MLD_KECCAK_NROUNDS 24
++#define MLD_KECCAK_ROL(a, offset) (((a) << (offset)) ^ ((a) >> (64 - (offset))))
++
++MLD_INTERNAL_API
++void mld_keccakf1600_extract_bytes(uint64_t *state, unsigned char *data,
++                                   unsigned offset, unsigned length)
++{
++  unsigned i;
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  (void)i;
++  memcpy(data, (uint8_t *)state + offset, length);
++#else  /* MLD_SYS_LITTLE_ENDIAN */
++  /* Portable version */
++  for (i = 0; i < length; i++)
++  __loop__(invariant(i <= length)
++           decreases(length - i))
++  {
++    data[i] = (state[(offset + i) >> 3] >> (8 * ((offset + i) & 0x07))) & 0xFF;
++  }
++#endif /* !MLD_SYS_LITTLE_ENDIAN */
++}
++
++#if !defined(MLD_CONFIG_NO_VERIFY_API)
++/* Word 2*i+j contains lane i of state j. The ordinary entry computes
++ * theta on the input and rotates each word in place. The prepared
++ * matrix entry already has the chi operands of round one.
++ *
++ * Pi selects the rotated source lane ((x+3*y) mod 5) + 5*x for chi
++ * operand x of output row y. The pipeline computes chi from column 4
++ * down to column 0. For e[i] = b[i] ^ (~b[i+1] & b[i+2]), e[i+1]
++ * agrees with b[i+1] wherever b[i+2] is one. Each next chi output
++ * can therefore use the preceding result before iota.
++ *
++ * The five rows give a parity for each finished column. Column zero
++ * includes iota. Each available pair of neighboring parities gives the
++ * next theta correction for the column between them. The intermediate
++ * bank stores theta-adjusted lanes for the following round. The next
++ * rho rotates these words in place. Round 23 returns ordinary lanes.
++ *
++ * Scratch bank P occupies words 100..149, bank Q occupies 0..49, and
++ * parity scratch occupies 70..79. Even rounds read P and odd rounds
++ * read Q after initialization. The scalar and paired pointer views
++ * refer to the same objects. All round indices and shifts are fixed.
++ */
++
++/* Second-round chi operands of one pair of ExpandA states: lane i of the
++ * state after theta and rho of round 1, true and with the standard rho
++ * offset n (0 <= n <= 63; the right shift count is reduced modulo 64, so
++ * n = 0 is the identity). */
++#define MLD_X2_R1(v,n) (((v) << (n)) | ((v) >> ((64 - (n)) & 63)))
++static MLD_NOINLINE void mld_x2_prefix_a(
++    mld_x2_state *out, const mld_x2_state *base, const mld_x2_state *delta)
++{
++  uint64_t e[50], c[10], d[10], b[10];
++  unsigned j;
++  for (j = 0; j < 2; j++)
++  {
++#define MLD_X2_B(x,i) b[2 * (x) + j] = base->l[2 * (i) + j]
++#define MLD_X2_V(x,i) MLD_X2_B(x,i) ^ delta->l[2 * (i) + j]
++#define MLD_X2_CHI(x,y,z,i) \
++    e[2 * (i) + j] = b[2 * (x) + j] ^ (b[2 * (y) + j] & ~b[2 * (z) + j])
++    /* The two base states agree before adding the column delta. Slot
++     * zero holds that common B0 and slot one its chi and iota result.
++     * The change to chi lane zero is exactly delta[0 or 1] because
++     * its two mask operands B1 and B2 are shared by all bases. */
++    b[j] = base->l[0] ^ delta->l[j];
++    MLD_X2_B(1,6);
++    MLD_X2_B(2,12);
++    MLD_X2_V(3,18);
++    MLD_X2_B(4,24);
++    e[j] = base->l[1] ^ delta->l[j];
++    MLD_X2_CHI(1,2,3,1);
++    MLD_X2_CHI(2,3,4,2);
++    MLD_X2_CHI(3,4,0,3);
++    MLD_X2_CHI(4,0,1,4);
++    MLD_X2_V(0,3);
++    MLD_X2_B(1,9);
++    MLD_X2_V(2,10);
++    MLD_X2_B(3,16);
++    MLD_X2_B(4,22);
++    MLD_X2_CHI(0,1,2,5);
++    MLD_X2_CHI(1,2,3,6);
++    MLD_X2_CHI(2,3,4,7);
++    MLD_X2_CHI(3,4,0,8);
++    MLD_X2_CHI(4,0,1,9);
++    MLD_X2_B(0,1);
++    MLD_X2_B(1,7);
++    MLD_X2_V(2,13);
++    MLD_X2_B(3,19);
++    MLD_X2_V(4,20);
++    MLD_X2_CHI(0,1,2,10);
++    MLD_X2_CHI(1,2,3,11);
++    MLD_X2_CHI(2,3,4,12);
++    MLD_X2_CHI(3,4,0,13);
++    MLD_X2_CHI(4,0,1,14);
++    MLD_X2_V(0,4);
++    MLD_X2_V(1,5);
++    MLD_X2_B(2,11);
++    MLD_X2_B(3,17);
++    MLD_X2_V(4,23);
++    MLD_X2_CHI(0,1,2,15);
++    MLD_X2_CHI(1,2,3,16);
++    MLD_X2_CHI(2,3,4,17);
++    MLD_X2_CHI(3,4,0,18);
++    MLD_X2_CHI(4,0,1,19);
++    MLD_X2_B(0,2);
++    MLD_X2_V(1,8);
++    MLD_X2_B(2,14);
++    MLD_X2_V(3,15);
++    MLD_X2_B(4,21);
++    MLD_X2_CHI(0,1,2,20);
++    MLD_X2_CHI(1,2,3,21);
++    MLD_X2_CHI(2,3,4,22);
++    MLD_X2_CHI(3,4,0,23);
++    MLD_X2_CHI(4,0,1,24);
++#undef MLD_X2_CHI
++#undef MLD_X2_B
++#undef MLD_X2_V
++  }
++  for (j = 0; j < 2; j++)
++  {
++    /* The e words are complemented round-0 outputs, so each parity c is
++     * complemented and c ^ ROL(c,1) is the true theta delta. Storing its
++     * complement makes e ^ d the true lane. */
++#define MLD_X2_C(x) \
++    c[2*(x)+j] = e[2*(x)+j] ^ e[2*(x)+10+j] ^ e[2*(x)+20+j] ^ \
++                 e[2*(x)+30+j] ^ e[2*(x)+40+j]
++#define MLD_X2_D(x,p,n) d[2*(x)+j] = ~(c[2*(p)+j] ^ MLD_X2_R1(c[2*(n)+j],1))
++    MLD_X2_C(0); MLD_X2_C(1); MLD_X2_C(2); MLD_X2_C(3); MLD_X2_C(4);
++    MLD_X2_D(0,4,1); MLD_X2_D(1,0,2); MLD_X2_D(2,1,3);
++    MLD_X2_D(3,2,4); MLD_X2_D(4,3,0);
++#undef MLD_X2_C
++#undef MLD_X2_D
++#define MLD_X2_L(i,x,n) \
++    out->l[2*(i)+j] = MLD_X2_R1((e[2*(i)+j] ^ d[2*(x)+j]),n)
++    MLD_X2_L(0,0,0);
++    MLD_X2_L(1,1,1);
++    MLD_X2_L(2,2,62);
++    MLD_X2_L(3,3,28);
++    MLD_X2_L(4,4,27);
++    MLD_X2_L(5,0,36);
++    MLD_X2_L(6,1,44);
++    MLD_X2_L(7,2,6);
++    MLD_X2_L(8,3,55);
++    MLD_X2_L(9,4,20);
++    MLD_X2_L(10,0,3);
++    MLD_X2_L(11,1,10);
++    MLD_X2_L(12,2,43);
++    MLD_X2_L(13,3,25);
++    MLD_X2_L(14,4,39);
++    MLD_X2_L(15,0,41);
++    MLD_X2_L(16,1,45);
++    MLD_X2_L(17,2,15);
++    MLD_X2_L(18,3,21);
++    MLD_X2_L(19,4,8);
++    MLD_X2_L(20,0,18);
++    MLD_X2_L(21,1,2);
++    MLD_X2_L(22,2,61);
++    MLD_X2_L(23,3,56);
++    MLD_X2_L(24,4,14);
++#undef MLD_X2_L
++  }
++}
++#undef MLD_X2_R1
++
++/* 1 <= n <= 63: both shift counts are in range and the two parts have
++ * disjoint bits, so this is the exact rotation of a uint64_t. */
++#define MLD_M_ROL(v, n) (((v) << (n)) ^ ((v) >> (64 - (n))))
++#define MLD_M_DECLS \
++  uint64_t c0_0, c0_1, c1_0, c1_1, c2_0, c2_1, c3_0, c3_1, c4_0, c4_1, \
++      d0, d1; \
++  int64_t t0, t1;
++/* XOR row three in native 32-bit pieces between the 64-bit XORs.
++ * Each pair of words has the same 16 bytes in either union view. */
++typedef union
++{
++  uint64_t word[2];
++  uint32_t half[4];
++} mld_x2_pair;
++#define MLD_M_PAR(R, x) do { \
++  mld_x2_pair sum, row; \
++  sum.word[0] = (uint64_t)(R##S(Rp, 2*x) ^ R##S(Rp, 2*x+10) ^ R##S(Rp, 2*x+20)); \
++  sum.word[1] = (uint64_t)(R##S(Rp, 2*x+1) ^ R##S(Rp, 2*x+11) ^ R##S(Rp, 2*x+21)); \
++  memcpy(row.word, &R(Rq, 2*x+30), sizeof(row.word)); \
++  for (unsigned k = 0; k < 4; k++) sum.half[k] ^= row.half[k]; \
++  c##x##_0 = sum.word[0] ^ R(Rb, 2*x+40); \
++  c##x##_1 = sum.word[1] ^ R(Rb, 2*x+41); \
++} while (0);
++#define MLD_M_SAVE(x) \
++  MLD_M_C(Ww, 2*x) = c##x##_0; MLD_M_C(Ww, 2*x+1) = c##x##_1;
++#define MLD_M_PARITIES(R) \
++  MLD_M_PAR(R, 0) MLD_M_PAR(R, 1) MLD_M_PAR(R, 2) MLD_M_PAR(R, 3) MLD_M_PAR(R, 4) \
++  MLD_M_SAVE(0) MLD_M_SAVE(1) MLD_M_SAVE(2) MLD_M_SAVE(3) MLD_M_SAVE(4)
++/* D of the column whose neighbours are p (left) and q (right). */
++#define MLD_M_D(p, q) \
++  d0 = MLD_M_C(Wa, 2*p) ^ MLD_M_ROL(MLD_M_C(Wc, 2*q), 1); \
++  d1 = MLD_M_C(Wb, 2*p+1) ^ MLD_M_ROL(MLD_M_C(Wd, 2*q+1), 1);
++#define MLD_M_LANE0(R, i) \
++  R(Wa, 2*i) ^= d0; R(Wb, 2*i+1) ^= d1;
++#define MLD_M_LANE(R, i, n) \
++  MLD_M_LANE0(R, i) \
++  R(Wc, 2*i) = MLD_M_ROL(R(Wc, 2*i), n); \
++  R(Wd, 2*i+1) = MLD_M_ROL(R(Wd, 2*i+1), n);
++#define MLD_M_COLUMNS(R) \
++  MLD_M_D(4, 1) MLD_M_LANE0(R, 0) MLD_M_LANE(R, 5, 36) MLD_M_LANE(R, 10, 3) \
++  MLD_M_LANE(R, 15, 41) MLD_M_LANE(R, 20, 18) \
++  MLD_M_D(0, 2) MLD_M_LANE(R, 1, 1) MLD_M_LANE(R, 6, 44) MLD_M_LANE(R, 11, 10) \
++  MLD_M_LANE(R, 16, 45) MLD_M_LANE(R, 21, 2) \
++  MLD_M_D(1, 3) MLD_M_LANE(R, 2, 62) MLD_M_LANE(R, 7, 6) MLD_M_LANE(R, 12, 43) \
++  MLD_M_LANE(R, 17, 15) MLD_M_LANE(R, 22, 61) \
++  MLD_M_D(2, 4) MLD_M_LANE(R, 3, 28) MLD_M_LANE(R, 8, 55) MLD_M_LANE(R, 13, 25) \
++  MLD_M_LANE(R, 18, 21) MLD_M_LANE(R, 23, 56) \
++  MLD_M_D(3, 0) MLD_M_LANE(R, 4, 27) MLD_M_LANE(R, 9, 20) MLD_M_LANE(R, 14, 39) \
++  MLD_M_LANE(R, 19, 8) MLD_M_LANE(R, 24, 14)
++/* Source lane of chi operand X in output row Y: at most 4 + 20 = 24. */
++#define MLD_M_SRC(X, Y) ((((X) + 3*(Y)) % 5) + 5*(X))
++/* Chi works on the int64_t view of the lanes. ~, & and ^ act on the
++ * two's complement representation that int64_t is required to have, so
++ * every result has the bits of the same operation on uint64_t, and the
++ * conversion to uint64_t at each store keeps them. Iota is then a xor on
++ * the converted value, outside the signed chain. */
++#define MLD_M_B(R, V, X, Y, j) R##S(V, 2*MLD_M_SRC(X, Y) + j)
++#define MLD_M_CHI1(R, Y, a, b, c) \
++  t0 = MLD_M_B(R, Ra, a, Y, 0) ^ (~MLD_M_B(R, Rb, b, Y, 0) & MLD_M_B(R, Rc, c, Y, 0)); \
++  t1 = MLD_M_B(R, Ra, a, Y, 1) ^ (~MLD_M_B(R, Rb, b, Y, 1) & MLD_M_B(R, Rc, c, Y, 1));
++#define MLD_M_CHI(R, Y, a, c) \
++  t0 = MLD_M_B(R, Ra, a, Y, 0) ^ (~t0 & MLD_M_B(R, Rc, c, Y, 0)); \
++  t1 = MLD_M_B(R, Ra, a, Y, 1) ^ (~t1 & MLD_M_B(R, Rc, c, Y, 1));
++#define MLD_M_FIN(W, i) MLD_X2_OUT(i, (uint64_t)t0, (uint64_t)t1)
++#define MLD_M_FINI(W, i, rc) \
++  MLD_X2_OUT(i, ((uint64_t)t0 ^ rc), ((uint64_t)t1 ^ rc))
++#define MLD_M_ROW(R, S, W, Y) \
++  MLD_M_CHI1(R, Y, 4, 0, 1) S(W, 5*Y+4) \
++  MLD_M_CHI(R, Y, 3, 0) S(W, 5*Y+3) \
++  MLD_M_CHI(R, Y, 2, 4) S(W, 5*Y+2) \
++  MLD_M_CHI(R, Y, 1, 3) S(W, 5*Y+1) \
++  MLD_M_CHI(R, Y, 0, 2) S(W, 5*Y)
++#define MLD_M_ROW0(R, S, SI, W, rc) \
++  MLD_M_CHI1(R, 0, 4, 0, 1) S(W, 4) \
++  MLD_M_CHI(R, 0, 3, 0) S(W, 3) \
++  MLD_M_CHI(R, 0, 2, 4) S(W, 2) \
++  MLD_M_CHI(R, 0, 1, 3) S(W, 1) \
++  MLD_M_CHI(R, 0, 0, 2) SI(W, 0, rc)
++/* Lanes 10..13 only: start the chain at e[3] = b[3] ^ (~b[4] & b[0]).
++ * b[4] is not a base operand here, so it is loaded through Ra: Rb keeps
++ * its one pattern of loads (operand 0 of each row). */
++#define MLD_M_ROW2_14(R, S, W) \
++  t0 = MLD_M_B(R, Ra, 3, 2, 0) ^ (~MLD_M_B(R, Ra, 4, 2, 0) & MLD_M_B(R, Rc, 0, 2, 0)); \
++  t1 = MLD_M_B(R, Ra, 3, 2, 1) ^ (~MLD_M_B(R, Ra, 4, 2, 1) & MLD_M_B(R, Rc, 0, 2, 1)); \
++  S(W, 13) \
++  MLD_M_CHI(R, 2, 2, 4) S(W, 12) \
++  MLD_M_CHI(R, 2, 1, 3) S(W, 11) \
++  MLD_M_CHI(R, 2, 0, 2) S(W, 10)
++#define MLD_M_ROWS(R, S, SI, W, rc) \
++  MLD_M_ROW0(R, S, SI, W, rc) MLD_M_ROW(R, S, W, 1) MLD_M_ROW(R, S, W, 2) \
++  MLD_M_ROW(R, S, W, 3) MLD_M_ROW(R, S, W, 4)
++/* Each bank between rounds holds the preceding chi/iota output with the
++ * following theta already applied. Process chi in descending columns:
++ * e[x+1,y] differs from b[x+1,y] only in bits for which b[x+2,y] is zero.
++ * It can therefore replace b[x+1,y] inside (~b[x+1,y] & b[x+2,y]).
++ * After finishing column x, its parity and each eligible neighboring
++ * parity are available. Apply the next theta before releasing five lane
++ * pairs. Store column 4 early to limit the number of live pairs. */
++#define MLD_M_E(x,y,j) e[x][y].word[j]
++/* Alternate the two 64-bit words and four 32-bit halves of a pair.
++ * XOR works bitwise in either representation and commutes with the
++ * native byte order. This lets the compiler accumulate a column in
++ * one register without two partial sums. */
++#define MLD_M_COLPAR(x) do { \
++  mld_x2_pair v = e[x][0]; \
++  for (unsigned j = 0; j < 2; j++) v.word[j] ^= e[x][1].word[j]; \
++  for (unsigned j = 0; j < 4; j++) v.half[j] ^= e[x][2].half[j]; \
++  for (unsigned j = 0; j < 2; j++) v.word[j] ^= e[x][3].word[j]; \
++  for (unsigned j = 0; j < 4; j++) v.half[j] ^= e[x][4].half[j]; \
++  c[x] = v; \
++} while (0);
++#define MLD_M_CHIB(R,v,x,y,j) ((uint64_t)MLD_M_B(R,v,x,y,j))
++#define MLD_M_FIRST_E(R,y,j) (MLD_M_CHIB(R,Ra,4,y,j) ^ (~MLD_M_CHIB(R,Rb,0,y,j) & MLD_M_CHIB(R,Rc,1,y,j)))
++#define MLD_M_NEXT_E(R,x,y,j) (MLD_M_CHIB(R,Ra,x,y,j) ^ (~MLD_M_E(x+1,y,j) & MLD_M_CHIB(R,Rc,((x)+2)%5,y,j)))
++#define MLD_M_START_PAIR(R,W,y) do { \
++  MLD_M_E(4,y,0) = MLD_M_FIRST_E(R,y,0); MLD_M_E(4,y,1) = MLD_M_FIRST_E(R,y,1); \
++  W(Ww,10*(y)+8) = MLD_M_E(4,y,0); W(Ww,10*(y)+9) = MLD_M_E(4,y,1); \
++} while (0);
++#define MLD_M_NEXT_PAIR(R,x,y) \
++  MLD_M_E(x,y,0) = MLD_M_NEXT_E(R,x,y,0); MLD_M_E(x,y,1) = MLD_M_NEXT_E(R,x,y,1);
++#define MLD_M_MAKECOL(R,x) \
++  MLD_M_NEXT_PAIR(R,x,0) MLD_M_NEXT_PAIR(R,x,1) MLD_M_NEXT_PAIR(R,x,2) \
++  MLD_M_NEXT_PAIR(R,x,3) MLD_M_NEXT_PAIR(R,x,4) MLD_M_COLPAR(x)
++#define MLD_M_PAIR_D(x,j) (c[((x)+4)%5].word[j] ^ MLD_M_ROL(c[((x)+1)%5].word[j],1))
++#define MLD_M_DELTA(x) d.word[0] = MLD_M_PAIR_D(x,0); d.word[1] = MLD_M_PAIR_D(x,1);
++#define MLD_M_APPLY(W,x,y) do { \
++  W(Ww,10*(y)+2*(x)) = MLD_M_E(x,y,0) ^ d.word[0]; \
++  W(Ww,10*(y)+2*(x)+1) = MLD_M_E(x,y,1) ^ d.word[1]; \
++} while (0);
++#define MLD_M_APPLYCOL(W,x) \
++  MLD_M_DELTA(x) MLD_M_APPLY(W,x,0) MLD_M_APPLY(W,x,1) \
++  MLD_M_APPLY(W,x,2) MLD_M_APPLY(W,x,3) MLD_M_APPLY(W,x,4)
++#define MLD_M_APPLY4(W,y) do { \
++  W(Wa,10*(y)+8) ^= d.word[0]; W(Wb,10*(y)+9) ^= d.word[1]; \
++} while (0);
++/* The round constant is XORed in the same native-order 32-bit pieces
++ * in both operands. Delta 4 is saved in two parity scratch words and
++ * read as two scalar words for the column that was written early. */
++#define MLD_M_PIPE(R,W,rc) do { \
++  mld_x2_pair c[5], e[5][5], d; \
++  MLD_M_START_PAIR(R,W,0) MLD_M_START_PAIR(R,W,1) \
++  MLD_M_START_PAIR(R,W,2) MLD_M_START_PAIR(R,W,3) \
++  MLD_M_START_PAIR(R,W,4) MLD_M_COLPAR(4) \
++  MLD_M_MAKECOL(R,3) MLD_M_MAKECOL(R,2) MLD_M_APPLYCOL(W,3) \
++  MLD_M_MAKECOL(R,1) MLD_M_APPLYCOL(W,2) \
++  MLD_M_NEXT_PAIR(R,0,0) \
++  { const mld_x2_pair mask = {{rc,rc}}; for (unsigned h=0; h<4; h++) e[0][0].half[h] ^= mask.half[h]; } \
++  MLD_M_NEXT_PAIR(R,0,1) MLD_M_NEXT_PAIR(R,0,2) MLD_M_NEXT_PAIR(R,0,3) MLD_M_NEXT_PAIR(R,0,4) \
++  MLD_M_COLPAR(0) MLD_M_APPLYCOL(W,1) \
++  MLD_M_DELTA(4) MLD_M_C(Ww,0) = d.word[0]; MLD_M_C(Ww,1) = d.word[1]; \
++  d.word[0] = MLD_M_C(Wa,0); d.word[1] = MLD_M_C(Wb,1); \
++  MLD_M_APPLY4(W,0) MLD_M_APPLY4(W,1) MLD_M_APPLY4(W,2) \
++  MLD_M_APPLY4(W,3) MLD_M_APPLY4(W,4) MLD_M_APPLYCOL(W,0) \
++} while (0);
++
++#define MLD_M_RHO_PAIR(R,i,n) \
++  R(Wc,2*(i)) = MLD_M_ROL(R(Wc,2*(i)),n); R(Wd,2*(i)+1) = MLD_M_ROL(R(Wd,2*(i)+1),n);
++#define MLD_M_RHO(R) \
++  MLD_M_RHO_PAIR(R,1,1) MLD_M_RHO_PAIR(R,2,62) MLD_M_RHO_PAIR(R,3,28) \
++  MLD_M_RHO_PAIR(R,4,27) MLD_M_RHO_PAIR(R,5,36) MLD_M_RHO_PAIR(R,6,44) \
++  MLD_M_RHO_PAIR(R,7,6) MLD_M_RHO_PAIR(R,8,55) MLD_M_RHO_PAIR(R,9,20) \
++  MLD_M_RHO_PAIR(R,10,3) MLD_M_RHO_PAIR(R,11,10) MLD_M_RHO_PAIR(R,12,43) \
++  MLD_M_RHO_PAIR(R,13,25) MLD_M_RHO_PAIR(R,14,39) MLD_M_RHO_PAIR(R,15,41) \
++  MLD_M_RHO_PAIR(R,16,45) MLD_M_RHO_PAIR(R,17,15) MLD_M_RHO_PAIR(R,18,21) \
++  MLD_M_RHO_PAIR(R,19,8) MLD_M_RHO_PAIR(R,20,18) MLD_M_RHO_PAIR(R,21,2) \
++  MLD_M_RHO_PAIR(R,22,61) MLD_M_RHO_PAIR(R,23,56) MLD_M_RHO_PAIR(R,24,14)
++#define MLD_M_RHO14(R) \
++  MLD_M_RHO_PAIR(R,10,3) MLD_M_RHO_PAIR(R,20,18) MLD_M_RHO_PAIR(R,1,1) \
++  MLD_M_RHO_PAIR(R,6,44) MLD_M_RHO_PAIR(R,16,45) MLD_M_RHO_PAIR(R,7,6) \
++  MLD_M_RHO_PAIR(R,12,43) MLD_M_RHO_PAIR(R,22,61) MLD_M_RHO_PAIR(R,3,28) \
++  MLD_M_RHO_PAIR(R,13,25) MLD_M_RHO_PAIR(R,18,21) MLD_M_RHO_PAIR(R,9,20) \
++  MLD_M_RHO_PAIR(R,19,8) MLD_M_RHO_PAIR(R,24,14)
++/* Rounds 2..22: bank P is read by the even rounds. */
++#define MLD_M_EVEN(rc) MLD_M_RHO(MLD_M_P) MLD_M_PIPE(MLD_M_P, MLD_M_Q, UINT64_C(rc))
++#define MLD_M_ODD(rc) MLD_M_RHO(MLD_M_Q) MLD_M_PIPE(MLD_M_Q, MLD_M_P, UINT64_C(rc))
++#define MLD_M_ROUNDS_2_22 \
++  MLD_M_EVEN(0x800000000000808a) MLD_M_ODD(0x8000000080008000) \
++  MLD_M_EVEN(0x000000000000808b) MLD_M_ODD(0x0000000080000001) \
++  MLD_M_EVEN(0x8000000080008081) MLD_M_ODD(0x8000000000008009) \
++  MLD_M_EVEN(0x000000000000008a) MLD_M_ODD(0x0000000000000088) \
++  MLD_M_EVEN(0x0000000080008009) MLD_M_ODD(0x000000008000000a) \
++  MLD_M_EVEN(0x000000008000808b) MLD_M_ODD(0x800000000000008b) \
++  MLD_M_EVEN(0x8000000000008089) MLD_M_ODD(0x8000000000008003) \
++  MLD_M_EVEN(0x8000000000008002) MLD_M_ODD(0x8000000000000080) \
++  MLD_M_EVEN(0x000000000000800a) MLD_M_ODD(0x800000008000000a) \
++  MLD_M_EVEN(0x8000000080008081) MLD_M_ODD(0x8000000000008080) \
++  MLD_M_EVEN(0x0000000080000001)
++/* Round 23 reads Q and hands each lane pair (t0, t1) to MLD_X2_OUT. */
++#define MLD_M_LAST \
++  MLD_M_RHO(MLD_M_Q) \
++  MLD_M_ROWS(MLD_M_Q, MLD_M_FIN, MLD_M_FINI, MLD_M_Q, \
++             UINT64_C(0x8000000080008008))
++#define MLD_M_LAST14 \
++  MLD_M_RHO14(MLD_M_Q) \
++  MLD_M_ROW0(MLD_M_Q, MLD_M_FIN, MLD_M_FINI, MLD_M_Q, \
++             UINT64_C(0x8000000080008008)) \
++  MLD_M_ROW(MLD_M_Q, MLD_M_FIN, MLD_M_Q, 1) \
++  MLD_M_ROW2_14(MLD_M_Q, MLD_M_FIN, MLD_M_Q)
++/* All views point to the same work area. Ra, Rb and Rc read chi inputs,
++ * Ww writes output pairs and parity scratch, and Wa..Wd handle scalar
++ * in-place updates. Rp and Rq are used only for the initial theta. */
++#define MLD_M_VIEWS(T) \
++  T *Ww, T *Rp, T *Ra, T *Rb, T *Rc, T *Wa, T *Wb, T *Wc, T *Wd, T *Rq
++
++/* The ExpandA entry works on one scratch object: bank Q is words 0..49,
++ * the parity slots words 70..79 and bank P words 100..149 of its 200
++ * words. The S accessors are the int64_t view of the same words. */
++#define MLD_M_P(v, k) (v)->l[100 + (k)]
++#define MLD_M_PS(v, k) (v)->s[100 + (k)]
++#define MLD_M_Q(v, k) (v)->l[k]
++#define MLD_M_QS(v, k) (v)->s[k]
++#define MLD_M_C(v, k) (v)->l[70 + (k)]
++
++/* Rounds 2 through 22 share the same scratch banks for every paired
++ * entry point, including the four consecutive matrix squeezes. */
++static MLD_NOINLINE void mld_x2_middle(
++    mld_x2_scratch *Ww, mld_x2_scratch *Ra, mld_x2_scratch *Rb, mld_x2_scratch *Rc,
++    mld_x2_scratch *Wa, mld_x2_scratch *Wb, mld_x2_scratch *Wc, mld_x2_scratch *Wd)
++{
++  MLD_M_ROUNDS_2_22
++}
++
++/* ExpandA: the prefix holds the chi operands of round 1 (source lane
++ * order). Save each lane pair for the next permutation, and emit its two
++ * SHAKE stream words. The caller allocated both streams in one flat
++ * array. */
++#define MLD_M_PFXS(v, k) v##p->s[k]
++static MLD_NOINLINE void mld_keccakf1600x2_expand(
++    mld_x2_scratch *Ww, mld_x2_scratch *Ra, mld_x2_scratch *Rb, mld_x2_scratch *Rc,
++    mld_x2_scratch *Wa, mld_x2_scratch *Wb, mld_x2_scratch *Wc, mld_x2_scratch *Wd,
++    uint64_t *dest, const mld_x2_state *Rap,
++    const mld_x2_state *Rbp, const mld_x2_state *Rcp, uint64_t *out0)
++{
++  uint64_t *const out1 = out0 + MLD_X2_BUFWORDS;
++  int64_t t0, t1;
++#define MLD_X2_OUT(lane, v0, v1)                             \
++  dest[2*(lane)] = v0;                                       \
++  dest[2*(lane)+1] = v1;                                     \
++  if ((lane) < 21)                                           \
++  {                                                          \
++    mld_x2_put64(out0+(lane), v0);                           \
++    mld_x2_put64(out1+(lane), v1);                           \
++  }
++  MLD_M_PIPE(MLD_M_PFX, MLD_M_P, UINT64_C(0x0000000000008082))
++  mld_x2_middle(Ww, Ra, Rb, Rc, Wa, Wb, Wc, Wd);
++  MLD_M_LAST
++#undef MLD_X2_OUT
++}
++#undef MLD_M_PFXS
++
++static MLD_ALWAYS_INLINE void mld_x2_first_a(mld_x2_state *s,
++                                         const mld_x2_state *prefix,
++                                         mld_x2_scratch *x, uint64_t *out0)
++{
++  mld_keccakf1600x2_expand(x, x, x, x, x, x, x, x, s->l, prefix, prefix,
++                           prefix, out0);
++}
++
++#undef MLD_M_P
++#undef MLD_M_PS
++#undef MLD_M_Q
++#undef MLD_M_QS
++#undef MLD_M_C
++
++/* Entry points on a mld_x2_work: round 0 updates the state in place,
++ * bank Q is words 0..49 of the scratch area, the parity slots its words
++ * 70..79 and bank P its words 100..149 (the gaps keep the three areas
++ * apart for the compiler's store grouping). The outputs go back to the
++ * state. */
++#define MLD_M_ST(v, k) (v)->st.l[k]
++#define MLD_M_STS(v, k) (v)->st.s[k]
++#define MLD_M_C(v, k) (v)->x.l[70 + (k)]
++#define MLD_M_P(v, k) (v)->x.l[100 + (k)]
++#define MLD_M_PS(v, k) (v)->x.s[100 + (k)]
++#define MLD_M_Q(v, k) (v)->x.l[k]
++#define MLD_M_QS(v, k) (v)->x.s[k]
++#define MLD_M_ROUND0_STATE \
++  MLD_M_PARITIES(MLD_M_ST) MLD_M_COLUMNS(MLD_M_ST) MLD_M_PIPE(MLD_M_ST, MLD_M_Q, UINT64_C(0x0000000000000001))
++
++/* Deliver the high half of each SHAKE128 rate lane as the final row is
++ * evaluated. The complete paired state stays live for subsequent blocks. */
++static MLD_NOINLINE void mld_x2_rounds_sq1(MLD_M_VIEWS(mld_x2_work),
++                                           uint64_t *out)
++{
++  MLD_M_DECLS
++#define MLD_X2_OUT(lane, v0, v1)                      \
++  MLD_M_ST(Ww, 2*(lane)) = v0;                        \
++  MLD_M_ST(Ww, 2*(lane)+1) = v1;                      \
++  if ((lane) < 21) mld_x2_put64(out+(lane), v1);
++  MLD_M_ROUND0_STATE
++  MLD_M_ODD(0x0000000000008082)
++  mld_x2_middle(&Ww->x, &Ra->x, &Rb->x, &Rc->x,
++                &Wa->x, &Wb->x, &Wc->x, &Wd->x);
++  MLD_M_LAST
++#undef MLD_X2_OUT
++}
++
++static MLD_ALWAYS_INLINE void mld_x2_next1(mld_x2_work *w, uint64_t *out)
++{
++  mld_x2_rounds_sq1(w, w, w, w, w, w, w, w, w, w, out);
++}
++
++/* Terminal high streams need 14 words: 4*168 + 14*8 covers the
++ * 784-byte input of the fast sampler. Keep the full low state. */
++static MLD_NOINLINE void mld_x2_rounds_last1(MLD_M_VIEWS(mld_x2_work),
++                                             uint64_t *out)
++{
++  MLD_M_DECLS
++#define MLD_X2_OUT(lane, v0, v1)                      \
++  MLD_M_ST(Ww, 2*(lane)) = v0;                        \
++  MLD_M_ST(Ww, 2*(lane)+1) = v1;                      \
++  if ((lane) < 14) mld_x2_put64(out+(lane), v1);
++  MLD_M_ROUND0_STATE
++  MLD_M_ODD(0x0000000000008082)
++  mld_x2_middle(&Ww->x, &Ra->x, &Rb->x, &Rc->x,
++                &Wa->x, &Wb->x, &Wc->x, &Wd->x);
++  MLD_M_LAST
++#undef MLD_X2_OUT
++}
++
++static MLD_ALWAYS_INLINE void mld_x2_last1(mld_x2_work *w, uint64_t *out)
++{
++  mld_x2_rounds_last1(w, w, w, w, w, w, w, w, w, w, out);
++}
++
++/* Both fifth-block prefixes: fourteen lane pairs to the two streams (and
++ * to the state of the work area, which pairs the two words of each store).
++ * The caller saves the fourth-block capacity for scalar replay. */
++static MLD_NOINLINE void mld_x2_rounds_last_a(MLD_M_VIEWS(mld_x2_work),
++                                              uint64_t *out)
++{
++  MLD_M_DECLS
++#define MLD_X2_OUT(lane, v0, v1)                      \
++  MLD_M_ST(Ww, 2*(lane)) = v0;                        \
++  MLD_M_ST(Ww, 2*(lane)+1) = v1;                      \
++  mld_x2_put64(out+(lane), v0);                       \
++  mld_x2_put64(out+MLD_X2_BUFWORDS+(lane), v1);
++  MLD_M_ROUND0_STATE
++  MLD_M_ODD(0x0000000000008082)
++  mld_x2_middle(&Ww->x, &Ra->x, &Rb->x, &Rc->x,
++                &Wa->x, &Wb->x, &Wc->x, &Wd->x);
++  MLD_M_LAST14
++#undef MLD_X2_OUT
++}
++
++/* The fourth block already contains the first 21 lanes of each state.
++ * Save the other four pairs above bank P before updating the state. */
++static void mld_x2_last_a(mld_x2_work *w, uint64_t *out)
++{
++  memcpy(w->x.l + MLD_X2_SAVED_CAP, w->st.l + 2 * 21, 8 * sizeof(uint64_t));
++  mld_x2_rounds_last_a(w, w, w, w, w, w, w, w, w, w, out);
++}
++
++/* Only the first fourteen lane pairs are produced, into Sw. */
++static MLD_NOINLINE void mld_x2_prefix_rounds(MLD_M_VIEWS(mld_x2_work),
++                                              uint64_t *Sw)
++{
++  MLD_M_DECLS
++#define MLD_X2_OUT(lane, v0, v1) \
++  Sw[2*(lane)] = v0;             \
++  Sw[2*(lane)+1] = v1;
++  MLD_M_ROUND0_STATE
++  MLD_M_ODD(0x0000000000008082)
++  mld_x2_middle(&Ww->x, &Ra->x, &Rb->x, &Rc->x,
++                &Wa->x, &Wb->x, &Wc->x, &Wd->x);
++  MLD_M_LAST14
++#undef MLD_X2_OUT
++}
++
++/* The input remains the complete pre-permutation state for a scalar
++ * continuation if needed: the rounds run on a copy. */
++static void mld_x2_fifth_a(mld_x2_state *out, const mld_x2_state *fourth)
++{
++  mld_x2_work t;
++  memcpy(&t.st, fourth, sizeof(t.st));
++  mld_x2_prefix_rounds(&t, &t, &t, &t, &t, &t, &t, &t, &t, &t, out->l);
++}
++
++/* Corresponding words of the two SHAKE streams are MLD_X2_BUFWORDS apart
++ * in one flat array. */
++static MLD_NOINLINE void mld_x2_rounds_sq2(MLD_M_VIEWS(mld_x2_work),
++                                           uint64_t *out0)
++{
++  uint64_t *const out1 = out0 + MLD_X2_BUFWORDS;
++  MLD_M_DECLS
++#define MLD_X2_OUT(lane, v0, v1)                           \
++  MLD_M_ST(Ww, 2*(lane)) = v0;                             \
++  MLD_M_ST(Ww, 2*(lane)+1) = v1;                           \
++  if ((lane) < 21)                                         \
++  {                                                        \
++    mld_x2_put64(out0+(lane), v0);                         \
++    mld_x2_put64(out1+(lane), v1);                         \
++  }
++  MLD_M_ROUND0_STATE
++  MLD_M_ODD(0x0000000000008082)
++  mld_x2_middle(&Ww->x, &Ra->x, &Rb->x, &Rc->x,
++                &Wa->x, &Wb->x, &Wc->x, &Wd->x);
++  MLD_M_LAST
++#undef MLD_X2_OUT
++}
++
++/* in is always the state of w. */
++static void mld_x2_next2(mld_x2_work *w, mld_x2_state *in, uint64_t *out0)
++{
++  (void)in;
++  mld_x2_rounds_sq2(w, w, w, w, w, w, w, w, w, w, out0);
++}
++
++/* Expand the four complete blocks for each of two matrix entries. The
++ * first block starts at the prepared chi operands of round one. The
++ * others start from the full 25-lane states stored by the previous
++ * permutation. The two streams occupy one flat array of twice
++ * MLD_X2_BUFWORDS words. out points to word one on entry. */
++#define MLD_M_PFXS(v, k) v##p->s[k]
++static MLD_NOINLINE void mld_x2_rounds_chain(MLD_M_VIEWS(mld_x2_work),
++    const mld_x2_state *Rap, const mld_x2_state *Rbp,
++    const mld_x2_state *Rcp, uint64_t *out)
++{
++  MLD_M_DECLS
++  unsigned block;
++  for (block = 0; block < 4; block++)
++  {
++    if (block == 0)
++    {
++      MLD_M_PIPE(MLD_M_PFX, MLD_M_P, UINT64_C(0x0000000000008082))
++    }
++    else
++    {
++      MLD_M_ROUND0_STATE
++      MLD_M_ODD(0x0000000000008082)
++    }
++    mld_x2_middle(&Ww->x, &Ra->x, &Rb->x, &Rc->x,
++                  &Wa->x, &Wb->x, &Wc->x, &Wd->x);
++#define MLD_X2_OUT(i, a, b) \
++    MLD_M_ST(Ww, 2*(i)) = a; MLD_M_ST(Ww, 2*(i)+1) = b; \
++    if ((i) < 21) { mld_x2_put64(out + (i), a); \
++                     mld_x2_put64(out + MLD_X2_BUFWORDS + (i), b); }
++    MLD_M_LAST
++#undef MLD_X2_OUT
++    out += 21;
++  }
++}
++#undef MLD_M_PFXS
++
++static void mld_x2_run_matrix_pair(mld_x2_work *w,
++                                   const mld_x2_state *prefix, uint64_t *out)
++{
++  mld_x2_rounds_chain(w, w, w, w, w, w, w, w, w, w, prefix, prefix, prefix, out);
++  /* The fifth block keeps the fourth capacity alive for either replay. */
++  mld_x2_last_a(w, out + 4*21);
++}
++
++#undef MLD_M_E
++#undef MLD_M_COLPAR
++#undef MLD_M_CHIB
++#undef MLD_M_FIRST_E
++#undef MLD_M_NEXT_E
++#undef MLD_M_START_PAIR
++#undef MLD_M_NEXT_PAIR
++#undef MLD_M_MAKECOL
++#undef MLD_M_PAIR_D
++#undef MLD_M_DELTA
++#undef MLD_M_APPLY
++#undef MLD_M_APPLYCOL
++#undef MLD_M_APPLY4
++#undef MLD_M_PIPE
++#undef MLD_M_RHO_PAIR
++#undef MLD_M_RHO
++#undef MLD_M_RHO14
++#undef MLD_M_ROUND0_STATE
++#undef MLD_M_ST
++#undef MLD_M_STS
++#undef MLD_M_P
++#undef MLD_M_PS
++#undef MLD_M_Q
++#undef MLD_M_QS
++#undef MLD_M_C
++#undef MLD_M_VIEWS
++#undef MLD_M_LAST14
++#undef MLD_M_LAST
++#undef MLD_M_ROUNDS_2_22
++#undef MLD_M_ODD
++#undef MLD_M_EVEN
++#undef MLD_M_ROWS
++#undef MLD_M_ROW2_14
++#undef MLD_M_ROW0
++#undef MLD_M_ROW
++#undef MLD_M_FINI
++#undef MLD_M_FIN
++#undef MLD_M_CHI
++#undef MLD_M_CHI1
++#undef MLD_M_B
++#undef MLD_M_SRC
++#undef MLD_M_COLUMNS
++#undef MLD_M_LANE
++#undef MLD_M_LANE0
++#undef MLD_M_D
++#undef MLD_M_PARITIES
++#undef MLD_M_SAVE
++#undef MLD_M_PAR
++#undef MLD_M_DECLS
++#undef MLD_M_ROL
++#endif /* !MLD_CONFIG_NO_VERIFY_API */
++
++static const uint64_t mld_KeccakF_RoundConstants[MLD_KECCAK_NROUNDS] = {
++    (uint64_t)0x0000000000000001ULL, (uint64_t)0x0000000000008082ULL,
++    (uint64_t)0x800000000000808aULL, (uint64_t)0x8000000080008000ULL,
++    (uint64_t)0x000000000000808bULL, (uint64_t)0x0000000080000001ULL,
++    (uint64_t)0x8000000080008081ULL, (uint64_t)0x8000000000008009ULL,
++    (uint64_t)0x000000000000008aULL, (uint64_t)0x0000000000000088ULL,
++    (uint64_t)0x0000000080008009ULL, (uint64_t)0x000000008000000aULL,
++    (uint64_t)0x000000008000808bULL, (uint64_t)0x800000000000008bULL,
++    (uint64_t)0x8000000000008089ULL, (uint64_t)0x8000000000008003ULL,
++    (uint64_t)0x8000000000008002ULL, (uint64_t)0x8000000000000080ULL,
++    (uint64_t)0x000000000000800aULL, (uint64_t)0x800000008000000aULL,
++    (uint64_t)0x8000000080008081ULL, (uint64_t)0x8000000000008080ULL,
++    (uint64_t)0x0000000080000001ULL, (uint64_t)0x8000000080008008ULL};
++
++/* One state, scalar code. Generated straight-line code with the same memory
++ * discipline as the paired entry points above: the lanes live in memory
++ * (the state for round 0 and for the output of the last round, the two
++ * halves of a scratch array in between), reads and writes of the same memory
++ * go through different pointer arguments, so every lane is loaded where its
++ * row needs it and stored where it is produced. The complemented lane
++ * pattern follows from chi and is specified below. */
++/* Rounds 0 and 22 store every lane rotated left by one bit.
++ * Theta, pi and chi commute with a common word rotation. The first rho
++ * adds the phase, the last rho removes it, and iota uses each constant
++ * in the output phase. The intervening round phases are given below. */
++/* The w1 chain keeps mask 0x032307c across each XOR absorption. The
++ * public encode/decode modes select fixed chi expressions for the first
++ * and last round. Theta propagates the mask by XOR of column parities;
++ * a common word rotation leaves its all-zero/all-one signs unchanged.
++ * The full API takes and returns true lanes; the digest uses true chi
++ * results from all four challenge words. */
++#define MLD_K1_EDGE_0_00_1C(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N0, N1, N4, E2; \
++  N4 = ~B4; \
++  E2 = B2 ^ (B3 | N4); \
++  (o2) = E2; \
++  (o1) = B1 ^ (E2 & B3); \
++  N1 = ~B1; \
++  (o0) = (B0 ^ (N1 & B2)) ^ (rc); \
++  (o4) = B4 ^ (B0 | N1); \
++  N0 = ~B0; \
++  (o3) = B3 ^ (B4 | N0); \
++  } while (0)
++#define MLD_K1_EDGE_0_05_1C(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N4, E3; \
++  E3 = B3 ^ (B4 | B0); \
++  (o3) = E3; \
++  (o1) = B1 ^ (B2 & B3); \
++  (o2) = B2 ^ (E3 & B4); \
++  (o0) = (B0 ^ (B1 | B2)) ^ (rc); \
++  N4 = ~B4; \
++  (o4) = N4 ^ (B0 & B1); \
++  } while (0)
++#define MLD_K1_EDGE_0_05_00(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N2, N3, E1; \
++  E1 = B1 ^ (B2 & B3); \
++  (o1) = E1; \
++  (o0) = (B0 ^ (E1 | B2)) ^ (rc); \
++  (o4) = B4 ^ (B0 & B1); \
++  N3 = ~B3; \
++  (o3) = N3 ^ (B4 | B0); \
++  N2 = ~B2; \
++  (o2) = N2 ^ (N3 & B4); \
++  } while (0)
++#define MLD_K1_EDGE_1_00_03(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N0, N3, E1; \
++  N3 = ~B3; \
++  E1 = B1 ^ (B2 | N3); \
++  (o1) = E1; \
++  N0 = ~B0; \
++  (o0) = N0 ^ (E1 & B2); \
++  (o4) = B4 ^ (N0 & B1); \
++  (o3) = N3 ^ (B4 | N0); \
++  (o2) = B2 ^ (N3 & B4); \
++  } while (0)
++#define MLD_K1_EDGE_1_0D_03(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N2, E1; \
++  N2 = ~B2; \
++  E1 = B1 ^ (N2 | B3); \
++  (o1) = E1; \
++  (o0) = B0 ^ (E1 & N2); \
++  (o4) = B4 ^ (B0 & B1); \
++  (o3) = B3 ^ (B4 | B0); \
++  (o2) = N2 ^ (B3 & B4); \
++  } while (0)
++#define MLD_K1_EDGE_1_0D_00(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N2, N3, E1; \
++  N3 = ~B3; \
++  E1 = B1 ^ (B2 & N3); \
++  (o1) = E1; \
++  (o0) = B0 ^ (E1 | B2); \
++  (o4) = B4 ^ (B0 & B1); \
++  (o3) = B3 ^ (B4 | B0); \
++  N2 = ~B2; \
++  (o2) = N2 ^ (B3 & B4); \
++  } while (0)
++#define MLD_K1_EDGE_2_00_0C(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N0, N2, E3; \
++  N0 = ~B0; \
++  E3 = B3 ^ (B4 | N0); \
++  (o3) = E3; \
++  N2 = ~B2; \
++  (o1) = B1 ^ (N2 & B3); \
++  (o2) = N2 ^ (E3 & B4); \
++  (o0) = N0 ^ (B1 | N2); \
++  (o4) = B4 ^ (N0 & B1); \
++  } while (0)
++#define MLD_K1_EDGE_2_05_0C(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t E3; \
++  E3 = B3 ^ (B4 | B0); \
++  (o3) = E3; \
++  (o1) = B1 ^ (B2 & B3); \
++  (o2) = B2 ^ (E3 & B4); \
++  (o0) = B0 ^ (B1 | B2); \
++  (o4) = B4 ^ (B0 & B1); \
++  } while (0)
++#define MLD_K1_EDGE_2_05_00(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N2, N3, E1; \
++  E1 = B1 ^ (B2 & B3); \
++  (o1) = E1; \
++  (o0) = B0 ^ (E1 | B2); \
++  (o4) = B4 ^ (B0 & B1); \
++  N3 = ~B3; \
++  (o3) = N3 ^ (B4 | B0); \
++  N2 = ~B2; \
++  (o2) = N2 ^ (N3 & B4); \
++  } while (0)
++#define MLD_K1_EDGE_4_00_03(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N0, N3, E1; \
++  N3 = ~B3; \
++  E1 = B1 ^ (B2 | N3); \
++  (o1) = E1; \
++  N0 = ~B0; \
++  (o0) = N0 ^ (E1 & B2); \
++  (o4) = B4 ^ (N0 & B1); \
++  (o3) = N3 ^ (B4 | N0); \
++  (o2) = B2 ^ (N3 & B4); \
++  } while (0)
++#define MLD_K1_EDGE_4_09_03(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t E1; \
++  E1 = B1 ^ (B2 | B3); \
++  (o1) = E1; \
++  (o0) = B0 ^ (E1 & B2); \
++  (o4) = B4 ^ (B0 & B1); \
++  (o3) = B3 ^ (B4 | B0); \
++  (o2) = B2 ^ (B3 & B4); \
++  } while (0)
++#define MLD_K1_EDGE_4_09_00(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N0, N1, E4; \
++  E4 = B4 ^ (B0 & B1); \
++  (o4) = E4; \
++  (o2) = B2 ^ (B3 & B4); \
++  (o3) = B3 ^ (E4 | B0); \
++  N1 = ~B1; \
++  (o1) = N1 ^ (B2 | B3); \
++  N0 = ~B0; \
++  (o0) = N0 ^ (N1 & B2); \
++  } while (0)
++#define MLD_K1_EDGE_3_00_04(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N1, N4, E2; \
++  N4 = ~B4; \
++  E2 = B2 ^ (B3 | N4); \
++  (o2) = E2; \
++  (o1) = B1 ^ (E2 & B3); \
++  N1 = ~B1; \
++  (o0) = B0 ^ (N1 & B2); \
++  (o4) = N4 ^ (B0 | N1); \
++  (o3) = B3 ^ (N4 & B0); \
++  } while (0)
++#define MLD_K1_EDGE_3_0D_04(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N3, E4; \
++  E4 = B4 ^ (B0 & B1); \
++  (o4) = E4; \
++  (o2) = B2 ^ (B3 & B4); \
++  (o3) = B3 ^ (E4 | B0); \
++  N3 = ~B3; \
++  (o1) = B1 ^ (B2 & N3); \
++  (o0) = B0 ^ (B1 | B2); \
++  } while (0)
++#define MLD_K1_EDGE_3_0D_00(o0, o1, o2, o3, o4, rc) do { \
++  uint64_t N2, N3, E1; \
++  N3 = ~B3; \
++  E1 = B1 ^ (B2 & N3); \
++  (o1) = E1; \
++  (o0) = B0 ^ (E1 | B2); \
++  (o4) = B4 ^ (B0 & B1); \
++  (o3) = B3 ^ (B4 | B0); \
++  N2 = ~B2; \
++  (o2) = N2 ^ (B3 & B4); \
++  } while (0)
++static MLD_ALWAYS_INLINE int mld_keccakf1600_rounds(
++    uint64_t *Sw,
++    uint64_t *Sr,
++    uint64_t *Xw,
++    uint64_t *Xr,
++    int encode, int decode, const uint8_t *expected)
++{
++  uint64_t C0, C1, C2, C3, C4, D0, D1, D2, D3,
++      D4, B0, B1, B2, B3, B4, H12a, H12b, H18a, H18b, H22a, H22b, H23a, H23b, H24a, H24b;
++  C1 = Sr[1] ^ Sr[16] ^ Sr[21] ^ Sr[6] ^ Sr[11];
++  C4 = Sr[4] ^ Sr[19] ^ Sr[24] ^ Sr[9] ^ Sr[14];
++  C3 = Sr[3] ^ Sr[18] ^ Sr[23] ^ Sr[8] ^ Sr[13];
++  C2 = Sr[2] ^ Sr[17] ^ Sr[22] ^ Sr[7] ^ Sr[12];
++  C0 = Sr[0] ^ Sr[15] ^ Sr[20] ^ Sr[5] ^ Sr[10];
++  D1 = C0 ^ ((C2 << 1) ^ (C2 >> 63));
++  D4 = C3 ^ ((C0 << 1) ^ (C0 >> 63));
++  D2 = C1 ^ ((C3 << 1) ^ (C3 >> 63));
++  D0 = C4 ^ ((C1 << 1) ^ (C1 >> 63));
++  D3 = C2 ^ ((C4 << 1) ^ (C4 >> 63));
++  B0 = (((Sr[0] ^ D0) << 1) ^ ((Sr[0] ^ D0) >> 63));
++  B1 = (((Sr[6] ^ D1) << 45) ^ ((Sr[6] ^ D1) >> 19));
++  B4 = (((Sr[24] ^ D4) << 15) ^ ((Sr[24] ^ D4) >> 49));
++  B3 = (((Sr[18] ^ D3) << 22) ^ ((Sr[18] ^ D3) >> 42));
++  B2 = (((Sr[12] ^ D2) << 44) ^ ((Sr[12] ^ D2) >> 20));
++  if (encode)
++  {
++    MLD_K1_EDGE_0_00_1C(Xw[0], Xw[1], Xw[2], Xw[3], Xw[4], 0x0000000000000002ULL);
++  }
++  else
++  {
++    MLD_K1_EDGE_0_05_1C(Xw[0], Xw[1], Xw[2], Xw[3], Xw[4], 0x0000000000000002ULL);
++  }
++  B0 = (((Sr[3] ^ D3) << 29) ^ ((Sr[3] ^ D3) >> 35));
++  B1 = (((Sr[9] ^ D4) << 21) ^ ((Sr[9] ^ D4) >> 43));
++  B2 = (((Sr[10] ^ D0) << 4) ^ ((Sr[10] ^ D0) >> 60));
++  B3 = (((Sr[16] ^ D1) << 46) ^ ((Sr[16] ^ D1) >> 18));
++  B4 = (((Sr[22] ^ D2) << 62) ^ ((Sr[22] ^ D2) >> 2));
++  if (encode)
++  {
++    MLD_K1_EDGE_1_00_03(Xw[5], Xw[6], Xw[7], Xw[8], Xw[9], 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_1_0D_03(Xw[5], Xw[6], Xw[7], Xw[8], Xw[9], 0);
++  }
++  B0 = (((Sr[1] ^ D1) << 2) ^ ((Sr[1] ^ D1) >> 62));
++  B1 = (((Sr[7] ^ D2) << 7) ^ ((Sr[7] ^ D2) >> 57));
++  B2 = (((Sr[13] ^ D3) << 26) ^ ((Sr[13] ^ D3) >> 38));
++  B3 = (((Sr[19] ^ D4) << 9) ^ ((Sr[19] ^ D4) >> 55));
++  B4 = (((Sr[20] ^ D0) << 19) ^ ((Sr[20] ^ D0) >> 45));
++  if (encode)
++  {
++    MLD_K1_EDGE_2_00_0C(Xw[10], Xw[11], H12a, Xw[13], Xw[14], 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_2_05_0C(Xw[10], Xw[11], H12a, Xw[13], Xw[14], 0);
++  }
++  B4 = (((Sr[21] ^ D1) << 3) ^ ((Sr[21] ^ D1) >> 61));
++  B3 = (((Sr[15] ^ D0) << 42) ^ ((Sr[15] ^ D0) >> 22));
++  B0 = (((Sr[2] ^ D2) << 63) ^ ((Sr[2] ^ D2) >> 1));
++  B1 = (((Sr[8] ^ D3) << 56) ^ ((Sr[8] ^ D3) >> 8));
++  B2 = (((Sr[14] ^ D4) << 40) ^ ((Sr[14] ^ D4) >> 24));
++  if (encode)
++  {
++    MLD_K1_EDGE_4_00_03(Xw[20], Xw[21], H22a, H23a, H24a, 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_4_09_03(Xw[20], Xw[21], H22a, H23a, H24a, 0);
++  }
++  B3 = (((Sr[17] ^ D2) << 16) ^ ((Sr[17] ^ D2) >> 48));
++  B1 = (((Sr[5] ^ D0) << 37) ^ ((Sr[5] ^ D0) >> 27));
++  B2 = (((Sr[11] ^ D1) << 11) ^ ((Sr[11] ^ D1) >> 53));
++  B4 = (((Sr[23] ^ D3) << 57) ^ ((Sr[23] ^ D3) >> 7));
++  B0 = (((Sr[4] ^ D4) << 28) ^ ((Sr[4] ^ D4) >> 36));
++  if (encode)
++  {
++    MLD_K1_EDGE_3_00_04(Xw[15], Xw[16], Xw[17], H18a, Xw[19], 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_3_0D_04(Xw[15], Xw[16], Xw[17], H18a, Xw[19], 0);
++  }
++/* In scalar rounds 1..22 lane x+5*y is complemented when bit x+5*y
++ * of 0x032307c is set. Theta propagates those fixed lane signs via its
++ * column parities, and rho/pi move the resulting signs. For raw chi
++ * e[x+1] equals b[x+1] wherever b[x+2] is one, so an already computed
++ * e[x+1] may replace b[x+1] in (~b[x+1] & b[x+2]). Any reused lane zero
++ * precedes iota. Round 23 consumes the even-round sign pattern directly.
++ * The scratch bases are 0 and 25, so every indexed word is in 0..49. */
++/* Every middle-round lane has the same bit orientation. A rho shift of
++ * n becomes (n+advance) mod 64 and iota rotates by the resulting phase.
++ * Both unsigned shift counts are in 0..63. Zero rotation is identity. */
++#define MLD_K1_ROT(v,n,d) (((n)+(d))%64 == 0 ? (v) : \
++    (((v) << (((n)+(d))%64)) | ((v) >> ((64-(((n)+(d))%64))%64))))
++#define MLD_K1_POL0(src, dst, read_suffix, write_suffix, rc, advance) do { \
++  C1 = Xr[(src) + 1] ^ Xr[(src) + 16] ^ Xr[(src) + 21] ^ Xr[(src) + 6] ^ Xr[(src) + 11]; \
++  C4 = Xr[(src) + 4] ^ Xr[(src) + 19] ^ H24 ## read_suffix ^ Xr[(src) + 9] ^ Xr[(src) + 14]; \
++  C3 = Xr[(src) + 3] ^ H18 ## read_suffix ^ H23 ## read_suffix ^ Xr[(src) + 8] ^ Xr[(src) + 13]; \
++  C2 = Xr[(src) + 2] ^ Xr[(src) + 17] ^ H22 ## read_suffix ^ Xr[(src) + 7] ^ H12 ## read_suffix; \
++  C0 = Xr[(src) + 0] ^ Xr[(src) + 15] ^ Xr[(src) + 20] ^ Xr[(src) + 5] ^ Xr[(src) + 10]; \
++  D1 = C0 ^ ((C2 << 1) ^ (C2 >> 63)); \
++  D4 = C3 ^ ((C0 << 1) ^ (C0 >> 63)); \
++  D2 = C1 ^ ((C3 << 1) ^ (C3 >> 63)); \
++  D0 = C4 ^ ((C1 << 1) ^ (C1 >> 63)); \
++  D3 = C2 ^ ((C4 << 1) ^ (C4 >> 63)); \
++  B0 = MLD_K1_ROT(Xr[(src) + 0] ^ D0, 0, advance); \
++  B1 = MLD_K1_ROT(Xr[(src) + 6] ^ D1, 44, advance); \
++  B4 = MLD_K1_ROT(H24 ## read_suffix ^ D4, 14, advance); \
++  B3 = MLD_K1_ROT(H18 ## read_suffix ^ D3, 21, advance); \
++  B2 = MLD_K1_ROT(H12 ## read_suffix ^ D2, 43, advance); \
++  { \
++    uint64_t N4, E3; \
++    E3 = B3 ^ (B4 | B0); \
++    Xw[(dst) + 3] = E3; \
++    Xw[(dst) + 1] = B1 ^ (B2 & B3); \
++    Xw[(dst) + 2] = B2 ^ (E3 & B4); \
++    Xw[(dst) + 0] = (B0 ^ (B1 | B2)) ^ (rc); \
++    N4 = ~B4; \
++    Xw[(dst) + 4] = N4 ^ (B0 & B1); \
++  } \
++  B0 = MLD_K1_ROT(Xr[(src) + 3] ^ D3, 28, advance); \
++  B1 = MLD_K1_ROT(Xr[(src) + 9] ^ D4, 20, advance); \
++  B2 = MLD_K1_ROT(Xr[(src) + 10] ^ D0, 3, advance); \
++  B3 = MLD_K1_ROT(Xr[(src) + 16] ^ D1, 45, advance); \
++  B4 = MLD_K1_ROT(H22 ## read_suffix ^ D2, 61, advance); \
++  { \
++    uint64_t N2, E1; \
++    N2 = ~B2; \
++    E1 = B1 ^ (N2 | B3); \
++    Xw[(dst) + 6] = E1; \
++    Xw[(dst) + 5] = B0 ^ (E1 & N2); \
++    Xw[(dst) + 9] = B4 ^ (B0 & B1); \
++    Xw[(dst) + 8] = B3 ^ (B4 | B0); \
++    Xw[(dst) + 7] = N2 ^ (B3 & B4); \
++  } \
++  B0 = MLD_K1_ROT(Xr[(src) + 1] ^ D1, 1, advance); \
++  B1 = MLD_K1_ROT(Xr[(src) + 7] ^ D2, 6, advance); \
++  B2 = MLD_K1_ROT(Xr[(src) + 13] ^ D3, 25, advance); \
++  B3 = MLD_K1_ROT(Xr[(src) + 19] ^ D4, 8, advance); \
++  B4 = MLD_K1_ROT(Xr[(src) + 20] ^ D0, 18, advance); \
++  { \
++    uint64_t E3; \
++    E3 = B3 ^ (B4 | B0); \
++    Xw[(dst) + 13] = E3; \
++    Xw[(dst) + 11] = B1 ^ (B2 & B3); \
++    H12 ## write_suffix = B2 ^ (E3 & B4); \
++    Xw[(dst) + 10] = B0 ^ (B1 | B2); \
++    Xw[(dst) + 14] = B4 ^ (B0 & B1); \
++  } \
++  B4 = MLD_K1_ROT(Xr[(src) + 21] ^ D1, 2, advance); \
++  B3 = MLD_K1_ROT(Xr[(src) + 15] ^ D0, 41, advance); \
++  B0 = MLD_K1_ROT(Xr[(src) + 2] ^ D2, 62, advance); \
++  B1 = MLD_K1_ROT(Xr[(src) + 8] ^ D3, 55, advance); \
++  B2 = MLD_K1_ROT(Xr[(src) + 14] ^ D4, 39, advance); \
++  { \
++    uint64_t E1; \
++    E1 = B1 ^ (B2 | B3); \
++    Xw[(dst) + 21] = E1; \
++    Xw[(dst) + 20] = B0 ^ (E1 & B2); \
++    H24 ## write_suffix = B4 ^ (B0 & B1); \
++    H23 ## write_suffix = B3 ^ (B4 | B0); \
++    H22 ## write_suffix = B2 ^ (B3 & B4); \
++  } \
++  B3 = MLD_K1_ROT(Xr[(src) + 17] ^ D2, 15, advance); \
++  B1 = MLD_K1_ROT(Xr[(src) + 5] ^ D0, 36, advance); \
++  B2 = MLD_K1_ROT(Xr[(src) + 11] ^ D1, 10, advance); \
++  B4 = MLD_K1_ROT(H23 ## read_suffix ^ D3, 56, advance); \
++  B0 = MLD_K1_ROT(Xr[(src) + 4] ^ D4, 27, advance); \
++  { \
++    uint64_t N3, E1; \
++    N3 = ~B3; \
++    E1 = B1 ^ (B2 & N3); \
++    Xw[(dst) + 16] = E1; \
++    Xw[(dst) + 15] = B0 ^ (E1 | B2); \
++    Xw[(dst) + 19] = B4 ^ (B0 & B1); \
++    H18 ## write_suffix = B3 ^ (B4 | B0); \
++    Xw[(dst) + 17] = B2 ^ (B3 & B4); \
++  } \
++  } while (0)
++  MLD_K1_POL0(0, 25, a, b, 0x0000000000010104ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000000010115ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000100010001ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000000010116ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000100000002ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000100010103ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000000010013ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000000000114ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000000000110ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000100010012ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000040000005ULL, 62);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000100010116ULL, 2);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000000000117ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000000010113ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000000010007ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000000010005ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000000000101ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000000010014ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000100000015ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000100010103ULL, 0);
++  MLD_K1_POL0(0, 25, a, b, 0x0000000000010101ULL, 0);
++  MLD_K1_POL0(25, 0, b, a, 0x0000000100000002ULL, 0);
++#undef MLD_K1_ROT
++#undef MLD_K1_POL0
++  C1 = Xr[1] ^ Xr[16] ^ Xr[21] ^ Xr[6] ^ Xr[11];
++  C4 = Xr[4] ^ Xr[19] ^ H24a ^ Xr[9] ^ Xr[14];
++  C3 = Xr[3] ^ H18a ^ H23a ^ Xr[8] ^ Xr[13];
++  C2 = Xr[2] ^ Xr[17] ^ H22a ^ Xr[7] ^ H12a;
++  C0 = Xr[0] ^ Xr[15] ^ Xr[20] ^ Xr[5] ^ Xr[10];
++  D1 = C0 ^ ((C2 << 1) ^ (C2 >> 63));
++  D4 = C3 ^ ((C0 << 1) ^ (C0 >> 63));
++  D2 = C1 ^ ((C3 << 1) ^ (C3 >> 63));
++  D0 = C4 ^ ((C1 << 1) ^ (C1 >> 63));
++  D3 = C2 ^ ((C4 << 1) ^ (C4 >> 63));
++  B0 = (((Xr[0] ^ D0) << 63) ^ ((Xr[0] ^ D0) >> 1));
++  B1 = (((Xr[6] ^ D1) << 43) ^ ((Xr[6] ^ D1) >> 21));
++  B4 = (((H24a ^ D4) << 13) ^ ((H24a ^ D4) >> 51));
++  B3 = (((H18a ^ D3) << 20) ^ ((H18a ^ D3) >> 44));
++  B2 = (((H12a ^ D2) << 42) ^ ((H12a ^ D2) >> 22));
++  /* SHAKE256 emits exactly four 64-bit words for the challenge. */
++  if (expected != NULL)
++  {
++    uint64_t words[5], different;
++    MLD_K1_EDGE_0_05_00(words[0], words[1], words[2], words[3], words[4], 0x8000000080008008ULL);
++    different = words[0] ^ mld_load64_le(expected);
++    different |= words[1] ^ mld_load64_le(expected + 8);
++    different |= words[2] ^ mld_load64_le(expected + 16);
++    different |= words[3] ^ mld_load64_le(expected + 24);
++    return different != 0;
++  }
++  if (decode)
++  {
++    MLD_K1_EDGE_0_05_00(Sw[0], Sw[1], Sw[2], Sw[3], Sw[4], 0x8000000080008008ULL);
++  }
++  else
++  {
++    MLD_K1_EDGE_0_05_1C(Sw[0], Sw[1], Sw[2], Sw[3], Sw[4], 0x8000000080008008ULL);
++  }
++  B0 = (((Xr[3] ^ D3) << 27) ^ ((Xr[3] ^ D3) >> 37));
++  B1 = (((Xr[9] ^ D4) << 19) ^ ((Xr[9] ^ D4) >> 45));
++  B2 = (((Xr[10] ^ D0) << 2) ^ ((Xr[10] ^ D0) >> 62));
++  B3 = (((Xr[16] ^ D1) << 44) ^ ((Xr[16] ^ D1) >> 20));
++  B4 = (((H22a ^ D2) << 60) ^ ((H22a ^ D2) >> 4));
++  if (decode)
++  {
++    MLD_K1_EDGE_1_0D_00(Sw[5], Sw[6], Sw[7], Sw[8], Sw[9], 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_1_0D_03(Sw[5], Sw[6], Sw[7], Sw[8], Sw[9], 0);
++  }
++  B0 = ((Xr[1] ^ D1));
++  B1 = (((Xr[7] ^ D2) << 5) ^ ((Xr[7] ^ D2) >> 59));
++  B2 = (((Xr[13] ^ D3) << 24) ^ ((Xr[13] ^ D3) >> 40));
++  B3 = (((Xr[19] ^ D4) << 7) ^ ((Xr[19] ^ D4) >> 57));
++  B4 = (((Xr[20] ^ D0) << 17) ^ ((Xr[20] ^ D0) >> 47));
++  if (decode)
++  {
++    MLD_K1_EDGE_2_05_00(Sw[10], Sw[11], Sw[12], Sw[13], Sw[14], 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_2_05_0C(Sw[10], Sw[11], Sw[12], Sw[13], Sw[14], 0);
++  }
++  B4 = (((Xr[21] ^ D1) << 1) ^ ((Xr[21] ^ D1) >> 63));
++  B3 = (((Xr[15] ^ D0) << 40) ^ ((Xr[15] ^ D0) >> 24));
++  B0 = (((Xr[2] ^ D2) << 61) ^ ((Xr[2] ^ D2) >> 3));
++  B1 = (((Xr[8] ^ D3) << 54) ^ ((Xr[8] ^ D3) >> 10));
++  B2 = (((Xr[14] ^ D4) << 38) ^ ((Xr[14] ^ D4) >> 26));
++  if (decode)
++  {
++    MLD_K1_EDGE_4_09_00(Sw[20], Sw[21], Sw[22], Sw[23], Sw[24], 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_4_09_03(Sw[20], Sw[21], Sw[22], Sw[23], Sw[24], 0);
++  }
++  B3 = (((Xr[17] ^ D2) << 14) ^ ((Xr[17] ^ D2) >> 50));
++  B1 = (((Xr[5] ^ D0) << 35) ^ ((Xr[5] ^ D0) >> 29));
++  B2 = (((Xr[11] ^ D1) << 9) ^ ((Xr[11] ^ D1) >> 55));
++  B4 = (((H23a ^ D3) << 55) ^ ((H23a ^ D3) >> 9));
++  B0 = (((Xr[4] ^ D4) << 26) ^ ((Xr[4] ^ D4) >> 38));
++  if (decode)
++  {
++    MLD_K1_EDGE_3_0D_00(Sw[15], Sw[16], Sw[17], Sw[18], Sw[19], 0);
++  }
++  else
++  {
++    MLD_K1_EDGE_3_0D_04(Sw[15], Sw[16], Sw[17], Sw[18], Sw[19], 0);
++  }
++  return 0;
++}
++
++#undef MLD_K1_EDGE_0_00_1C
++#undef MLD_K1_EDGE_0_05_1C
++#undef MLD_K1_EDGE_0_05_00
++#undef MLD_K1_EDGE_1_00_03
++#undef MLD_K1_EDGE_1_0D_03
++#undef MLD_K1_EDGE_1_0D_00
++#undef MLD_K1_EDGE_2_00_0C
++#undef MLD_K1_EDGE_2_05_0C
++#undef MLD_K1_EDGE_2_05_00
++#undef MLD_K1_EDGE_4_00_03
++#undef MLD_K1_EDGE_4_09_03
++#undef MLD_K1_EDGE_4_09_00
++#undef MLD_K1_EDGE_3_00_04
++#undef MLD_K1_EDGE_3_0D_04
++#undef MLD_K1_EDGE_3_0D_00
++
++
++/* Compile a fixed last-round output width at each entry point. */
++static MLD_NOINLINE void mld_keccakf1600_full(uint64_t *Sw, uint64_t *Sr,
++                                                uint64_t *Xw, uint64_t *Xr)
++{
++  mld_keccakf1600_rounds(Sw, Sr, Xw, Xr, 1, 1, NULL);
++}
++
++static MLD_NOINLINE int mld_scalar_digest(const uint8_t *expected, uint64_t *Sr,
++                                          uint64_t *Xw, uint64_t *Xr)
++{
++  return mld_keccakf1600_rounds(Sr, Sr, Xw, Xr, 0, 1, expected);
++}
++
++/* The first and second tail permutations preserve the encoded lanes.
++ * Absorbing by XOR commutes with each of those fixed complements. */
++static MLD_NOINLINE void mld_keccakf1600_open(uint64_t *Sw, uint64_t *Sr,
++                                                uint64_t *Xw, uint64_t *Xr)
++{
++  mld_keccakf1600_rounds(Sw, Sr, Xw, Xr, 1, 0, NULL);
++}
++
++static MLD_NOINLINE void mld_keccakf1600_mid(uint64_t *Sw, uint64_t *Sr,
++                                                uint64_t *Xw, uint64_t *Xr)
++{
++  mld_keccakf1600_rounds(Sw, Sr, Xw, Xr, 0, 0, NULL);
++}
++
++MLD_STATIC_TESTABLE
++void mld_keccakf1600_permute_c(uint64_t *state)
++__contract__(
++    requires(memory_no_alias(state, sizeof(uint64_t) * MLD_KECCAK_LANES))
++    assigns(memory_slice(state, sizeof(uint64_t) * MLD_KECCAK_LANES))
++)
++{
++  uint64_t X[2 * MLD_KECCAK_LANES];
++  mld_keccakf1600_full(state, state, X, X);
++}
++
++MLD_INTERNAL_API
++void mld_keccakf1600_permute(uint64_t *state)
++{
++#if defined(MLD_USE_NATIVE_FIPS202_X1)
++  if (mld_keccak_f1600_x1_native(state) == MLD_NATIVE_FUNC_SUCCESS)
++  {
++    return;
++  }
++#endif /* MLD_USE_NATIVE_FIPS202_X1 */
++  mld_keccakf1600_permute_c(state);
++}
++
++#else /* !MLD_CONFIG_MULTILEVEL_NO_SHARED */
++
++MLD_EMPTY_CU(keccakf1600)
++
++#endif /* MLD_CONFIG_MULTILEVEL_NO_SHARED */
++
++/* To facilitate single-compilation-unit (SCU) builds, undefine all macros.
++ * Don't modify by hand -- this is auto-generated by scripts/autogen. */
++#undef MLD_KECCAK_NROUNDS
++#undef MLD_KECCAK_ROL
+diff --git a/src/ntt_d_zetas.inc b/src/ntt_d_zetas.inc
+new file mode 100644
+--- /dev/null
++++ b/src/ntt_d_zetas.inc
+@@ -0,0 +1,125 @@
++/* Radix-4 twiddles for mld_ntt_d and mld_invntt_d. The entries are
++ * representatives of FIPS 204 roots or products of roots modulo q;
++ * poly.c documents each stage's scaling and any added multiple of q.
++ * One named section holds the factors for all blocks in that stage. */
++#define MLD_DZF_S4_ZA 0
++#define MLD_DZF_S4_ZB 64
++#define MLD_DZF_S4_ZAB 128
++#define MLD_DZF_S4_ZC 192
++#define MLD_DZF_S4_ZACN 256
++static const double mld_dzf[320] = {
++    19833843.0, 18038459.0, 22505778.0, 20612849.0, 20944206.0, 21918444.0,
++    22019811.0, 24867191.0, 19269814.0, 18788952.0, 18698404.0, 21325526.0,
++    19572125.0, 22157470.0, 24031735.0, 20918922.0, 18288900.0, 17243483.0,
++    17909692.0, 22178987.0, 24575648.0, 16930522.0, 19223278.0, 21806868.0,
++    20974826.0, 21652868.0, 18748648.0, 21944003.0, 18497147.0, 16996241.0,
++    21891097.0, 20019291.0, 22561998.0, 18548777.0, 22750162.0, 22886524.0,
++    20243040.0, 20958336.0, 23841235.0, 22779188.0, 23823573.0, 19222221.0,
++    19796814.0, 17381998.0, 20662306.0, 23914590.0, 19686650.0, 20135084.0,
++    18117282.0, 22365496.0, 19444104.0, 22362463.0, 21673586.0, 19073672.0,
++    24487976.0, 24682088.0, 17109646.0, 24813403.0, 17772057.0, 22787036.0,
++    21322624.0, 23218998.0, 22904525.0, 18505341.0, 8382170.0, 14101309.0,
++    11040825.0, 16701686.0, 9562660.0, 9017344.0, 12804089.0, 13475919.0,
++    16733022.0, 9389782.0, 14781337.0, 12803890.0, 15075681.0, 11058695.0,
++    13209828.0, 16510388.0, 12614570.0, 10573355.0, 10767930.0, 16492378.0,
++    12127667.0, 9620328.0, 11576093.0, 9634607.0, 11378636.0, 16671533.0,
++    15405942.0, 15450573.0, 16302094.0, 12420613.0, 10419561.0, 15942073.0,
++    15137480.0, 14386432.0, 8966658.0, 8908398.0, 15283849.0, 10871742.0,
++    8888344.0, 16036030.0, 13727092.0, 11028411.0, 14147981.0, 9129994.0,
++    12361016.0, 15145304.0, 10045735.0, 9544015.0, 12375088.0, 15390317.0,
++    11743959.0, 8925793.0, 11485975.0, 8888562.0, 9240561.0, 8520661.0,
++    14575750.0, 10738790.0, 13746414.0, 11306471.0, 16457829.0, 12786349.0,
++    10280469.0, 9434895.0, 15137480.0, 14727027.0, 8908398.0, 16174593.0,
++    8888344.0, 14926308.0, 10374463.0, 14269509.0, 12361016.0, 10103646.0,
++    9544015.0, 15095516.0, 11028411.0, 11414159.0, 12528886.0, 16011257.0,
++    14575750.0, 14567747.0, 11306471.0, 11394837.0, 10280469.0, 16029400.0,
++    11911646.0, 12354902.0, 11743959.0, 15990393.0, 16748955.0, 9750934.0,
++    8888562.0, 13655276.0, 11810853.0, 16620590.0, 16733022.0, 14306689.0,
++    12803890.0, 10359914.0, 13209828.0, 14305457.0, 13350266.0, 14082556.0,
++    11040825.0, 11153017.0, 14825414.0, 11039942.0, 9017344.0, 15578591.0,
++    14464437.0, 11665332.0, 12127667.0, 12922355.0, 9634607.0, 13565158.0,
++    10573355.0, 12526681.0, 13149084.0, 8648873.0, 15405942.0, 14542367.0,
++    8522252.0, 8469718.0, 12420613.0, 8839157.0, 14880956.0, 9199178.0,
++    14825414.0, 15304944.0, 14980607.0, 11153017.0, 8467625.0, 12795528.0,
++    14464437.0, 13043888.0, 9202958.0, 14306689.0, 9977239.0, 13001369.0,
++    13350266.0, 12991886.0, 9016373.0, 14305457.0, 14988246.0, 15033746.0,
++    13149084.0, 13580378.0, 10676516.0, 12922355.0, 11023397.0, 16748417.0,
++    8522252.0, 10893435.0, 8993655.0, 14542367.0, 14838840.0, 13288765.0,
++    14880956.0, 14581869.0, 10485703.0, 14727027.0, 15581221.0, 14017423.0,
++    10374463.0, 15367675.0, 15572949.0, 14926308.0, 16422414.0, 11390165.0,
++    12528886.0, 12738084.0, 10949428.0, 10103646.0, 10408455.0, 13391561.0,
++    16748955.0, 11400810.0, 8595297.0, 15990393.0, 15657490.0, 16207116.0,
++    11810853.0, 15246682.0, 11504179.0, 14567747.0, 15044020.0, 16368127.0,
++    11911646.0, 12987103.0, 15978959.0, 16029400.0, 14655548.0, 14386432.0,
++    11123828.0, 15581221.0, 9568302.0, 16036030.0, 15283849.0, 15367675.0,
++    14191823.0, 15145304.0, 11749690.0, 10408455.0, 13751086.0, 16422414.0,
++    14147981.0, 12738084.0, 13637072.0, 10738790.0, 8773124.0, 15044020.0,
++    9162292.0, 9434895.0, 16457829.0, 12987103.0, 16545954.0, 8925793.0,
++    12375088.0, 11400810.0, 8934135.0, 15657490.0, 9240561.0, 15246682.0,
++    15938293.0, 9389782.0, 12139882.0, 9977239.0, 16124878.0, 16510388.0,
++    15075681.0, 12991886.0, 10160644.0, 16701686.0, 8382170.0, 15304944.0,
++    12345723.0, 8467625.0, 12804089.0, 13043888.0, 14464735.0, 9620328.0,
++    8392834.0, 11023397.0, 10107505.0, 14988246.0, 10767930.0, 13580378.0,
++    16147596.0, 15450573.0, 11378636.0, 10893435.0, 11852486.0, 14838840.0,
++    10419561.0, 14581869.0};
++
++#define MLD_DZI_S1_ZA 0
++#define MLD_DZI_S1_ZB 64
++#define MLD_DZI_S1_ZC 128
++#define MLD_DZI_S1_ZAC 192
++#define MLD_DZI_S1_ZBCN 256
++static const double mld_dzi[320] = {
++    25872685.0, 25923126.0, 28914982.0, 21610022.0, 25533958.0, 26858065.0,
++    27334338.0, 22017489.0, 26655403.0, 21710815.0, 25694969.0, 26244595.0,
++    25911692.0, 24926371.0, 22120858.0, 25153130.0, 28510524.0, 23113213.0,
++    23418022.0, 22572240.0, 29164001.0, 20992782.0, 22131503.0, 25479671.0,
++    26975777.0, 26329136.0, 26534410.0, 23147205.0, 27884662.0, 26320864.0,
++    27175058.0, 23035965.0, 27320216.0, 27021129.0, 28613320.0, 27063245.0,
++    27359718.0, 24528013.0, 22628233.0, 24999416.0, 25153668.0, 22498271.0,
++    28979730.0, 22845152.0, 28321707.0, 28753001.0, 26868339.0, 26913839.0,
++    27596628.0, 24505295.0, 28910199.0, 28551819.0, 28900716.0, 23544429.0,
++    27595396.0, 24318710.0, 28858197.0, 27437648.0, 29106557.0, 25054043.0,
++    22368651.0, 26921478.0, 26597141.0, 27076671.0, -1054478.0, -1900052.0,
++    3974485.0, 303005.0, -2926054.0, 3014420.0, -2358373.0, 2185084.0,
++    -140244.0, -860144.0, -508145.0, -3105558.0, -545376.0, -3363542.0,
++    1370517.0, -3994671.0, -1163598.0, -1665318.0, 1615530.0, -3980599.0,
++    -749577.0, 2612853.0, -2647994.0, 3033742.0, 724804.0, -507927.0,
++    -2491325.0, 1476985.0, -527981.0, -586241.0, 2374402.0, 1623354.0,
++    818761.0, -2039144.0, -4040196.0, 458740.0, 1310261.0, 1354892.0,
++    89301.0, -2998219.0, -1254190.0, -3195676.0, -1239911.0, -3747250.0,
++    268456.0, -2387513.0, -2192938.0, 4146264.0, 250446.0, 3551006.0,
++    -2678278.0, 1685153.0, 3956944.0, 1979497.0, -1009365.0, 27812.0,
++    3284915.0, 3956745.0, -636927.0, -1182243.0, 59148.0, -2660408.0,
++    2659525.0, -1753.0, 23396744.0, 27377977.0, 27063504.0, 28959878.0,
++    27495466.0, 24130028.0, 25469099.0, 24792439.0, 25600414.0, 25794526.0,
++    22828413.0, 28608916.0, 27920039.0, 22457981.0, 27917006.0, 23784803.0,
++    21767001.0, 22215435.0, 26367912.0, 21239779.0, 24520087.0, 22105271.0,
++    22679864.0, 26458929.0, 27503314.0, 26441267.0, 29324166.0, 21659045.0,
++    27395978.0, 27532340.0, 23353308.0, 27720504.0, 21882794.0, 28391405.0,
++    24905844.0, 23404938.0, 28338499.0, 23153437.0, 28629634.0, 29307676.0,
++    28475634.0, 22678807.0, 24971563.0, 25706854.0, 28103515.0, 23992393.0,
++    24658602.0, 23613185.0, 20983163.0, 26250767.0, 28125032.0, 22329960.0,
++    28956976.0, 23203681.0, 23113133.0, 22632271.0, 25415311.0, 28262691.0,
++    28364058.0, 20957879.0, 21289236.0, 27776724.0, 23863626.0, 22068242.0,
++    27320216.0, 23102107.0, 27063245.0, 21669182.0, 22628233.0, 22143032.0,
++    26451512.0, 25754489.0, 28321707.0, 22753738.0, 26913839.0, 23414163.0,
++    22498271.0, 25128834.0, 23901340.0, 27437350.0, 28858197.0, 29097996.0,
++    25054043.0, 21175945.0, 26597141.0, 25139498.0, 25200399.0, 23361024.0,
++    28910199.0, 26826404.0, 25391697.0, 25777207.0, 23544429.0, 21381786.0,
++    24131886.0, 25963792.0, 26655403.0, 24281107.0, 26244595.0, 24587533.0,
++    22120858.0, 21146580.0, 24595875.0, 25356131.0, 28914982.0, 25444256.0,
++    24086773.0, 24359376.0, 26858065.0, 24748544.0, 22782878.0, 28265013.0,
++    29164001.0, 27754104.0, 25479671.0, 28150999.0, 23113213.0, 21771978.0,
++    26756781.0, 27710262.0, 26534410.0, 26618236.0, 25866055.0, 23953366.0,
++    26320864.0, 22397840.0, 27515653.0, 27246537.0, -818761.0, 1879878.0,
++    -458740.0, -4040196.0, -89301.0, -141835.0, 2218467.0, 1354892.0,
++    -268456.0, 3611750.0, -4146264.0, -2192938.0, 3195676.0, -1254190.0,
++    3838479.0, -3747250.0, -3284915.0, 2296397.0, 1182243.0, -636927.0,
++    -2659525.0, 1935420.0, -2772600.0, -2660408.0, 2678278.0, 3410568.0,
++    2455377.0, 3551006.0, -1979497.0, 3956944.0, 2454145.0, 27812.0,
++    140244.0, -3430436.0, 3105558.0, -508145.0, -1370517.0, 11879.0,
++    770441.0, -3363542.0, -3974485.0, -3531229.0, 731434.0, -1900052.0,
++    -3014420.0, -2926054.0, 2193087.0, 2185084.0, 749577.0, -4148469.0,
++    -3033742.0, -2647994.0, 1665318.0, -1163598.0, -1723229.0, -3980599.0,
++    2491325.0, -1994046.0, 1834526.0, -507927.0, 586241.0, -527981.0,
++    2033807.0, 1623354.0};
+diff --git a/src/pqverify.c b/src/pqverify.c
+--- a/src/pqverify.c
++++ b/src/pqverify.c
+@@ -1,27 +1,78 @@
+ /*
+  * mldsa44_verify (pqverify.h) over mldsa-native v2.1.0, portable C backend,
+- * built as one compilation unit: this file is the only top-level .c the build
+- * compiles; the files under mldsa_native/ are included from here.
++ * built as a single translation unit with the .inc files below.
+  * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
+  */
++/*
++ * Built on aravasio-shared-keccak-middle (PR #112, following #110 and
++ * the folded rounds and sparse four-row product in #111).
++ *
++ * Accumulate each paired column parity using alternating 64- and
++ * 32-bit XORs. The same 128 bits pass through both views. This keeps
++ * one running parity per column. Group four independent tiles when
++ * decoding the sparse product table and transposing the sums.
++ *
++ * Each paired Keccak round computes chi in descending column order.
++ * The completed columns give the five parities for the next theta.
++ * The two scratch banks hold theta-adjusted lanes between rounds.
++ * Rounds 2 through 22 use one shared static function in every paired
++ * entry point. This bounds the compiler work for instrumented builds.
++ * The shared paired function is fully unrolled. The final scalar calls
++ * use specialized versions for the three remaining permutations.
++ * The final round emits true lanes. All rotations have fixed counts.
++ * The iota XOR uses the same native-order 32-bit pieces for both
++ * operands, so it works on either byte order.
++ *
++ * For six pairs of matrix entries, one fixed loop emits the first four
++ * complete SHAKE128 blocks. The fifth permutation saves four capacity
++ * words from each fourth state at scratch indices 150..157. On sampler
++ * exhaustion, reconstruct that state from its fourth output block and
++ * saved capacity, then squeeze until all 256 coefficients are present.
++ *
++ * The sparse product decodes all four t1 rows together. Each aligned
++ * block holds two degrees from every row. Its two views cover even and
++ * odd window starts. The 39 sampled positions select block offsets.
++ * Passes of 11, 14 and 14 terms keep each 16-bit field at or below
++ * 39897, so packed additions in wider words cannot carry between
++ * fields. The product helper owns the table only while multiplying.
++ *
++ * Pure mode and the empty context contribute two zero bytes. For a
++ * 32-byte message, assemble the padded SHAKE256 lanes directly. For
++ * every other length, absorb complete blocks and leave the padded
++ * last block for the same paired Keccak permutation.
++ *
++ * The little-endian w1 encoder loads its fold multiplier once per row.
++ * The verifier checks the encodings, z norm and full 32-byte digest,
++ * and retains the five documented declassifications.
++ *
++ * The landed base trees use lisicky's scaled matrix, small-root
++ * transforms, shared ExpandA prefix and specialized digest. They also
++ * use Ennyw's paired Keccak and double NTT, cardanobikes' w1 packing,
++ * and mldsa-native's portable C implementation.
++ */
+ #include "pqverify.h"
+ 
+ #include "mldsa_native/src/common.h"
+-#include "mldsa_native/src/packing.c"
+-#include "mldsa_native/src/poly.c"
+-#include "mldsa_native/src/poly_kl.c"
+-#include "mldsa_native/src/polyvec.c"
+-#include "mldsa_native/src/polyvec_lazy.c"
+-#include "mldsa_native/src/sign.c"
+-#include "mldsa_native/src/fips202/fips202.c"
+-#include "mldsa_native/src/fips202/fips202x4.c"
+-#include "mldsa_native/src/fips202/keccakf1600.c"
++#include "mldsa_native/src/ct.h"
++#include "mldsa_native/src/debug.h"
++#include <string.h>
++
++#define MLD_KECCAK_LANES 25
++#define MLD_STREAM128_BLOCKBYTES 168
++#define SHAKE256_RATE 136
++typedef struct { int32_t coeffs[MLDSA_N]; } MLD_ALIGN mld_poly;
++typedef struct { mld_poly vec[MLDSA_L]; } mld_polyvecl;
++typedef struct { mld_polyvecl vec[MLDSA_K]; } mld_polymat;
++static void mld_keccakf1600_permute(uint64_t *state);
++static void mld_keccakf1600_extract_bytes(uint64_t *state, unsigned char *data,
++                                           unsigned offset, unsigned length);
++
++#include "transforms.inc"
++#include "verify2.inc"
++#include "keccak2.inc"
+ 
+ int mldsa44_verify(const uint8_t pk[1312], const uint8_t *msg, size_t msglen,
+                    const uint8_t sig[2420])
+ {
+-  static const uint8_t empty[1] = {0};
+-  /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+-  return mld_sign_verify(sig, msg != NULL ? msg : empty, msglen, NULL, 0, pk,
+-                         NULL) == 0;
++  return pq_check(sig, msg, msglen, pk) == 0;
+ }
+diff --git a/src/transforms.inc b/src/transforms.inc
+new file mode 100644
+--- /dev/null
++++ b/src/transforms.inc
+@@ -0,0 +1,1313 @@
++/*
++ * Copyright (c) The mldsa-native project authors
++ * Copyright (c) The mlkem-native project authors
++ * Derived from aravasio-shared-keccak-middle (#112) and lisicky-parity.
++ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
++ */
++/* The double-precision arithmetic of the verify path needs IEEE 754 binary64
++ * evaluated in double precision, without value-changing optimisations: the
++ * rounding trick of mld_dred gives wrong results with excess precision (x87)
++ * and under -ffast-math. Refuse to build there. Fused multiply-add
++ * contraction is covered by the error bounds for the reductions. */
++#if defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ != 0
++#error "mld_dred needs double evaluation without excess precision"
++#endif
++#if defined(__FAST_MATH__)
++#error "mld_dred needs IEEE 754 semantics (no -ffast-math)"
++#endif
++#if defined(__DBL_MANT_DIG__) && __DBL_MANT_DIG__ != 53
++#error "mld_dred needs IEEE 754 binary64 doubles"
++#endif
++/* Quotient masks require binary64 storage in the integer byte order. */
++#if (defined(__SIZEOF_DOUBLE__) && __SIZEOF_DOUBLE__ != 8) || \
++    (defined(__FLT_RADIX__) && __FLT_RADIX__ != 2) || \
++    (defined(__DBL_MAX_EXP__) && __DBL_MAX_EXP__ != 1024)
++#error "ML-DSA quotient masks need IEEE 754 binary64 storage"
++#endif
++#if defined(__FLOAT_WORD_ORDER__) && defined(__BYTE_ORDER__) && \
++    __FLOAT_WORD_ORDER__ != __BYTE_ORDER__
++#error "mld_dmask needs doubles stored in the integer byte order"
++#endif
++
++/* For an integer |t| < 2^53-q-4, |t/q| < 2^31. The binary64
++ * division error is at most 2^-23 to nearest, less than 2^-22
++ * otherwise. Multiplication of these errors by q costs <1 and
++ * <2 residue units, respectively. Adding 1.5*2^52 rounds that
++ * quotient to an integer in every mode, since the biased sum stays
++ * in [2^52,2^53). Subtracting the bias is exact. At the ordinary
++ * bias both h*q and t-h*q are integers below 2^53 in magnitude.
++ * The one shifted call (row pass in sign.c) states its own bound.
++ *
++ * Thus the ordinary residue has nearest magnitude <=4190209,
++ * even for row dots above 2^52. Upward rounding gives an interval
++ * inside [-q-3,3], downward or toward zero inside [-3,q+3].
++ * Each contains zero and has width <=q+6 and magnitude <=q+3,
++ * as required by the first inverse stage. */
++static MLD_ALWAYS_INLINE double mld_dred_at(double t, double bias)
++{
++  /* An integral change to the subtracted bias shifts the residue by
++   * that many multiples of q. All callers bound both products below
++   * 2^53. Fixed offsets fold into their constant at compile time. */
++  const double h = (t / 8380417.0 + 6755399441055744.0) - bias;
++  return t - h * 8380417.0;
++}
++
++static MLD_INLINE double mld_dred(double t)
++{
++  return mld_dred_at(t, 6755399441055744.0);
++}
++
++/* In EO order, coefficient 4s+c lies at x[2s+c] for c=0,1
++ * and x[128+2s+c-2] for c=2,3. Both parity and adjacency
++ * within a pair are preserved. The forward butterfly data are
++ * exact integers until the final power-of-two scaling. Each
++ * inverse step gives its own bounds for exact arithmetic. */
++#include "ntt_d_zetas.inc"
++
++/* The inputs to this call satisfy |t| <= 2^17 * 4094. The
++ * changed rounding bias adds exactly 16q, with both products exact. */
++static MLD_INLINE double mld_dred16(double t)
++{
++  /* For |t| <= 4094*2^17, removing the 16q bias leaves a
++   * coarse remainder within q+4094*2^17*8191/2^23 < q+523969.
++   * The rounded h is a multiple of 2^23 shifted by -16*2^23. */
++  const double h = (t + 0x1.8p75) - (0x1.8p75 + 134217728.0);
++  return t - h * (8380417.0 / 8388608.0);
++}
++
++/* Let B=q+3, D=7B+786113, and H=16q+D. Each input lies
++ * in [16q-D,H]. All factors are positive. The single root lies
++ * in [2q,3q) and each two-root sum in [2q,4q). Thus an exact
++ * product or product sum t has t < 4qH < 2^53-q-4, with
++ * 2^27+1 < 2*(16q-D) <= t/q < 4H < 2^30-1.
++ * In any mode, the rounded reciprocal has relative error <2^-52
++ * and the quotient product incurs absolute error <2^-23.
++ * Their total absolute error is <4H*2^-52+2^-23 < 3/q.
++ * Clearing 25 low fraction bits floors the estimate on a grid
++ * of spacing 1, 2 or 4. The exact residue is in [-3,4q+3]. */
++static MLD_ALWAYS_INLINE double mld_dfloor27(double t)
++{
++  double h = t * (1.0 / 8380417.0);
++  uint64_t b;
++  memcpy(&b, &h, sizeof b);
++  b &= UINT64_C(0xfffffffffe000000);
++  memcpy(&h, &b, sizeof h);
++  return t - h * 8380417.0;
++}
++
++/* The last butterfly retains the 16q bias on the unweighted
++ * input. Adding or subtracting two residues changes its magnitude
++ * by at most 8q+6. Each unscaled output thus has magnitude
++ * <=16q+7B+786113+8q+6 < 31q+786141. Even matrix entries
++ * equal 256 times a canonical integer in [0,q); matching
++ * transform entries divide exactly by 256. Each row product and
++ * every partial sum are integers of magnitude <4q*(31q+786141)
++ * <2^53-q-4. Ordinary reduction puts the row result in the
++ * fixed-mode interval of width <=q+6 for the inverse (the even
++ * slot of the x half gets it with the 16q of the first inverse
++ * butterfly already added: MLD_PQV_ROWMUL16 in sign.c). */
++static MLD_ALWAYS_INLINE void mld_dntt4(double *pa, double *pb, double *pc,
++                                        double *pd, const double za,
++                                        const double zb, const double zab,
++                                        const double zc, const double zacn)
++{
++  const double a = *pa, b = *pb, c = *pc, d = *pd;
++  const double t = mld_dfloor27(c * za);
++  const double u = mld_dfloor27(b * zb + d * zab);
++  const double v = mld_dfloor27(b * zc + d * zacn);
++  const double p = a + t, m = a - t;
++  /* The store order is a code-generation choice only: the four values
++   * are unchanged. With the two scaled outputs first (or pd before pc)
++   * GCC-13 interleaves the y pair with two register copies fewer per
++   * loop iteration than with pa, pb, pc, pd. */
++  *pa = (p + u) * (1.0 / 256.0);
++  *pc = (m + v) * (1.0 / 256.0);
++  *pb = p - u;
++  *pd = m - v;
++}
++
++/* Let z[k] be the FIPS 204 root at bit-reversed index k,
++ * u=z[k], v=z[2k], w=z[2k+1]. The first table gives the
++ * coefficients for k=1, with separate columns for the first
++ * two positions of each half and for the remaining positions.
++ * The next table serves k=8..15. Its even rows use u, (v,u*v),
++ * (w,-u*w), and its odd rows use z[4k+j]*(1,V) with V given
++ * by v,-v,w,-w. These weighted roots carry S=4094 modulo
++ * q. The single root for f and h carries no scale. The two
++ * adjacent coefficients use identical roots. */
++#define MLD_ROOT_COLUMN(a,b) a,a,b,b,b,b,b,b,b,b,b,b,b,b,b,b,a,a
++static const double mld_roots8f[13 * 18] = {
++  MLD_ROOT_COLUMN(-853297.0, -262016.0),
++  MLD_ROOT_COLUMN(-3572223.0, -64.0),
++  MLD_ROOT_COLUMN(1862589.0, -2351013.0),
++  MLD_ROOT_COLUMN(3738128.0, 1.0),
++  MLD_ROOT_COLUMN(2702140.0, 4095.0),
++  MLD_ROOT_COLUMN(-3327408.0, -3954897.0),
++  MLD_ROOT_COLUMN(-1447550.0, 3572223.0),
++  MLD_ROOT_COLUMN(2702140.0, 4051911.0),
++  MLD_ROOT_COLUMN(-3738128.0, -627295.0),
++  MLD_ROOT_COLUMN(1447550.0, -3532768.0),
++  MLD_ROOT_COLUMN(-3327408.0, 2074845.0),
++  MLD_ROOT_COLUMN(556.0, 556.0),
++  MLD_ROOT_COLUMN(2841.0, 2841.0),
++};
++#undef MLD_ROOT_COLUMN
++#define MLD_ROOT_PAIR(x) x, x
++static const double mld_roots8_dup[][44] = {
++  {
++    MLD_ROOT_PAIR(2694473.0), MLD_ROOT_PAIR(-1638787.0), MLD_ROOT_PAIR(-1205282.0),
++    MLD_ROOT_PAIR(-2540598.0), MLD_ROOT_PAIR(3716868.0), MLD_ROOT_PAIR(3878588.0),
++    MLD_ROOT_PAIR(-1729762.0), MLD_ROOT_PAIR(-2502448.0), MLD_ROOT_PAIR(-3978201.0),
++    MLD_ROOT_PAIR(2937053.0), MLD_ROOT_PAIR(3744016.0), MLD_ROOT_PAIR(3672591.0),
++    MLD_ROOT_PAIR(3973591.0), MLD_ROOT_PAIR(-1777178.0), MLD_ROOT_PAIR(-12774.0),
++    MLD_ROOT_PAIR(1516541.0), MLD_ROOT_PAIR(-1056253.0), MLD_ROOT_PAIR(173765.0),
++    MLD_ROOT_PAIR(-206037.0), MLD_ROOT_PAIR(-2635997.0), MLD_ROOT_PAIR(2548410.0),
++    MLD_ROOT_PAIR(-601683.0),
++  },
++  {
++    MLD_ROOT_PAIR(2478535.0), MLD_ROOT_PAIR(1204662.0), MLD_ROOT_PAIR(-4020921.0),
++    MLD_ROOT_PAIR(-2315377.0), MLD_ROOT_PAIR(-2379816.0), MLD_ROOT_PAIR(-3961155.0),
++    MLD_ROOT_PAIR(3597208.0), MLD_ROOT_PAIR(-2717452.0), MLD_ROOT_PAIR(2802105.0),
++    MLD_ROOT_PAIR(-3976927.0), MLD_ROOT_PAIR(550604.0), MLD_ROOT_PAIR(-2550733.0),
++    MLD_ROOT_PAIR(-2124142.0), MLD_ROOT_PAIR(374709.0), MLD_ROOT_PAIR(-1208743.0),
++    MLD_ROOT_PAIR(-1621984.0), MLD_ROOT_PAIR(-3358961.0), MLD_ROOT_PAIR(1236384.0),
++    MLD_ROOT_PAIR(1368140.0), MLD_ROOT_PAIR(2323304.0), MLD_ROOT_PAIR(-2385958.0),
++    MLD_ROOT_PAIR(3542485.0),
++  },
++  {
++    MLD_ROOT_PAIR(-3699712.0), MLD_ROOT_PAIR(-1695489.0), MLD_ROOT_PAIR(2714141.0),
++    MLD_ROOT_PAIR(3349475.0), MLD_ROOT_PAIR(2967718.0), MLD_ROOT_PAIR(-2502448.0),
++    MLD_ROOT_PAIR(-2385958.0), MLD_ROOT_PAIR(374709.0), MLD_ROOT_PAIR(-3744016.0),
++    MLD_ROOT_PAIR(3672591.0), MLD_ROOT_PAIR(3358961.0), MLD_ROOT_PAIR(1236384.0),
++    MLD_ROOT_PAIR(-1729762.0), MLD_ROOT_PAIR(-1516541.0), MLD_ROOT_PAIR(2802105.0),
++    MLD_ROOT_PAIR(3976927.0), MLD_ROOT_PAIR(-206037.0), MLD_ROOT_PAIR(2635997.0),
++    MLD_ROOT_PAIR(-2124142.0), MLD_ROOT_PAIR(-3961155.0), MLD_ROOT_PAIR(12774.0),
++    MLD_ROOT_PAIR(2682288.0),
++  },
++  {
++    MLD_ROOT_PAIR(2137015.0), MLD_ROOT_PAIR(20874.0), MLD_ROOT_PAIR(1253423.0),
++    MLD_ROOT_PAIR(2367564.0), MLD_ROOT_PAIR(513735.0), MLD_ROOT_PAIR(2550733.0),
++    MLD_ROOT_PAIR(-3973591.0), MLD_ROOT_PAIR(-3878588.0), MLD_ROOT_PAIR(-3597208.0),
++    MLD_ROOT_PAIR(-2717452.0), MLD_ROOT_PAIR(-3978201.0), MLD_ROOT_PAIR(-2937053.0),
++    MLD_ROOT_PAIR(-550604.0), MLD_ROOT_PAIR(2323304.0), MLD_ROOT_PAIR(2548410.0),
++    MLD_ROOT_PAIR(-1777178.0), MLD_ROOT_PAIR(-1208743.0), MLD_ROOT_PAIR(1621984.0),
++    MLD_ROOT_PAIR(1056253.0), MLD_ROOT_PAIR(173765.0), MLD_ROOT_PAIR(1368140.0),
++    MLD_ROOT_PAIR(2129892.0),
++  },
++  {
++    MLD_ROOT_PAIR(1194203.0), MLD_ROOT_PAIR(-1205282.0), MLD_ROOT_PAIR(1204662.0),
++    MLD_ROOT_PAIR(-3716868.0), MLD_ROOT_PAIR(2315377.0), MLD_ROOT_PAIR(-1729762.0),
++    MLD_ROOT_PAIR(-3961155.0), MLD_ROOT_PAIR(-2385958.0), MLD_ROOT_PAIR(-1516541.0),
++    MLD_ROOT_PAIR(-3744016.0), MLD_ROOT_PAIR(3976927.0), MLD_ROOT_PAIR(-3358961.0),
++    MLD_ROOT_PAIR(-2635997.0), MLD_ROOT_PAIR(-206037.0), MLD_ROOT_PAIR(1236384.0),
++    MLD_ROOT_PAIR(2124142.0), MLD_ROOT_PAIR(-2502448.0), MLD_ROOT_PAIR(-12774.0),
++    MLD_ROOT_PAIR(374709.0), MLD_ROOT_PAIR(-2802105.0), MLD_ROOT_PAIR(-3672591.0),
++    MLD_ROOT_PAIR(3764867.0),
++  },
++  {
++    MLD_ROOT_PAIR(-334006.0), MLD_ROOT_PAIR(-2379816.0), MLD_ROOT_PAIR(1638787.0),
++    MLD_ROOT_PAIR(-4020921.0), MLD_ROOT_PAIR(-2540598.0), MLD_ROOT_PAIR(1208743.0),
++    MLD_ROOT_PAIR(2937053.0), MLD_ROOT_PAIR(1056253.0), MLD_ROOT_PAIR(-2550733.0),
++    MLD_ROOT_PAIR(1368140.0), MLD_ROOT_PAIR(3878588.0), MLD_ROOT_PAIR(2548410.0),
++    MLD_ROOT_PAIR(-2717452.0), MLD_ROOT_PAIR(3597208.0), MLD_ROOT_PAIR(1777178.0),
++    MLD_ROOT_PAIR(-3978201.0), MLD_ROOT_PAIR(1621984.0), MLD_ROOT_PAIR(-550604.0),
++    MLD_ROOT_PAIR(173765.0), MLD_ROOT_PAIR(-3973591.0), MLD_ROOT_PAIR(2323304.0),
++    MLD_ROOT_PAIR(-1005239.0),
++  },
++  {
++    MLD_ROOT_PAIR(935689.0), MLD_ROOT_PAIR(-1253423.0), MLD_ROOT_PAIR(3349475.0),
++    MLD_ROOT_PAIR(513735.0), MLD_ROOT_PAIR(-1695489.0), MLD_ROOT_PAIR(-3978201.0),
++    MLD_ROOT_PAIR(-1516541.0), MLD_ROOT_PAIR(-3744016.0), MLD_ROOT_PAIR(173765.0),
++    MLD_ROOT_PAIR(-3973591.0), MLD_ROOT_PAIR(-2635997.0), MLD_ROOT_PAIR(1729762.0),
++    MLD_ROOT_PAIR(-1777178.0), MLD_ROOT_PAIR(-2548410.0), MLD_ROOT_PAIR(2502448.0),
++    MLD_ROOT_PAIR(12774.0), MLD_ROOT_PAIR(2937053.0), MLD_ROOT_PAIR(1056253.0),
++    MLD_ROOT_PAIR(3672591.0), MLD_ROOT_PAIR(-206037.0), MLD_ROOT_PAIR(3878588.0),
++    MLD_ROOT_PAIR(557458.0),
++  },
++  {
++    MLD_ROOT_PAIR(-2348282.0), MLD_ROOT_PAIR(2714141.0), MLD_ROOT_PAIR(-20874.0),
++    MLD_ROOT_PAIR(-2967718.0), MLD_ROOT_PAIR(2367564.0), MLD_ROOT_PAIR(-2385958.0),
++    MLD_ROOT_PAIR(-2717452.0), MLD_ROOT_PAIR(-1208743.0), MLD_ROOT_PAIR(3976927.0),
++    MLD_ROOT_PAIR(-3358961.0), MLD_ROOT_PAIR(2550733.0), MLD_ROOT_PAIR(-1368140.0),
++    MLD_ROOT_PAIR(3961155.0), MLD_ROOT_PAIR(-2124142.0), MLD_ROOT_PAIR(-2323304.0),
++    MLD_ROOT_PAIR(3597208.0), MLD_ROOT_PAIR(-374709.0), MLD_ROOT_PAIR(2802105.0),
++    MLD_ROOT_PAIR(1621984.0), MLD_ROOT_PAIR(-550604.0), MLD_ROOT_PAIR(1236384.0),
++    MLD_ROOT_PAIR(-1221177.0),
++  },
++};
++#undef MLD_ROOT_PAIR
++
++/* Stage two. The weighted inputs carry K=4051911 and have magnitude
++ * <= X=1157574672. The weights r[0..20] now include S/K; r[21]
++ * is unchanged since b,d,f,h all carry K. Each single or even
++ * pair of products is bounded by X times its absolute root sum.
++ * Each odd pair is bounded by (X+q+3) times its absolute root sum
++ * after reducing f and h. The largest bound in the eight table
++ * rows is 9002272805891756 < 2^53-q-4. All are exact integers.
++ * The unweighted input carries S and differs from 16q by at most
++ * 4(q+3)+786113. Three residues add at most 3(q+3) in every mode. */
++static MLD_ALWAYS_INLINE void mld_dntt8(double *x, unsigned step,
++                                        const double *r, unsigned rs)
++{
++  const double a = x[0], b = x[step], c = x[2 * step], d = x[3 * step];
++  const double e = x[4 * step], f = x[5 * step], g = x[6 * step], h = x[7 * step];
++  const double t = mld_dred(e * r[0]);
++  const double u = mld_dred(c * r[rs] + g * r[2 * rs]);
++  const double v = mld_dred(c * r[3 * rs] + g * r[4 * rs]);
++  const double p = a + t, m = a - t;
++  const double fu = mld_dred(f * r[21 * rs]), hu = mld_dred(h * r[21 * rs]);
++  const double bp = b + fu, bm = b - fu, dp = d + hu, dm = d - hu;
++  const double r0 = mld_dred(bp * r[5 * rs] + dp * r[6 * rs]);
++  const double r1 = mld_dred(bp * r[9 * rs] + dp * r[10 * rs]);
++  const double r2 = mld_dred(bm * r[13 * rs] + dm * r[14 * rs]);
++  const double r3 = mld_dred(bm * r[17 * rs] + dm * r[18 * rs]);
++  /* The store order is a code-generation choice only: the eight values
++   * are unchanged. Any order that starts with outputs 4 and 5 saves
++   * GCC-13 register copies; this one measured lowest in the merged tree. */
++  x[4 * step] = (m + v) + r2;
++  x[5 * step] = (m + v) - r2;
++  x[0] = (p + u) + r0;
++  x[step] = (p + u) - r0;
++  x[6 * step] = (m - v) + r3;
++  x[7 * step] = (m - v) - r3;
++  x[2 * step] = (p - u) + r1;
++  x[3 * step] = (p - u) - r1;
++}
++
++/* With an integer input |t| <= 2^42 the rounded high part is a
++ * multiple of 2^23 within 2^23 of t in every rounding mode. Its
++ * product by q/2^23 is an exact integer multiple of q below 2^43.
++ * The remainder is t*(8191/2^23) plus an error of magnitude <= q. */
++static MLD_ALWAYS_INLINE double mld_r8weak(double t)
++{
++  const double h = (t + 0x1.8p75) - 0x1.8p75;
++  return t - h * (8380417.0 / 8388608.0);
++}
++
++/* Stage one. The norm check precedes this call, so every source
++ * coefficient satisfies |z| <= 130993 < Z=2^17. Let B=q+3
++ * and d=8191/2^23. For u=z[1], 556*u=2841 mod q. Each
++ * 556*x +/- 2841*y is an integer within 3397Z=445251584;
++ * two products with centred roots total at most 2*3397Z*4190208
++ * < 2^52. All bounds below hold in every rounding mode.
++ * For the first group of each half, |a-16q| <= q+523969.
++ * The reduced e term is within B, the two even forms are within
++ * B+2Z, and the reduced odd term is within B. Consequently
++ * each scaled output differs from 16q by at most 4B+786113.
++ *
++ * For the remaining groups take K=4051911. Multiply every former
++ * unscaled coefficient by K modulo q. Write d=8191/2^23, and
++ * assign weights 1,d,0 to raw, coarse and full reductions,
++ * and errors 0,q,q+3 respectively. The coarse rule is valid for
++ * every rounding mode at all inputs here (magnitude < 2^42).
++ * The a,e pair has magnitude <= 50294792. Since
++ * |c+g|+|c-g| <= 2Z, the even pair is <= 25157637.
++ * Each of b,h and d,f obeys the same inequality. Taking the
++ * larger weighted coefficient for each such pair in the odd
++ * Walsh sums bounds each result by 1082122245. Together the
++ * loose output magnitude is <= 1157574672. */
++static MLD_ALWAYS_INLINE void mld_dntt8_first(double *x, unsigned step,
++                                              const double *r, int first)
++{
++  const double a = x[0], b = x[step], c = x[2 * step], d = x[3 * step];
++  const double e = x[4 * step], f = x[5 * step], g = x[6 * step], h = x[7 * step];
++  double p, m, u, v;
++  if (first)
++  {
++    const double t = mld_dred(e * r[0]);
++    /* At S=4094, S*(v+w)/2 = -3572223 and S*(v-w)/2=1
++     * modulo q. The one product is within 2^18*3572223 < 2^40.
++     * The shared residue has magnitude <= B; c-g is within 2^18. */
++    const double plus = mld_dred((c + g) * r[18]);
++    const double minus = c - g;
++    p = a + t;
++    m = a - t;
++    u = plus + minus;
++    v = plus - minus;
++  }
++  else
++  {
++    const double ae = mld_r8weak(e * r[0]);
++    const double aa = mld_dred(a * r[126]);
++    const double plus = (c + g) * r[18];
++    const double minus = mld_dred((c - g) * r[36]);
++    p = aa + ae;
++    m = aa - ae;
++    u = plus + minus;
++    v = plus - minus;
++  }
++  double r0, r1, r2, r3;
++  if (first)
++  {
++    const double bs = b * r[11 * 18], fs = f * r[12 * 18];
++    const double ds = d * r[11 * 18], hs = h * r[12 * 18];
++    const double bp = bs + fs, bm = bs - fs, dp = ds + hs, dm = ds - hs;
++    r0 = mld_dred(bp * r[3 * 18] + dp * r[4 * 18]);
++    r1 = mld_dred(bp * r[5 * 18] + dp * r[6 * 18]);
++    r2 = mld_dred(bm * r[7 * 18] + dm * r[8 * 18]);
++    r3 = mld_dred(bm * r[9 * 18] + dm * r[10 * 18]);
++  }
++  else
++  {
++    const double bp = b + h, dp = d + f, bu = b - h, du = d - f;
++    const double xs = bp + dp * r[72];
++    const double y = bp * r[72] - dp;
++    const double z = mld_dred(bu * r[90] + du * r[108]);
++    const double w = mld_dred(du * r[90] - bu * r[108]);
++    r0 = xs + z;
++    r3 = xs - z;
++    r1 = y + w;
++    r2 = y - w;
++  }
++  /* The store order is a code-generation choice only: the eight values
++   * are unchanged. The four sums first, then the four differences. */
++  x[0] = (p + u) + r0;
++  x[2 * step] = (p - u) + r1;
++  x[4 * step] = (m + v) + r2;
++  x[6 * step] = (m - v) + r3;
++  x[step] = (p + u) - r0;
++  x[3 * step] = (p - u) - r1;
++  x[5 * step] = (m + v) - r2;
++  x[7 * step] = (m - v) - r3;
++}
++
++/* Compute S*NTT(z) with S=4094. In each half, the first
++ * octets start at j=0,1. Their outputs at j+16k become exactly
++ * the unweighted inputs a in stage two. They already carry S
++ * and 16q. All remaining stage-one outputs carry scale 4051911 and
++ * enter the weighted branches, which acquire S in stage two.
++ * The last radix-four divides the even coefficients by 256. */
++static MLD_ALWAYS_INLINE void mld_ntt_d(double *MLD_RESTRICT x)
++{
++  double *const y = x + MLDSA_N / 2;
++  unsigned b, j, s;
++  for (b = 0; b < 2; b++)
++  {
++    double *p = x + (MLDSA_N / 2) * b;
++    for (j = 0; j < 2; j++)
++    {
++      p[j] = mld_dred16(p[j] * 4094.0);
++      mld_dntt8_first(p + j, 16, mld_roots8f + 16 * b + j, 1);
++    }
++  }
++  for (j = 2; j < 16; j++)
++  {
++    mld_dntt8_first(x + j, 16, mld_roots8f + j, 0);
++  }
++  for (j = 2; j < 16; j++)
++  {
++    mld_dntt8_first(y + j, 16, mld_roots8f + j, 0);
++  }
++#define MLD_F8_BLOCK(idx) \
++  { \
++      for (j = 0; j < 2; j++) \
++      { \
++        mld_dntt8(x + 16 * (idx) + j, 2, mld_roots8_dup[(idx)] + j, 2); \
++        mld_dntt8(y + 16 * (idx) + j, 2, mld_roots8_dup[(idx)] + j, 2); \
++      } \
++    }
++  for (b = 0; b < 8; b += 4)
++  {
++    MLD_F8_BLOCK(b)
++    MLD_F8_BLOCK(b + 1)
++    MLD_F8_BLOCK(b + 2)
++    MLD_F8_BLOCK(b + 3)
++  }
++#undef MLD_F8_BLOCK
++  /* layers 7-8: distances 2 and 1, 64 blocks x[2 s], x[2 s + 1],
++   * x[128 + 2 s], x[128 + 2 s + 1], each with its own roots */
++  for (s = 0; s < MLDSA_N / 8; s++)
++  {
++    const double *z = mld_dzf + s;
++    mld_dntt4(x + 2 * s, x + 2 * s + 1, y + 2 * s, y + 2 * s + 1,
++              z[MLD_DZF_S4_ZA], z[MLD_DZF_S4_ZB], z[MLD_DZF_S4_ZAB],
++              z[MLD_DZF_S4_ZC], z[MLD_DZF_S4_ZACN]);
++    mld_dntt4(x + 2 * s + 64, x + 2 * s + 65, y + 2 * s + 64, y + 2 * s + 65,
++              z[MLD_DZF_S4_ZA + 32], z[MLD_DZF_S4_ZB + 32],
++              z[MLD_DZF_S4_ZAB + 32], z[MLD_DZF_S4_ZC + 32],
++              z[MLD_DZF_S4_ZACN + 32]);
++  }
++}
++
++/* For these inverse calls the exact input is below 2^52. The biased
++ * sum rounds to a multiple of 2^23 with error at most 2^23 in all
++ * modes. Removing h*q/2^23 subtracts an exactly representable
++ * integer multiple of q. Hence |r| <= q+|t|*8191/2^23. */
++static MLD_ALWAYS_INLINE double mld_dred23(double t)
++{
++  const double h = (t + 0x1.8p75) - 0x1.8p75;
++  return t - h * (8380417.0 / 8388608.0);
++}
++
++/* Every inverse mask has a positive quotient strictly inside
++ * (2^28,2^29), with margin at least 4/q at both ends. The reciprocal
++ * and rounded product perturb it by <3/q. Clearing 24 fraction bits
++ * truncates on the integer grid. The exact remainder lies in [-3,q+3]. */
++static MLD_ALWAYS_INLINE double mld_dmask(double t)
++{
++  double h = t * (1.0 / 8380417.0);
++  uint64_t b;
++  memcpy(&b, &h, sizeof b);
++  b &= 0xffffffffff000000ULL;
++  memcpy(&h, &b, sizeof h);
++  return t - h * 8380417.0;
++}
++
++/* In the first inverse radix-4 butterfly only a gets a bias of 16q.
++ * For W=q+6, f is in [16q-W,16q+W], e-g in [16q-2W,16q+2W],
++ * and |h|<=W.  The table lifts za,zc,zac by 3q to (2.5q,3.5q).
++ * The other two roots have magnitude <q/2. Thus each quotient t/q
++ * lies between 34q and 64q, strictly inside [2^28,2^29) with
++ * margin >400000 on both sides including reciprocal rounding.
++ * Each exact product and sum is below 64q^2 < 2^52. Clearing 24
++ * fraction bits gives floor of the quotient estimate, and subtracts
++ * an exact integer multiple of q. All three outputs therefore share
++ * [-3,q+3] in every rounding mode. That interval contains zero and
++ * has width W, just as required by every later difference bound. */
++static MLD_ALWAYS_INLINE void mld_dintt4_first_mask(
++    double *p, double *o, const double za, const double zb, const double zc,
++    const double zac, const double zbcn)
++{
++  /* p[0] already carries the 16q bias: the row pass reduces that slot
++   * with mld_dred_at(t, 2^52*1.5 + 16). */
++  const double a = p[0], b = p[1], c = o[0], d = o[1];
++  const double e = a + b, f = a - b, g = c + d, h = c - d;
++  /* Same four values as before. Only the statement order changed
++   * (both two-product sums first, then o before p, odd slot first).
++   * It is neutral for GCC-13 here and avoids two register copies per
++   * iteration once a arrives already biased. */
++  const double t1 = f * za + h * zb;
++  const double t3 = f * zac + h * zbcn;
++  o[1] = mld_dmask(t3);
++  o[0] = mld_dmask((e - g) * zc);
++  p[1] = mld_dmask(t1);
++  p[0] = e + g;
++}
++
++/* Middle GS octets use the inverses of the three forward root
++ * layers at k=8..15. Entries are duplicated for adjacent lanes.
++ * The output-specific factors are documented at the butterfly. */
++
++#define MLD_ROOT_PAIR(x) x, x
++static const double mld_inv8_mid[8][44] = {
++  {
++    MLD_ROOT_PAIR(4939629.0), MLD_ROOT_PAIR(2958752.0), MLD_ROOT_PAIR(1764473.0),
++    MLD_ROOT_PAIR(-9692202.0), MLD_ROOT_PAIR(-11799439.0), MLD_ROOT_PAIR(15299860.0),
++    MLD_ROOT_PAIR(12637400.0), MLD_ROOT_PAIR(536346688.0), MLD_ROOT_PAIR(-2164032.0),
++    MLD_ROOT_PAIR(-3477618.0), MLD_ROOT_PAIR(2594566.0), MLD_ROOT_PAIR(-2421219.0),
++    MLD_ROOT_PAIR(-1833093.0), MLD_ROOT_PAIR(-10895339.0), MLD_ROOT_PAIR(-13063579.0),
++    MLD_ROOT_PAIR(1865621.0), MLD_ROOT_PAIR(-2827883.0), MLD_ROOT_PAIR(3475313.0),
++    MLD_ROOT_PAIR(518297.0), MLD_ROOT_PAIR(-3428346.0), MLD_ROOT_PAIR(-1381644.0),
++    MLD_ROOT_PAIR(-3288651.0),
++  },
++  {
++    MLD_ROOT_PAIR(10647998.0), MLD_ROOT_PAIR(2413815.0), MLD_ROOT_PAIR(1173335.0),
++    MLD_ROOT_PAIR(-17775142.0), MLD_ROOT_PAIR(-15754491.0), MLD_ROOT_PAIR(22060718.0),
++    MLD_ROOT_PAIR(19281212.0), MLD_ROOT_PAIR(351977514.0), MLD_ROOT_PAIR(-2827823.0),
++    MLD_ROOT_PAIR(-130908.0), MLD_ROOT_PAIR(-2103850.0), MLD_ROOT_PAIR(-959372.0),
++    MLD_ROOT_PAIR(2175818.0), MLD_ROOT_PAIR(-20333633.0), MLD_ROOT_PAIR(-14591116.0),
++    MLD_ROOT_PAIR(-3861139.0), MLD_ROOT_PAIR(-2167932.0), MLD_ROOT_PAIR(3982135.0),
++    MLD_ROOT_PAIR(-4076494.0), MLD_ROOT_PAIR(1114534.0), MLD_ROOT_PAIR(1583553.0),
++    MLD_ROOT_PAIR(-484318.0),
++  },
++  {
++    MLD_ROOT_PAIR(12005367.0), MLD_ROOT_PAIR(2927766.0), MLD_ROOT_PAIR(2680678.0),
++    MLD_ROOT_PAIR(-18426761.0), MLD_ROOT_PAIR(-20698391.0), MLD_ROOT_PAIR(24269983.0),
++    MLD_ROOT_PAIR(18344387.0), MLD_ROOT_PAIR(301695012.0), MLD_ROOT_PAIR(-2594566.0),
++    MLD_ROOT_PAIR(-2421219.0), MLD_ROOT_PAIR(2167932.0), MLD_ROOT_PAIR(3982135.0),
++    MLD_ROOT_PAIR(-4123434.0), MLD_ROOT_PAIR(-18626455.0), MLD_ROOT_PAIR(-19588657.0),
++    MLD_ROOT_PAIR(130908.0), MLD_ROOT_PAIR(518297.0), MLD_ROOT_PAIR(3428346.0),
++    MLD_ROOT_PAIR(2175818.0), MLD_ROOT_PAIR(-3080533.0), MLD_ROOT_PAIR(-3697255.0),
++    MLD_ROOT_PAIR(3476931.0),
++  },
++  {
++    MLD_ROOT_PAIR(11110462.0), MLD_ROOT_PAIR(1815997.0), MLD_ROOT_PAIR(43294.0),
++    MLD_ROOT_PAIR(-17222531.0), MLD_ROOT_PAIR(-20368078.0), MLD_ROOT_PAIR(17720206.0),
++    MLD_ROOT_PAIR(18593927.0), MLD_ROOT_PAIR(335216680.0), MLD_ROOT_PAIR(-2520378.0),
++    MLD_ROOT_PAIR(2995976.0), MLD_ROOT_PAIR(-2164032.0), MLD_ROOT_PAIR(3477618.0),
++    MLD_ROOT_PAIR(2103850.0), MLD_ROOT_PAIR(-15646300.0), MLD_ROOT_PAIR(-18142478.0),
++    MLD_ROOT_PAIR(-2514922.0), MLD_ROOT_PAIR(2169718.0), MLD_ROOT_PAIR(3861139.0),
++    MLD_ROOT_PAIR(2827883.0), MLD_ROOT_PAIR(3475313.0), MLD_ROOT_PAIR(-4076494.0),
++    MLD_ROOT_PAIR(-115994.0),
++  },
++  {
++    MLD_ROOT_PAIR(12829636.0), MLD_ROOT_PAIR(1764473.0), MLD_ROOT_PAIR(2413815.0),
++    MLD_ROOT_PAIR(-21722229.0), MLD_ROOT_PAIR(-24126943.0), MLD_ROOT_PAIR(21017817.0),
++    MLD_ROOT_PAIR(22060718.0), MLD_ROOT_PAIR(268173344.0), MLD_ROOT_PAIR(-1865621.0),
++    MLD_ROOT_PAIR(-2594566.0), MLD_ROOT_PAIR(130908.0), MLD_ROOT_PAIR(-2167932.0),
++    MLD_ROOT_PAIR(-3428346.0), MLD_ROOT_PAIR(-24622954.0), MLD_ROOT_PAIR(-21159116.0),
++    MLD_ROOT_PAIR(-2175818.0), MLD_ROOT_PAIR(-871268.0), MLD_ROOT_PAIR(3697255.0),
++    MLD_ROOT_PAIR(-3572799.0), MLD_ROOT_PAIR(2827823.0), MLD_ROOT_PAIR(2421219.0),
++    MLD_ROOT_PAIR(-1050494.0),
++  },
++  {
++    MLD_ROOT_PAIR(7516665.0), MLD_ROOT_PAIR(1006343.0), MLD_ROOT_PAIR(5421665.0),
++    MLD_ROOT_PAIR(-15587499.0), MLD_ROOT_PAIR(-9692202.0), MLD_ROOT_PAIR(14591116.0),
++    MLD_ROOT_PAIR(13283216.0), MLD_ROOT_PAIR(469303352.0), MLD_ROOT_PAIR(-959372.0),
++    MLD_ROOT_PAIR(-4076494.0), MLD_ROOT_PAIR(-1460974.0), MLD_ROOT_PAIR(-1381644.0),
++    MLD_ROOT_PAIR(2995976.0), MLD_ROOT_PAIR(-14240456.0), MLD_ROOT_PAIR(-14245912.0),
++    MLD_ROOT_PAIR(-2164032.0), MLD_ROOT_PAIR(3861139.0), MLD_ROOT_PAIR(2103850.0),
++    MLD_ROOT_PAIR(3475313.0), MLD_ROOT_PAIR(1833093.0), MLD_ROOT_PAIR(1114534.0),
++    MLD_ROOT_PAIR(1056932.0),
++  },
++  {
++    MLD_ROOT_PAIR(6586074.0), MLD_ROOT_PAIR(8337123.0), MLD_ROOT_PAIR(6714490.0),
++    MLD_ROOT_PAIR(-3607244.0), MLD_ROOT_PAIR(-5452651.0), MLD_ROOT_PAIR(14596802.0),
++    MLD_ROOT_PAIR(14895213.0), MLD_ROOT_PAIR(519585854.0), MLD_ROOT_PAIR(3475313.0),
++    MLD_ROOT_PAIR(1833093.0), MLD_ROOT_PAIR(-3428346.0), MLD_ROOT_PAIR(4123434.0),
++    MLD_ROOT_PAIR(-2514922.0), MLD_ROOT_PAIR(-15379190.0), MLD_ROOT_PAIR(-15889566.0),
++    MLD_ROOT_PAIR(-3697255.0), MLD_ROOT_PAIR(-3477618.0), MLD_ROOT_PAIR(2827883.0),
++    MLD_ROOT_PAIR(-2421219.0), MLD_ROOT_PAIR(518297.0), MLD_ROOT_PAIR(-1460974.0),
++    MLD_ROOT_PAIR(-3582248.0),
++  },
++  {
++    MLD_ROOT_PAIR(10510046.0), MLD_ROOT_PAIR(2680678.0), MLD_ROOT_PAIR(6564420.0),
++    MLD_ROOT_PAIR(-12823277.0), MLD_ROOT_PAIR(-8842114.0), MLD_ROOT_PAIR(18344387.0),
++    MLD_ROOT_PAIR(19756810.0), MLD_ROOT_PAIR(360357931.0), MLD_ROOT_PAIR(130908.0),
++    MLD_ROOT_PAIR(-2167932.0), MLD_ROOT_PAIR(959372.0), MLD_ROOT_PAIR(4076494.0),
++    MLD_ROOT_PAIR(3080533.0), MLD_ROOT_PAIR(-14585016.0), MLD_ROOT_PAIR(-17875368.0),
++    MLD_ROOT_PAIR(2520378.0), MLD_ROOT_PAIR(3572799.0), MLD_ROOT_PAIR(-2827823.0),
++    MLD_ROOT_PAIR(3861139.0), MLD_ROOT_PAIR(2103850.0), MLD_ROOT_PAIR(3982135.0),
++    MLD_ROOT_PAIR(-2013733.0),
++  },
++};
++#undef MLD_ROOT_PAIR
++
++
++/* Middle GS bounds for each fixed octet. B=q+3, W=q+6.
++ * All eight inputs are either four row residues plus 16q, or
++ * single masked residues in [-3,q+3]. Their common interval
++ * has width <=4W. Differences of pairs, sums of two and sums
++ * of four have magnitudes <=4W, 8W and 16W respectively.
++ * The lifted product bounds are given below. T, the sum of eight inputs, has width
++ * <=32W and magnitude <=32B after removing its common offset.
++ * This offset O is 128q on the biased sum line and zero elsewhere.
++ * Coordinate 0 retains T. For coordinates 1 and 3 the two-term
++ * products carry 32744/-16 modulo q. Their sums carry that same
++ * scale, have magnitude <=2B and width <=2W. Coordinates
++ * 2,4,5,6,7 carry 32744/261888 and are single residues. The
++ * extra difference root includes the ratio of these two scales. */
++/* In a middle octet the eight inputs share an interval of width
++ * D=4W, W=q+6. Add Kq to a and subtract it from e; column 7
++ * holds Kq, for K=64,42,36,40,32,56,62,43 across the blocks.
++ * The sum is unchanged. The other table entries are lifted by
++ * multiples of q. For a root pair R,S the quotient centers are
++ * 2K*R for E, K*(R-S) for C/G, K*R or -K*R for the odd pairs.
++ * The errors about these centers are at most respectively 4D*|R|/q,
++ * 2D*(|R|+|S|)/q and D*(|R|+|S|)/q. Across the table, each
++ * individual product has magnitude <= 8984014962220980 < 2^53,
++ * and each sum divided by q is in [538156378,1072024813],
++ * strictly inside (2^29,2^30). All products and sums are integers
++ * exactly representable in every mode. Reciprocal and product
++ * rounding perturb t/q by <2^-52*2^30+2^-23 <3/q, also with
++ * FMA. Clearing 23 fraction bits floors that estimate to an
++ * integer and leaves a residue in [-3,q+3], of width W.
++ */
++static MLD_ALWAYS_INLINE double mld_mid_floor(double t)
++{
++  double h = t * (1.0 / 8380417.0);
++  uint64_t bits;
++  memcpy(&bits, &h, sizeof bits);
++  bits &= UINT64_C(0xffffffffff800000);
++  memcpy(&h, &bits, sizeof h);
++  return t - h * 8380417.0;
++}
++
++static MLD_ALWAYS_INLINE void mld_dintt8(double *pa, double *pb,
++        double *pc, double *pd, double *pe, double *pf, double *pg, double *ph,
++        const double *r, unsigned rs)
++{
++  const double a = *pa + r[7 * rs], b = *pb, c = *pc, d = *pd;
++  const double e = *pe - r[7 * rs], f = *pf, g = *pg, h = *ph;
++  const double u = a + b, v = c + d, w = e + f, t = g + h;
++  const double i = a - b, j = c - d, k = e - f, l = g - h;
++  /* The store order is a code-generation choice only (pc before pe):
++   * the values are unchanged. */
++  *pa = (u + v) + (w + t);
++  *pc = mld_mid_floor((u - v) * r[rs] + (w - t) * r[3 * rs]);
++  *pe = mld_mid_floor(((u + v) - (w + t)) * r[0]);
++  *pg = mld_mid_floor((u - v) * r[2 * rs] + (w - t) * r[4 * rs]);
++  {
++    const double x1 = mld_mid_floor(i * r[5 * rs] + j * r[9 * rs]);
++    const double x2 = mld_mid_floor(k * r[13 * rs] + l * r[17 * rs]);
++    const double y1 = mld_mid_floor(i * r[6 * rs] + j * r[10 * rs]);
++    const double y2 = mld_mid_floor(k * r[14 * rs] + l * r[18 * rs]);
++    *pb = x1 + x2;
++    *pd = y1 + y2;
++    *pf = mld_dred((x1 - x2) * r[21 * rs]);
++    *ph = mld_dred((y1 - y2) * r[21 * rs]);
++  }
++}
++
++
++
++/* Only middle coordinate 0 feeds this octet. Its eight inputs have
++ * a common offset O and width L<=32W. Their sum after subtracting
++ * 8O has magnitude <=256B. The centered final multiplier is
++ * 32744=1/(256*4094) mod q. The raw sum path has magnitude
++ * <=(1024q+256B)*32744 < 2^49. Only output 0 has O=128q.
++ * Its correction subtracts 1024q*32744 exactly. The corrected
++ * sum is within 256B*32744 < 8400000q. The C/G rows are within
++ * 64W*(6977+39713) < 3000000q. The E and four odd rows are
++ * within 128W*3389843 and 32W*8119770, respectively, both
++ * below 2^52. Their coarse reductions give magnitude
++ * <=q+2^52*8191/2^23 < 530000q.
++ * For width L the four pair differences are within L; differences
++ * between sums of two and sums of four are within 2L and 4L.
++ * In a Walsh row with original coefficients P,C,D,T, pairing
++ * the reversed rows gives half-sums and half-differences of P,T
++ * and C,D. Each product or two-product partial is within
++ * L*(|P|+|C|+|D|+|T|) < 2^52, so every half-unit is exact in
++ * binary64. Recombining restores an integer four-product row.
++ * After subtracting 8192*ct1+pd, whose magnitude is <2^29,
++ * the exact signed HighBits argument has magnitude <14000000q. */
++static MLD_ALWAYS_INLINE void mld_inv8_last(const double *p, double *out)
++{
++  const double a = p[0], b = p[16], c = p[32], d = p[48];
++  const double e = p[64], f = p[80], g = p[96], h = p[112];
++  const double u = a + b, v = c + d, w = e + f, t = g + h;
++  const double i = a - b, j = c - d, k = e - f, l = g - h;
++  const double cu = u - v, cw = w - t;
++  const double ep = ((u + v) - (w + t)) * 3389843.0;
++  out[0] = ((u + v) + (w + t)) * 32744.0;
++  out[128] = mld_dred23(ep);
++  /* These exact half-sums of the previous two centered roots give
++   * (x*cu+y*cw,y*cu+x*cw) using two products. With
++   * |cu|,|cw| <= 2H*W, each partial is bounded by
++   * 2H*W*(|x|+|y|) < 2^52 even for H=32. */
++  const double es = (cu + cw) * 23345.0;
++  const double ed = (cu - cw) * -16368.0;
++  out[64] = es + ed;
++  out[192] = es - ed;
++  const double a1 = i + l, b1 = j + k, c1 = i - l, d1 = j - k;
++  /* A*a+B*b and B*a-A*b share B*(a+b). With input
++   * width L, |a|,|b| <= 2L and |a+b| <= 4L. The three
++   * products are bounded by 4L*(|A|+|B|) < 2^53
++   * for each band (L <= 32W, 2W, W, respectively).
++   * The recombined integers equal the original exact rows. */
++  const double common = (a1 + b1) * 470445.0;
++  const double x0 = common + a1 * -2434970.0;
++  const double y0 = common - b1 * -1494080.0;
++  const double x1 = c1 * -1047808.0 + d1 * -2095360.0;
++  const double y1 = d1 * -1047808.0 - c1 * -2095360.0;
++  const double z0 = x0 + x1, z1 = y0 + y1;
++  const double z2 = y0 - y1, z3 = x0 - x1;
++  out[32] = mld_dred23(z0);
++  out[96] = mld_dred23(z1);
++  out[160] = mld_dred23(z2);
++  out[224] = mld_dred23(z3);
++}
++
++
++/* Final octets for middle coordinates 1 and 3 use J=-16,
++ * canceling their middle scale and the forward normalization.
++ * At each fixed within-octet coordinate the eight inputs share
++ * one interval of width L<=2W and (after any stated correction)
++ * magnitude <=2B. The absolute bounds for the sum, E, C/G
++ * and odd rows are 8*|J|*2B, 4L*1507351, 2L*3108082 and
++ * L*6073012. Each is below 12432338q in every mode.
++ * For width L the four pair differences are within L; differences
++ * between sums of two and sums of four are within 2L and 4L.
++ * In a Walsh row with original coefficients P,C,D,T, pairing
++ * the reversed rows gives half-sums and half-differences of P,T
++ * and C,D. Each product or two-product partial is within
++ * L*(|P|+|C|+|D|+|T|) < 2^52, so every half-unit is exact in
++ * binary64. Recombining restores an integer four-product row.
++ * After subtracting 8192*ct1+pd, whose magnitude is <2^29,
++ * the exact signed HighBits argument has magnitude <14000000q. */
++static MLD_ALWAYS_INLINE void mld_inv8_last_scaled(const double *p, double *out)
++{
++  const double a = p[0], b = p[16], c = p[32], d = p[48];
++  const double e = p[64], f = p[80], g = p[96], h = p[112];
++  const double u = a + b, v = c + d, w = e + f, t = g + h;
++  const double i = a - b, j = c - d, k = e - f, l = g - h;
++  const double cu = u - v, cw = w - t;
++  const double ep = ((u + v) - (w + t)) * 1507351.0;
++  out[0] = ((u + v) + (w + t)) * -16.0;
++  out[128] = ep;
++  /* These exact half-sums of the previous two centered roots give
++   * (x*cu+y*cw,y*cu+x*cw) using two products. With
++   * |cu|,|cw| <= 2H*W, each partial is bounded by
++   * 2H*W*(|x|+|y|) < 2^52 even for H=32. */
++  const double es = (cu + cw) * 1554041.0;
++  const double ed = (cu - cw) * -32752.0;
++  out[64] = es + ed;
++  out[192] = es - ed;
++  const double a1 = i + l, b1 = j + k, c1 = i - l, d1 = j - k;
++  /* A*a+B*b and B*a-A*b share B*(a+b). With input
++   * width L, |a|,|b| <= 2L and |a+b| <= 4L. The three
++   * products are bounded by 4L*(|A|+|B|) < 2^53
++   * for each band (L <= 32W, 2W, W, respectively).
++   * The recombined integers equal the original exact rows. */
++  const double common = (a1 + b1) * 2047270.0;
++  const double x0 = common + a1 * -2988160.0;
++  const double y0 = common - b1 * 1106380.0;
++  const double x1 = c1 * 512.0 + d1 * -2095616.0;
++  const double y1 = d1 * 512.0 - c1 * -2095616.0;
++  const double z0 = x0 + x1, z1 = y0 + y1;
++  const double z2 = y0 - y1, z3 = x0 - x1;
++  out[32] = z0;
++  out[96] = z1;
++  out[160] = z2;
++  out[224] = z3;
++}
++
++
++/* Final octets for middle coordinates 2,4,5,6,7 use J=261888,
++ * canceling their middle scale and the forward normalization.
++ * At each fixed within-octet coordinate the eight inputs share
++ * one interval of width L<=W and (after any stated correction)
++ * magnitude <=B. The absolute bounds for the sum, E, C/G
++ * and odd rows are 8*|J|*B, 4L*373520, 2L*3954986 and
++ * L*12582298. Each is below 12582309q in every mode.
++ * For width L the four pair differences are within L; differences
++ * between sums of two and sums of four are within 2L and 4L.
++ * In a Walsh row with original coefficients P,C,D,T, pairing
++ * the reversed rows gives half-sums and half-differences of P,T
++ * and C,D. Each product or two-product partial is within
++ * L*(|P|+|C|+|D|+|T|) < 2^52, so every half-unit is exact in
++ * binary64. Recombining restores an integer four-product row.
++ * After subtracting 8192*ct1+pd, whose magnitude is <2^29,
++ * the exact signed HighBits argument has magnitude <14000000q. */
++static MLD_ALWAYS_INLINE void mld_inv8_last_one(const double *p, double *out)
++{
++  const double a = p[0], b = p[16], c = p[32], d = p[48];
++  const double e = p[64], f = p[80], g = p[96], h = p[112];
++  const double u = a + b, v = c + d, w = e + f, t = g + h;
++  const double i = a - b, j = c - d, k = e - f, l = g - h;
++  const double cu = u - v, cw = w - t;
++  const double ep = ((u + v) - (w + t)) * -373520.0;
++  out[0] = ((u + v) + (w + t)) * 261888.0;
++  out[128] = ep;
++  /* These exact half-sums of the previous two centered roots give
++   * (x*cu+y*cw,y*cu+x*cw) using two products. With
++   * |cu|,|cw| <= 2H*W, each partial is bounded by
++   * 2H*W*(|x|+|y|) < 2^52 even for H=32. */
++  const double es = (cu + cw) * -1977493.0;
++  const double ed = (cu - cw) * -261952.0;
++  out[64] = es + ed;
++  out[192] = es - ed;
++  const double a1 = i + l, b1 = j + k, c1 = i - l, d1 = j - k;
++  /* A*a+B*b and B*a-A*b share B*(a+b). With input
++   * width L, |a|,|b| <= 2L and |a+b| <= 4L. The three
++   * products are bounded by 4L*(|A|+|B|) < 2^53
++   * for each band (L <= 32W, 2W, W, respectively).
++   * The recombined integers equal the original exact rows. */
++  const double common = (a1 + b1) * 3572223.0;
++  const double x0 = common + a1 * -6291149.0;
++  const double y0 = common - b1 * 853297.0;
++  const double x1 = c1 * 1.0 + d1 * -4093.0;
++  const double y1 = d1 * 1.0 - c1 * -4093.0;
++  const double z0 = x0 + x1, z1 = y0 + y1;
++  const double z2 = y0 - y1, z3 = x0 - x1;
++  out[32] = z0;
++  out[96] = z1;
++  out[160] = z2;
++  out[224] = z3;
++}
++
++static MLD_ALWAYS_INLINE void mld_invntt_d(double *MLD_RESTRICT r,
++                                            double *MLD_RESTRICT x)
++{
++  double *const y = x + MLDSA_N / 2;
++  unsigned b, j, s;
++  /* layers 1-2: distances 1 and 2 */
++  for (s = 0; s < MLDSA_N / 8; s++)
++  {
++    const double *z = mld_dzi + s;
++    double *p = x + 2 * s, *o = y + 2 * s;
++    mld_dintt4_first_mask(p, o, z[MLD_DZI_S1_ZA],
++               z[MLD_DZI_S1_ZB], z[MLD_DZI_S1_ZC], z[MLD_DZI_S1_ZAC],
++               z[MLD_DZI_S1_ZBCN]);
++    mld_dintt4_first_mask(p + 64, o + 64,
++               z[MLD_DZI_S1_ZA + 32], z[MLD_DZI_S1_ZB + 32],
++               z[MLD_DZI_S1_ZC + 32], z[MLD_DZI_S1_ZAC + 32],
++               z[MLD_DZI_S1_ZBCN + 32]);
++  }
++  /* Middle distances 4, 8, 16 are 2, 4, 8 slots in either half. */
++#define MLD_INVOCT(block) \
++  { \
++    for (j = 0; j < 2; j++) \
++    { \
++      double *p = x + 16 * (block) + j, *o = y + 16 * (block) + j; \
++      const double *z = mld_inv8_mid[(block)] + j; \
++      mld_dintt8(p, p + 2, p + 4, p + 6, p + 8, p + 10, p + 12, p + 14, z, 2); \
++      mld_dintt8(o, o + 2, o + 4, o + 6, o + 8, o + 10, o + 12, o + 14, z, 2); \
++    } \
++  }
++  for (b = 0; b < 8; b += 2)
++  {
++    MLD_INVOCT(b)
++    MLD_INVOCT(b + 1)
++  }
++#undef MLD_INVOCT
++  /* Final distances 32,64,128 are 16,32,64 slots in either half. */
++#define MLD_INV8_BAND(lo, hi, func) \
++  for (j = (lo); j < (hi); j += 2) \
++  { \
++    unsigned k; \
++    for (k = 0; k < 2; k++) \
++    { \
++      func(x + j + k, r + 2 * j + k); \
++      func(y + j + k, r + 2 * j + 2 + k); \
++    } \
++  }
++  MLD_INV8_BAND(0,2, mld_inv8_last)
++  MLD_INV8_BAND(2,4, mld_inv8_last_scaled)
++  MLD_INV8_BAND(4,6, mld_inv8_last_one)
++  MLD_INV8_BAND(6,8, mld_inv8_last_scaled)
++  MLD_INV8_BAND(8,16, mld_inv8_last_one)
++#undef MLD_INV8_BAND
++
++  r[0] -= 280994175229952.0;
++}
++
++#ifndef MLD_POLY_UNIFORM_NBLOCKS
++#define MLD_POLY_UNIFORM_NBLOCKS \
++  ((768 + MLD_STREAM128_BLOCKBYTES - 1) / MLD_STREAM128_BLOCKBYTES)
++#endif
++/* Reference: `mld_rej_uniform()` in the reference implementation @[REF].
++ *            - Our signature differs from the reference implementation
++ *              in that it adds the offset and always expects the base of the
++ *              target buffer. This avoids shifting the buffer base in the
++ *              caller, which appears tricky to reason about. */
++/* Four bytes at p as a little-endian word. */
++static MLD_ALWAYS_INLINE uint32_t mld_rej_load32(const uint8_t *p)
++{
++  uint32_t w;
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  memcpy(&w, p, 4);
++#else
++  w = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
++      ((uint32_t)p[3] << 24);
++#endif
++  return w;
++}
++
++/* Read two three-byte candidates with one byte of padding on each
++ * side. Keeping the first shifted by eight bits gives two separate
++ * 32-bit lanes. Even the largest value (2^23-1)*256 fits int32_t.
++ * The scale follows the output index, independently of rejections. */
++static MLD_ALWAYS_INLINE uint64_t mld_rej_pair(const uint8_t *p)
++{
++  uint64_t v;
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  memcpy(&v, p - 1, 8);
++#else
++  v = (uint64_t)mld_rej_load32(p - 1) | ((uint64_t)mld_rej_load32(p + 3) << 32);
++#endif
++  return v & 0x007fffff7fffff00ULL;
++}
++
++/* j is an even output index after the unique rejected candidate.
++ * The replacement and every surviving candidate are already validated.
++ * Advancing the stream by three bytes preserves the 256,1 lane scales. */
++static MLD_NOINLINE void mld_rej_shift_tail(int32_t *MLD_RESTRICT a,
++                                            const uint8_t *MLD_RESTRICT p,
++                                            unsigned j)
++{
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++#define MLD_SLIDE_PAIR(k) \
++  { uint64_t v = mld_rej_pair(p + 3*((k)+1)); memcpy(a + (k), &v, 8); }
++#else
++#define MLD_SLIDE_PAIR(k) \
++  { uint64_t v = mld_rej_pair(p + 3*((k)+1)); \
++    a[k] = (int32_t)(v & UINT32_MAX); a[(k)+1] = (int32_t)(v >> 32); }
++#endif
++  /* j is even. At most one pair precedes a quartet boundary. */
++  if ((j & 2U) != 0)
++  {
++    MLD_SLIDE_PAIR(j)
++    j += 2;
++  }
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++#define MLD_SLIDE_GROUP(k) \
++  { \
++    uint64_t shifted[2]; \
++    for (unsigned h = 0; h < 2; h++) \
++      shifted[h] = mld_rej_pair(p + 3*((k)+2*h+1)); \
++    memcpy(a + (k), shifted, sizeof(shifted)); \
++  }
++#else
++#define MLD_SLIDE_GROUP(k) \
++  for (unsigned h = 0; h < 4; h += 2) { MLD_SLIDE_PAIR((k)+h) }
++#endif
++  switch (j)
++  {
++  case 0: MLD_SLIDE_GROUP(0) /* fall through */
++  case 4: MLD_SLIDE_GROUP(4) /* fall through */
++  case 8: MLD_SLIDE_GROUP(8) /* fall through */
++  case 12: MLD_SLIDE_GROUP(12) /* fall through */
++  case 16: MLD_SLIDE_GROUP(16) /* fall through */
++  case 20: MLD_SLIDE_GROUP(20) /* fall through */
++  case 24: MLD_SLIDE_GROUP(24) /* fall through */
++  case 28: MLD_SLIDE_GROUP(28) /* fall through */
++  case 32: MLD_SLIDE_GROUP(32) /* fall through */
++  case 36: MLD_SLIDE_GROUP(36) /* fall through */
++  case 40: MLD_SLIDE_GROUP(40) /* fall through */
++  case 44: MLD_SLIDE_GROUP(44) /* fall through */
++  case 48: MLD_SLIDE_GROUP(48) /* fall through */
++  case 52: MLD_SLIDE_GROUP(52) /* fall through */
++  case 56: MLD_SLIDE_GROUP(56) /* fall through */
++  case 60: MLD_SLIDE_GROUP(60) /* fall through */
++  default: break;
++  }
++#undef MLD_SLIDE_GROUP
++#undef MLD_SLIDE_PAIR
++}
++
++/* Resolve a group whose conservative screen fired, returning the
++ * next byte or NULL when the four-rejection allowance is exhausted. */
++static MLD_NOINLINE const uint8_t *
++mld_rej_repair64(int32_t *MLD_RESTRICT a, const uint8_t *MLD_RESTRICT p,
++                 const uint8_t *limit, uint64_t b0, uint64_t b1)
++{
++  unsigned i;
++  /* If only one original candidate rejects and the replacement is
++   * valid, every following output comes from one position later.
++   * Each flagged lane is checked against q exactly. The extra wide
++   * read still fits 784 bytes when at most three rejects preceded
++   * this group. Other cases take the general repair below. */
++  {
++    unsigned int hit = 64;
++    uint32_t tags[4];
++    memcpy(tags, &b0, 8);
++    memcpy(tags + 2, &b1, 8);
++    /* Each screened 32-bit lane has a tag for each eight positions. A
++     * lane with a zero tag cannot contain a rejected sample.
++     * Record its first actual rejection and fall back on a second. */
++#define MLD_TRY_HIT(k, threshold) \
++    if (a[(k)] >= (threshold)) { if (hit != 64) goto multiple; hit = (k); }
++#define MLD_HALF(c, d, threshold)          \
++    MLD_TRY_HIT((c)+(d)+0,threshold) MLD_TRY_HIT((c)+(d)+4,threshold) \
++    MLD_TRY_HIT((c)+(d)+8,threshold) MLD_TRY_HIT((c)+(d)+12,threshold) \
++    MLD_TRY_HIT((c)+(d)+16,threshold) MLD_TRY_HIT((c)+(d)+20,threshold) \
++    MLD_TRY_HIT((c)+(d)+24,threshold) MLD_TRY_HIT((c)+(d)+28,threshold)
++#define MLD_TRY_LANE(c, threshold) \
++    if (tags[c] & 65536U) { MLD_HALF(c,0,threshold) } \
++    if (tags[c] & 131072U) { MLD_HALF(c,32,threshold) }
++    MLD_TRY_LANE(0, 256 * MLDSA_Q) MLD_TRY_LANE(1, MLDSA_Q)
++    MLD_TRY_LANE(2, 256 * MLDSA_Q) MLD_TRY_LANE(3, MLDSA_Q)
++#undef MLD_HALF
++#undef MLD_TRY_LANE
++#undef MLD_TRY_HIT
++    if (hit == 64)
++    {
++      return p + 192;
++    }
++    if (p < limit && (mld_rej_load32(p + 192) & 0x7fffff) < MLDSA_Q)
++    {
++      unsigned j = hit;
++      if ((j & 1) != 0)
++      {
++        a[j] = (int32_t)(mld_rej_load32(p + 3*(j+1)) & 0x7fffff);
++        j++;
++      }
++      mld_rej_shift_tail(a, p, j);
++      return p + 195;
++    }
++  }
++multiple:
++  for (i = 0; i < 64; i += 2)
++  {
++    /* The high bit of each lane flags rejection after adding
++     * 2^31 - L*q for its scale L (256 or 1). Even the largest
++     * raw lane plus its bias is below 2^32; neither lane carries. */
++    const uint64_t v = mld_rej_pair(p);
++    if (((v + 0x7f801fff001fff00ULL) & 0x8000000080000000ULL) == 0)
++    {
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++      memcpy(a + i, &v, 8);
++#else
++      a[i] = (int32_t)(v & 0x7fffffff);
++      a[i + 1] = (int32_t)(v >> 32);
++#endif
++      p += 6;
++    }
++    else
++    {
++      uint32_t x, y;
++      do
++      {
++        if (p > limit + 3 * i)
++        {
++          return 0;
++        }
++        x = mld_rej_load32(p) & 0x7fffff;
++        p += 3;
++      } while (x >= MLDSA_Q);
++      do
++      {
++        if (p > limit + 3 * (i + 1))
++        {
++          return 0;
++        }
++        y = mld_rej_load32(p) & 0x7fffff;
++        p += 3;
++      } while (y >= MLDSA_Q);
++      a[i] = (int32_t)(x << 8);
++      a[i + 1] = (int32_t)y;
++    }
++  }
++  return p;
++}
++
++/* RejNTTPoly fast path: the leading padding word and 784 initialized
++ * stream bytes hold 256 outputs with up to four rejections. The last wide
++ * load ends no later than stream byte 3*(256+4) = 780. Check the high
++ * halves of packed quartet lanes before inspecting individual candidates.
++ * When two or more candidates reject, the general pair loop uses the
++ * exact threshold for each lane. A lack of lookahead returns zero for a
++ * complete rescan and, if necessary, further SHAKE blocks.
++ * Exemption (3): the cursors and choices depend only on public rho. */
++static int mld_rej_scaled(int32_t *MLD_RESTRICT a,
++                          const uint8_t *MLD_RESTRICT buf)
++{
++  const uint8_t *p = buf + 8;
++  unsigned int g, i;
++  for (g = 0; g < MLDSA_N; g += 64)
++  {
++    /* The first quartet of each half supplies its initial maxima. Only the
++     * nonnegative high halves decide whether a lane needs repair. */
++    int16_t largest[2][8];
++    uint64_t b0, b1;
++    const uint32_t mask[4] = {0x7fffff00, 0x7fffff, 0x7fffff00, 0x7fffff};
++
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++#define MLD_REJ_LOAD4(t, ptr)                                            \
++  memcpy(t, (ptr) - 1, 8);                                               \
++  memcpy((t) + 2, (ptr) + 5, 8);
++#else
++#define MLD_REJ_LOAD4(t, ptr)                                            \
++  (t)[0] = mld_rej_load32((ptr) - 1);                                    \
++  (t)[1] = mld_rej_load32((ptr) + 3);                                    \
++  (t)[2] = mld_rej_load32((ptr) + 5);                                    \
++  (t)[3] = mld_rej_load32((ptr) + 9);
++#endif
++#define MLD_REJ_4(k)                                                        \
++  {                                                                         \
++    uint32_t t[4];                                                          \
++    int16_t *const maximum = largest[(k) / 32];                             \
++    MLD_REJ_LOAD4(t, p + 3 * (k))                                           \
++    for (i = 0; i < 4; i++)                                                 \
++    {                                                                       \
++      uint32_t v = t[i] & mask[i];                                          \
++      a[g + (k) + i] = (int32_t)v;                                          \
++      t[i] = v;                                                             \
++    }                                                                       \
++    for (i = 0; i < 8; i++)                                                 \
++    {                                                                       \
++      int16_t u;                                                            \
++      memcpy(&u, (const uint8_t *)t + 2*i, 2);                              \
++      maximum[i] = (k) % 32 == 0 || u > maximum[i] ? u : maximum[i];        \
++    }                                                                       \
++  }
++    MLD_REJ_4(0) MLD_REJ_4(4) MLD_REJ_4(8) MLD_REJ_4(12)
++    MLD_REJ_4(16) MLD_REJ_4(20) MLD_REJ_4(24) MLD_REJ_4(28)
++    MLD_REJ_4(32) MLD_REJ_4(36) MLD_REJ_4(40) MLD_REJ_4(44)
++    MLD_REJ_4(48) MLD_REJ_4(52) MLD_REJ_4(56) MLD_REJ_4(60)
++#undef MLD_REJ_4
++#undef MLD_REJ_LOAD4
++    /* A scaled candidate can reject only at high halves >= 32736,
++     * an unscaled one at >= 127. Compare the four high halves in
++     * their native word positions. Low halves cannot exceed INT16_MAX.
++     * Bits 16 and 17 of each native word flag its first and second
++     * group of eight candidates for exact checks. */
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++    const uint32_t words[4] = {0x7fdf7fff, 0x007e7fff, 0x7fdf7fff, 0x007e7fff};
++    int16_t bound[8];
++    int16_t combined[8];
++    uint16_t test[8];
++    uint16_t screen[8];
++    memcpy(bound, words, sizeof(bound));
++    /* The maximum over both halves exceeds its bound exactly when at
++     * least one half does. Only then are the per-half flags needed. */
++    for (i = 0; i < 8; i++)
++    {
++      combined[i] = largest[0][i] > largest[1][i] ? largest[0][i]
++                                                    : largest[1][i];
++      test[i] = (uint16_t)-(combined[i] > bound[i]);
++    }
++    memcpy(&b0, test, 8);
++    memcpy(&b1, test + 4, 8);
++    if ((b0 | b1) == 0)
++    {
++      p += 3 * 64;
++      continue;
++    }
++    for (i = 0; i < 8; i++)
++      screen[i] = (uint16_t)((largest[0][i] > bound[i]) +
++                             2 * (largest[1][i] > bound[i]));
++    memcpy(&b0, screen, 8);
++    memcpy(&b1, screen + 4, 8);
++#else
++    /* In the generic byte decoder, send all four lanes of both halves
++     * through exact comparisons. No native halfword layout is assumed. */
++    (void)largest;
++    b0 = b1 = UINT64_C(0x0003000000030000);
++#endif
++    if ((b0 | b1) == 0)
++    {
++      p += 3 * 64;
++    }
++    else
++    {
++      p = mld_rej_repair64(a + g, p, buf + 8 + 3*(g + 4), b0, b1);
++      if (p == NULL)
++        return 0;
++    }
++  }
++  return 1;
++}
++
++MLD_STATIC_TESTABLE unsigned int mld_rej_uniform_c(int32_t *a,
++                                                   unsigned int target,
++                                                   unsigned int offset,
++                                                   const uint8_t *buf,
++                                                   unsigned int buflen)
++__contract__(
++  requires(offset <= target && target <= MLDSA_N)
++  requires(buflen <= (MLD_POLY_UNIFORM_NBLOCKS * MLD_STREAM128_BLOCKBYTES) && buflen % 3 == 0)
++  requires(memory_no_alias(a, sizeof(int32_t) * target))
++  requires(memory_no_alias(buf, buflen))
++  requires(array_bound(a, 0, offset, 0, MLDSA_Q))
++  assigns(memory_slice(a, sizeof(int32_t) * target))
++  ensures(offset <= return_value && return_value <= target)
++  ensures(array_bound(a, 0, return_value, 0, MLDSA_Q))
++)
++{
++  size_t ctr;
++  unsigned int pos;
++  uint32_t t;
++  mld_assert_bound(a, offset, 0, MLDSA_Q);
++
++  ctr = offset;
++  pos = 0;
++  /* pos + 3 cannot overflow due to the assumption
++  buflen <= (MLD_POLY_UNIFORM_NBLOCKS * MLD_STREAM128_BLOCKBYTES) */
++  while (ctr < target && pos + 3 <= buflen)
++  __loop__(
++    invariant(offset <= ctr && ctr <= target && pos <= buflen)
++    invariant(array_bound(a, 0, ctr, 0, MLDSA_Q))
++    decreases(buflen - pos))
++  {
++    t = buf[pos++];
++    t |= (uint32_t)buf[pos++] << 8;
++    t |= (uint32_t)buf[pos++] << 16;
++    t &= 0x7FFFFF;
++
++    if (t < MLDSA_Q)
++    {
++      a[ctr++] = (int32_t)t;
++    }
++  }
++
++  mld_assert_bound(a, ctr, 0, MLDSA_Q);
++
++  return (unsigned int)ctr;
++}
++/**
++ * Sample uniformly random coefficients in [0, MLDSA_Q-1] by performing
++ * rejection sampling on an array of random bytes.
++ *
++ * @param[out] a      Pointer to output array (allocated).
++ * @param      target Requested number of coefficients to sample.
++ * @param      offset Number of coefficients already sampled.
++ * @param[in]  buf    Array of random bytes to sample from.
++ * @param      buflen Length of array of random bytes (must be multiple of 3).
++ *
++ * @return Number of sampled coefficients. Can be smaller than len if not
++ *         enough random bytes were given.
++ */
++
++/* Reference: `mld_rej_uniform()` in the reference implementation @[REF].
++ *            - Our signature differs from the reference implementation
++ *              in that it adds the offset and always expects the base of the
++ *              target buffer. This avoids shifting the buffer base in the
++ *              caller, which appears tricky to reason about. */
++static unsigned int mld_rej_uniform(int32_t *a, unsigned int target,
++                                    unsigned int offset, const uint8_t *buf,
++                                    unsigned int buflen)
++__contract__(
++  requires(offset <= target && target <= MLDSA_N)
++  requires(buflen <= (MLD_POLY_UNIFORM_NBLOCKS * MLD_STREAM128_BLOCKBYTES) && buflen % 3 == 0)
++  requires(memory_no_alias(a, sizeof(int32_t) * target))
++  requires(memory_no_alias(buf, buflen))
++  requires(array_bound(a, 0, offset, MLDSA_N, 0, MLDSA_Q))
++  assigns(memory_slice(a, sizeof(int32_t) * target))
++  ensures(offset <= return_value && return_value <= target)
++  ensures(array_bound(a, 0, return_value, MLDSA_N, 0, MLDSA_Q))
++)
++{
++#if defined(MLD_USE_NATIVE_REJ_UNIFORM)
++  int ret;
++  mld_assert_bound(a, offset, 0, MLDSA_Q);
++  if (offset == 0)
++  {
++    ret = mld_rej_uniform_native(a, target, buf, buflen);
++    if (ret != MLD_NATIVE_FUNC_FALLBACK)
++    {
++      unsigned res = (unsigned)ret;
++      mld_assert_bound(a, res, 0, MLDSA_Q);
++      return res;
++    }
++  }
++#endif /* MLD_USE_NATIVE_REJ_UNIFORM */
++
++  return mld_rej_uniform_c(a, target, offset, buf, buflen);
++}
++
++static MLD_ALWAYS_INLINE void mld_pack_w1_scaled(uint8_t r[MLDSA_POLYW1_PACKEDBYTES_88],
++                                      const mld_poly *a, unsigned half)
++{
++#if !defined(MLD_SYS_LITTLE_ENDIAN)
++  unsigned int i;
++#endif
++
++  mld_assert_bound(a->coeffs, MLDSA_N, 0,
++                   ((MLDSA_Q - 1) / (2 * MLDSA_GAMMA2_88)) << half);
++
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  /* Adapted from cardanobikes-sparse-ct1-2. Four
++   * coefficients below 44 occupy bits 0,32,12,44 in t. The right shift
++   * places the second and fourth coefficients at bits 6 and 18. For
++   * doubled values, clear the three direction bits which would collide
++   * at positions 32, 12 and 44. In the product by 1+2^26 the six-bit
++   * fields occupy disjoint ranges 27..50; the low bit is discarded. */
++  /* Load 1+2^26 once per row. With a register multiplier, gcc-13 folds
++   * each quartet with one multiply instead of a shift and an add. */
++  const volatile uint64_t fold_constant = UINT64_C(0x4000001);
++  const uint64_t fold = fold_constant;
++#define MLD_W1_CARDANO(g, w)                                          \
++  {                                                                  \
++    uint64_t x, y, t;                                                \
++    memcpy(&x, a->coeffs + 4*(g), sizeof(x));                        \
++    memcpy(&y, a->coeffs + 4*(g) + 2, sizeof(y));                    \
++    t = x | (y << 12);                                                \
++    if (half) t &= ~UINT64_C(0x0000100100001000);                     \
++    (w) = (uint32_t)((t * fold) >> (26 + half));                    \
++  }
++#define MLD_W1_CPUT(g, n) { uint32_t w; MLD_W1_CARDANO(g, w) memcpy(r + 3*(g), &w, n); }
++#define MLD_W1_EIGHT(o) \
++  MLD_W1_CPUT((o)+0, 4) MLD_W1_CPUT((o)+1, 4) MLD_W1_CPUT((o)+2, 4) MLD_W1_CPUT((o)+3, 4) \
++  MLD_W1_CPUT((o)+4, 4) MLD_W1_CPUT((o)+5, 4) MLD_W1_CPUT((o)+6, 4) MLD_W1_CPUT((o)+7, 4)
++  MLD_W1_EIGHT(0) MLD_W1_EIGHT(8) MLD_W1_EIGHT(16) MLD_W1_EIGHT(24)
++  MLD_W1_EIGHT(32) MLD_W1_EIGHT(40) MLD_W1_EIGHT(48)
++#undef MLD_W1_EIGHT
++  MLD_W1_CPUT(56, 4) MLD_W1_CPUT(57, 4) MLD_W1_CPUT(58, 4) MLD_W1_CPUT(59, 4)
++  MLD_W1_CPUT(60, 4) MLD_W1_CPUT(61, 4) MLD_W1_CPUT(62, 4) MLD_W1_CPUT(63, 3)
++#undef MLD_W1_CPUT
++#undef MLD_W1_CARDANO
++#else
++  for (i = 0; i < MLDSA_N / 4; i++)
++  {
++    const uint32_t w = ((uint32_t)a->coeffs[4 * i] >> half) |
++                       (((uint32_t)a->coeffs[4 * i + 1] >> half) << 6) |
++                       (((uint32_t)a->coeffs[4 * i + 2] >> half) << 12) |
++                       (((uint32_t)a->coeffs[4 * i + 3] >> half) << 18);
++    r[3 * i] = (uint8_t)w;
++    r[3 * i + 1] = (uint8_t)(w >> 8);
++    r[3 * i + 2] = (uint8_t)(w >> 16);
++  }
++#endif
++}
+diff --git a/src/verify2.inc b/src/verify2.inc
+new file mode 100644
+--- /dev/null
++++ b/src/verify2.inc
+@@ -0,0 +1,1484 @@
++/*
++ * Copyright (c) The mldsa-native project authors
++ * Copyright (c) The mlkem-native project authors
++ * Derived from aravasio-shared-keccak-middle (#112) and lisicky-parity.
++ * SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
++ */
++#if !defined(MLD_CONFIG_NO_VERIFY_API)
++/* pqverify: SHAKE on two-way interleaved Keccak states (lane i of state j at
++ * l[2 * i + j]), so that every permutation does the work of two
++ * (the paired entry points in fips202/keccakf1600.c). ExpandA, tr = H(pk),
++ * mu, SampleInBall and the first four blocks of the hash of w1 run on such
++ * pairs. The alignment only lets the compiler load both states of a lane
++ * with one aligned vector load; nothing depends on it for correctness. */
++typedef union
++{
++  uint64_t l[2 * MLD_KECCAK_LANES];
++  int64_t s[2 * MLD_KECCAK_LANES];
++} MLD_ALIGN mld_x2_state;
++
++typedef union
++{
++  uint64_t l[200];
++  int64_t s[200];
++} MLD_ALIGN mld_x2_scratch;
++
++typedef struct
++{
++  mld_x2_state st;
++  mld_x2_scratch x;
++} mld_x2_work;
++static void mld_x2_last_a(mld_x2_work *w, uint64_t *out);
++static MLD_ALWAYS_INLINE void mld_x2_next1(mld_x2_work *w, uint64_t *out);
++static MLD_ALWAYS_INLINE void mld_x2_last1(mld_x2_work *w, uint64_t *out);
++static void mld_x2_next2(mld_x2_work *w, mld_x2_state *in, uint64_t *out0);
++static void mld_x2_fifth_a(mld_x2_state *out, const mld_x2_state *fourth);
++
++/* Eight scratch words immediately beyond bank P preserve the two
++ * fourth-block capacities across an in-place matrix-only squeeze. */
++#define MLD_X2_SAVED_CAP 150
++#define MLD_X2_RATE128 168
++#define MLD_X2_RATE256 136
++#define MLD_X2_NBLK 5 /* MLD_POLY_UNIFORM_NBLOCKS */
++/* A leading padding word plus all five SHAKE128 blocks. */
++#define MLD_X2_BUFWORDS (1 + MLD_X2_NBLK * MLD_X2_RATE128 / 8)
++
++static MLD_ALWAYS_INLINE uint64_t mld_load64_le(const uint8_t *p)
++{
++  uint64_t w;
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  memcpy(&w, p, 8);
++#else
++  unsigned k;
++  w = 0;
++  for (k = 0; k < 8; k++)
++  {
++    w |= (uint64_t)p[k] << (8 * k);
++  }
++#endif
++  return w;
++}
++
++static MLD_ALWAYS_INLINE void mld_store64_le(uint8_t *p, uint64_t w)
++{
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  memcpy(p, &w, 8);
++#else
++  unsigned k;
++  for (k = 0; k < 8; k++)
++  {
++    p[k] = (uint8_t)(w >> (8 * k));
++  }
++#endif
++}
++
++/* XOR the first n (a constant, at most 17) little-endian words of d into the
++ * lanes s[0], s[step], s[2 * step], ...: with step 2, one state of a pair.
++ * Unrolled: two instructions a word. */
++static MLD_ALWAYS_INLINE void mld_x2_absorb(uint64_t *s, unsigned step,
++                                            const uint8_t *d, unsigned n)
++{
++#define MLD_X2_W(i)                               \
++  if (n > (i))                                    \
++  {                                               \
++    s[step * (i)] ^= mld_load64_le(d + 8 * (i)); \
++  }
++  MLD_X2_W(0) MLD_X2_W(1) MLD_X2_W(2) MLD_X2_W(3) MLD_X2_W(4) MLD_X2_W(5)
++  MLD_X2_W(6) MLD_X2_W(7) MLD_X2_W(8) MLD_X2_W(9) MLD_X2_W(10) MLD_X2_W(11)
++  MLD_X2_W(12) MLD_X2_W(13) MLD_X2_W(14) MLD_X2_W(15) MLD_X2_W(16)
++#undef MLD_X2_W
++}
++
++/* Set at most 17 rate words in one half of the pair. */
++static MLD_ALWAYS_INLINE void mld_x2_set(uint64_t *s, const uint8_t *d, unsigned n)
++{
++#define MLD_SET(i) if (n > (i)) s[2*(i)] = mld_load64_le(d + 8*(i));
++  MLD_SET(0) MLD_SET(1) MLD_SET(2) MLD_SET(3) MLD_SET(4) MLD_SET(5)
++  MLD_SET(6) MLD_SET(7) MLD_SET(8) MLD_SET(9) MLD_SET(10) MLD_SET(11)
++  MLD_SET(12) MLD_SET(13) MLD_SET(14) MLD_SET(15) MLD_SET(16)
++#undef MLD_SET
++}
++
++/* The call sites have 5 <= first <= 17. */
++static MLD_ALWAYS_INLINE void mld_x2_zero(uint64_t *s, unsigned first)
++{
++#define MLD_ZERO(i) if ((i) >= first) s[2*(i)] = 0;
++  MLD_ZERO(5) MLD_ZERO(6) MLD_ZERO(7) MLD_ZERO(8) MLD_ZERO(9) MLD_ZERO(10)
++  MLD_ZERO(11) MLD_ZERO(12) MLD_ZERO(13) MLD_ZERO(14) MLD_ZERO(15) MLD_ZERO(16)
++  MLD_ZERO(17) MLD_ZERO(18) MLD_ZERO(19) MLD_ZERO(20) MLD_ZERO(21) MLD_ZERO(22)
++  MLD_ZERO(23) MLD_ZERO(24)
++#undef MLD_ZERO
++}
++
++/* Lane w of a squeezed block into a word buffer whose bytes are the stream. */
++static MLD_ALWAYS_INLINE void mld_x2_put64(uint64_t *o, uint64_t w)
++{
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  *o = w;
++#else
++  mld_store64_le((uint8_t *)o, w);
++#endif
++}
++
++/* A's fifth SHAKE128 block is initially needed only through byte 111.
++ * A shortage invokes a scalar rescan of the complete stream. */
++static MLD_ALWAYS_INLINE void mld_x2_prefix128(const uint64_t *MLD_RESTRICT s,
++                                               unsigned j,
++                                               uint64_t *MLD_RESTRICT o)
++{
++#define MLD_X2_COPY(i) mld_x2_put64(o + (i), s[2*(i) + j]);
++  MLD_X2_COPY(0) MLD_X2_COPY(1) MLD_X2_COPY(2) MLD_X2_COPY(3)
++  MLD_X2_COPY(4) MLD_X2_COPY(5) MLD_X2_COPY(6) MLD_X2_COPY(7)
++  MLD_X2_COPY(8) MLD_X2_COPY(9) MLD_X2_COPY(10) MLD_X2_COPY(11)
++  MLD_X2_COPY(12) MLD_X2_COPY(13)
++#undef MLD_X2_COPY
++}
++
++/* All 25 lanes of a state from s to d, where consecutive lanes are sstep and
++ * dstep words apart (2: one state of a pair; 1: a plain state). Unrolled. */
++static MLD_ALWAYS_INLINE void mld_x2_copy25(uint64_t *MLD_RESTRICT d,
++                                            unsigned dstep,
++                                            const uint64_t *MLD_RESTRICT s,
++                                            unsigned sstep)
++{
++#define MLD_X2_C(i) d[dstep * (i)] = s[sstep * (i)];
++  MLD_X2_C(0) MLD_X2_C(1) MLD_X2_C(2) MLD_X2_C(3) MLD_X2_C(4) MLD_X2_C(5)
++  MLD_X2_C(6) MLD_X2_C(7) MLD_X2_C(8) MLD_X2_C(9) MLD_X2_C(10) MLD_X2_C(11)
++  MLD_X2_C(12) MLD_X2_C(13) MLD_X2_C(14) MLD_X2_C(15) MLD_X2_C(16)
++  MLD_X2_C(17) MLD_X2_C(18) MLD_X2_C(19) MLD_X2_C(20) MLD_X2_C(21)
++  MLD_X2_C(22) MLD_X2_C(23) MLD_X2_C(24)
++#undef MLD_X2_C
++}
++
++/* On prefix exhaustion, complete the fifth SHAKE128 block and keep
++ * squeezing until 256 coefficients pass rejection. The fast path read
++ * 4*168+14*8 = 784 bytes. With R <= 4 preceding rejects the largest
++ * wide-load offset is 3*(256+R) <= 780. The one-reject slide has
++ * R <= 3 and reads through 3*(192+R)+195 <= 780. Even coefficients
++ * below are at most 256*(q-1) < INT32_MAX. */
++static MLD_NOINLINE void mld_x2_rescan_a(mld_poly *a, uint64_t *buf,
++                                         uint64_t st[25])
++{
++  unsigned i, ctr;
++  uint8_t block[MLD_X2_RATE128];
++  for (i = 14; i < 21; i++)
++    mld_x2_put64(buf + 1 + 4*21 + i, st[i]);
++  ctr = mld_rej_uniform(a->coeffs, MLDSA_N, 0, (const uint8_t *)(buf + 1),
++                        MLD_X2_NBLK * MLD_X2_RATE128);
++  while (ctr < MLDSA_N)
++  {
++    mld_keccakf1600_permute(st);
++    mld_keccakf1600_extract_bytes(st, block, 0, MLD_X2_RATE128);
++    ctr = mld_rej_uniform(a->coeffs, MLDSA_N, ctr, block, MLD_X2_RATE128);
++  }
++  for (i = 0; i < MLDSA_N; i += 2)
++    a->coeffs[i] *= 256;
++}
++
++/* Only a stream that exhausts the wide-load allowance needs a scalar
++ * state. replay = 1: source is the complete fourth state (the fifth
++ * permutation produced only 14 lanes); replay = 0: the complete fifth. */
++static MLD_NOINLINE void mld_x2_complete_a(mld_poly *a, uint64_t *buf,
++                                           const uint64_t *source, int replay)
++{
++  uint64_t st[25];
++  mld_x2_copy25(st, 1, source, 2);
++  if (replay)
++    mld_keccakf1600_permute(st);
++  mld_x2_rescan_a(a, buf, st);
++}
++
++static MLD_ALWAYS_INLINE void mld_x2_finish_prefix(mld_polymat *mat, unsigned k, uint64_t *buf,
++                                 const mld_x2_state *fourth, unsigned j)
++{
++  mld_poly *a = &mat->vec[k / MLDSA_L].vec[k % MLDSA_L];
++  if (!mld_rej_scaled(a->coeffs, (const uint8_t *)buf))
++  {
++    mld_x2_complete_a(a, buf, fourth->l + j, 1);
++  }
++}
++
++/* Reconstruct all 25 words of the fourth state before replay. The
++ * stream holds 21 little-endian rate words. The four capacity words
++ * were saved in native order, interleaved at stride two. */
++static MLD_NOINLINE void mld_x2_replay_last(mld_poly *a, uint64_t *buf,
++                                            const uint64_t *capacity)
++{
++  uint64_t st[25];
++  unsigned i;
++  for (i = 0; i < 21; i++)
++    st[i] = mld_load64_le((const uint8_t *)(buf + 1 + 3*21 + i));
++  for (; i < 25; i++)
++    st[i] = capacity[2*(i-21)];
++  mld_keccakf1600_permute(st);
++  mld_x2_rescan_a(a, buf, st);
++}
++
++static MLD_ALWAYS_INLINE void mld_x2_finish_last(mld_poly *a,
++                                                 uint64_t *buf, const uint64_t *capacity)
++{
++  if (!mld_rej_scaled(a->coeffs, (const uint8_t *)buf))
++    mld_x2_replay_last(a, buf, capacity);
++}
++
++/* RejNTTPoly on the five blocks after the padding word. If the fast
++ * path runs out of room for wide loads, restart at the first stream
++ * byte. Squeeze additional blocks as needed, then apply the same
++ * output scaling. Only rho influences this path (exemption 3). */
++static MLD_ALWAYS_INLINE void mld_x2_finish_a(mld_polymat *mat, unsigned k, uint64_t *buf,
++                            const uint64_t *s, unsigned j)
++{
++  mld_poly *a = &mat->vec[k / MLDSA_L].vec[k % MLDSA_L];
++  if (!mld_rej_scaled(a->coeffs, (const uint8_t *)buf))
++  {
++    mld_x2_complete_a(a, buf, s + j, 0);
++  }
++}
++
++/* For SHAKE128(rho || col || row), the indices change only word 4.
++ * Theta therefore changes the five words of columns 0 and 3, plus
++ * word 4 itself. Rho rotates these deltas and pi just changes their
++ * destinations. The common output is complemented for the first chi. */
++#define MLD_X2_ROT(v, n) (((uint64_t)(v) << (n)) | ((uint64_t)(v) >> (64 - (n))))
++static void mld_x2_prepare_a(mld_x2_state *base, const uint64_t rho[4])
++{
++  const uint64_t c0 = rho[0] ^ (1ULL << 63);
++  const uint64_t c1 = rho[1], c2 = rho[2], c3 = rho[3], c4 = 0x1f0000;
++  const uint64_t d0 = ~(c4 ^ MLD_X2_ROT(c1, 1));
++  const uint64_t d1 = ~(c0 ^ MLD_X2_ROT(c2, 1));
++  const uint64_t d2 = ~(c1 ^ MLD_X2_ROT(c3, 1));
++  const uint64_t d3 = ~(c2 ^ MLD_X2_ROT(c4, 1));
++  const uint64_t d4 = ~(c3 ^ MLD_X2_ROT(c0, 1));
++  base->l[0] = d0 ^ rho[0];
++  base->l[2] = base->l[3] = MLD_X2_ROT(d1 ^ rho[1], 1);
++  base->l[4] = base->l[5] = MLD_X2_ROT(d2 ^ rho[2], 62);
++  base->l[6] = base->l[7] = MLD_X2_ROT(d3 ^ rho[3], 28);
++  base->l[8] = base->l[9] = MLD_X2_ROT(d4 ^ c4, 27);
++  base->l[10] = base->l[11] = MLD_X2_ROT(d0, 36);
++  base->l[12] = base->l[13] = MLD_X2_ROT(d1, 44);
++  base->l[14] = base->l[15] = MLD_X2_ROT(d2, 6);
++  base->l[16] = base->l[17] = MLD_X2_ROT(d3, 55);
++  base->l[18] = base->l[19] = MLD_X2_ROT(d4, 20);
++  base->l[20] = base->l[21] = MLD_X2_ROT(d0, 3);
++  base->l[22] = base->l[23] = MLD_X2_ROT(d1, 10);
++  base->l[24] = base->l[25] = MLD_X2_ROT(d2, 43);
++  base->l[26] = base->l[27] = MLD_X2_ROT(d3, 25);
++  base->l[28] = base->l[29] = MLD_X2_ROT(d4, 39);
++  base->l[30] = base->l[31] = MLD_X2_ROT(d0, 41);
++  base->l[32] = base->l[33] = MLD_X2_ROT(d1, 45);
++  base->l[34] = base->l[35] = MLD_X2_ROT(d2, 15);
++  base->l[36] = base->l[37] = MLD_X2_ROT(d3, 21);
++  base->l[38] = base->l[39] = MLD_X2_ROT(d4, 8);
++  base->l[40] = base->l[41] = MLD_X2_ROT(d0 ^ (1ULL << 63), 18);
++  base->l[42] = base->l[43] = MLD_X2_ROT(d1, 2);
++  base->l[44] = base->l[45] = MLD_X2_ROT(d2, 61);
++  base->l[46] = base->l[47] = MLD_X2_ROT(d3, 56);
++  base->l[48] = base->l[49] = MLD_X2_ROT(d4, 14);
++  /* B1 and B2 of row zero are independent of the two index bytes.
++   * Precompute chi and iota for the unmodified base lane zero. */
++  base->l[1] = (base->l[0] ^ (base->l[12] & ~base->l[24])) ^ 1;
++}
++
++#define MLD_X2_DIFF(a, b) { {                                            \
++    [0] = a, [1] = b,                                                    \
++    [6] = MLD_X2_ROT(a, 29), [7] = MLD_X2_ROT(b, 29),                    \
++    [8] = MLD_X2_ROT(a, 27), [9] = MLD_X2_ROT(b, 27),                    \
++    [10] = MLD_X2_ROT(a, 36), [11] = MLD_X2_ROT(b, 36),                  \
++    [16] = MLD_X2_ROT(a, 56), [17] = MLD_X2_ROT(b, 56),                  \
++    [20] = MLD_X2_ROT(a, 3), [21] = MLD_X2_ROT(b, 3),                    \
++    [26] = MLD_X2_ROT(a, 26), [27] = MLD_X2_ROT(b, 26),                  \
++    [30] = MLD_X2_ROT(a, 41), [31] = MLD_X2_ROT(b, 41),                  \
++    [36] = MLD_X2_ROT(a, 22), [37] = MLD_X2_ROT(b, 22),                  \
++    [40] = MLD_X2_ROT(a, 18), [41] = MLD_X2_ROT(b, 18),                  \
++    [46] = MLD_X2_ROT(a, 57), [47] = MLD_X2_ROT(b, 57),                  \
++  } }
++static const mld_x2_state mld_x2_delta[3] = {
++  MLD_X2_DIFF(0x000, 0x001), MLD_X2_DIFF(0x002, 0x100),
++  MLD_X2_DIFF(0x200, 0x201)
++};
++#undef MLD_X2_DIFF
++#undef MLD_X2_ROT
++
++/* Between chi of round 0 and chi of round 1 everything is linear.
++ * Within either half of a pair the three variable index bits are
++ * 1, 8, and 9. At a first-round chi gate the only adjacent inputs
++ * with varying bits in both operands have rotations (57,27) or
++ * (27,36). Neither rotation difference is a difference of 1, 8
++ * and 9, modulo 64. Their variable masks are therefore disjoint:
++ * the AND in chi has no quadratic term in these three bits. The
++ * fixed low bit (0 or 1) is already included in each half's base.
++ * Hence the second-round chi inputs for combinations of two bits
++ * are exactly the two single-bit values XOR the zero-bit value. */
++static void mld_x2_prefix_a(mld_x2_state *out, const mld_x2_state *base,
++                            const mld_x2_state *delta);
++static MLD_ALWAYS_INLINE void mld_x2_first_a(mld_x2_state *s,
++                                         const mld_x2_state *prefix,
++                                         mld_x2_scratch *x, uint64_t *out0);
++
++static void mld_x2_run_matrix_pair(mld_x2_work *w,
++                                   const mld_x2_state *prefix, uint64_t *out);
++/* A's entries other than 13, and tr = H(pk). The first block of
++ * entry 13 stays in q and qbuf until the four hash-head permutations. */
++static void mld_expand_a_and_tr(mld_polymat *mat, mld_x2_state *mu_input,
++                                const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES],
++                                mld_x2_state *q,
++                                uint64_t *const qbuf[2])
++{
++  mld_x2_work matrix;
++  mld_x2_state *const ks = &matrix.st;
++  uint64_t *const s = ks->l;
++  uint64_t stream[2 * MLD_X2_BUFWORDS];
++  uint64_t *const buf[2] = {stream, stream + MLD_X2_BUFWORDS};
++  uint64_t rho[4];
++  mld_x2_state common, prefix[8];
++  unsigned k;
++
++  for (k = 0; k < 4; k++)
++  {
++    rho[k] = mld_load64_le(pk + 8 * k);
++  }
++
++  buf[0][0] = buf[1][0] = 0;
++  qbuf[0][0] = qbuf[1][0] = 0;
++  mld_x2_prepare_a(&common, rho);
++  mld_x2_prefix_a(prefix + 0, &common, mld_x2_delta + 0);
++  mld_x2_prefix_a(prefix + 3, &common, mld_x2_delta + 1);
++  mld_x2_prefix_a(prefix + 4, &common, mld_x2_delta + 2);
++  /* Changing bit 0 has the same effect at indices 0, 2 and 256:
++   * the sole overlap involving bit 0 is with bit 9 (27+9 = 36).
++   * The two differentials here therefore apply to both halves. */
++  for (k = 0; k < 50; k += 2)
++  {
++    const uint64_t dx = prefix[0].l[k] ^ prefix[3].l[k];
++    const uint64_t dy = prefix[0].l[k] ^ prefix[3].l[k+1];
++    unsigned j;
++    for (j = 0; j < 2; j++)
++    {
++      const uint64_t lo = prefix[0].l[k+j], hi = prefix[4].l[k+j];
++      prefix[1].l[k+j] = lo ^ dx;
++      prefix[2].l[k+j] = lo ^ dy;
++      prefix[3].l[k+j] = (lo ^ dx) ^ dy;
++      prefix[5].l[k+j] = hi ^ dx;
++      prefix[6].l[k+j] = hi ^ dy;
++      prefix[7].l[k+j] = (hi ^ dx) ^ dy;
++    }
++  }
++  /* Each of the six pairs starts at column 0 or 2. Its neighbor is in
++   * the same four-polynomial row. Each full SHAKE128 block is 21 words. */
++#define MLD_MATRIX_PAIR(k) { \
++    mld_x2_run_matrix_pair(&matrix, prefix + k, buf[0] + 1); \
++    mld_poly *const pair = &mat->vec[k / 2].vec[2 * (k % 2)]; \
++    mld_x2_finish_last(pair, buf[0], matrix.x.l + MLD_X2_SAVED_CAP); \
++    mld_x2_finish_last(pair + 1, buf[1], matrix.x.l + MLD_X2_SAVED_CAP + 1); \
++  }
++  MLD_MATRIX_PAIR(0) MLD_MATRIX_PAIR(1) MLD_MATRIX_PAIR(2)
++  MLD_MATRIX_PAIR(3) MLD_MATRIX_PAIR(4) MLD_MATRIX_PAIR(5)
++#undef MLD_MATRIX_PAIR
++
++  /* Every first permutation shares the sparse-input prefix. Leave entry
++   * 13 in the odd half of q. Its four remaining blocks pair with w1. */
++  mld_x2_first_a(q, prefix + 6, &matrix.x, qbuf[0] + 1);
++  mld_x2_first_a(ks, prefix + 7, &matrix.x, buf[0] + 1);
++  mld_x2_next2(&matrix, ks, buf[0] + 1 + 21);
++  /* buf[0][22..42] already holds the 21 rate words of A14 block two.
++   * Save the four capacity words immediately after it. Block three
++   * will overwrite them only after the whole state is restored. */
++#define MLD_SAVE_CAP(i) mld_x2_put64(buf[0] + 22 + (i), s[2 * (i)]);
++  MLD_SAVE_CAP(21) MLD_SAVE_CAP(22) MLD_SAVE_CAP(23) MLD_SAVE_CAP(24)
++#undef MLD_SAVE_CAP
++
++  /* tr has nine full blocks, then 88 bytes plus padding. The last three
++   * blocks each of entries 15 and 14, and the last four of entry 12,
++   * supply all ten partners in the odd half of ks. */
++  mld_x2_set(s, pk, 17);
++  mld_x2_zero(s, 17);
++#define MLD_TR_SQUEEZE(dst,i) \
++  mld_x2_next1(&matrix, (dst) + 1 + (i) * (MLD_X2_RATE128 / 8))
++#define MLD_TR_LAST(b,dst) \
++  mld_x2_absorb(s, 2, pk + (b) * MLD_X2_RATE256, MLD_X2_RATE256 / 8); \
++  mld_x2_last1(&matrix, (dst) + 1 + 4 * 21)
++#define MLD_TR_FULL(b,dst,i) \
++  mld_x2_absorb(s, 2, pk + (b) * MLD_X2_RATE256, MLD_X2_RATE256 / 8); \
++  MLD_TR_SQUEEZE(dst,i)
++  MLD_TR_SQUEEZE(buf[1],2);
++  MLD_TR_FULL(1,buf[1],3);
++  MLD_TR_LAST(2,buf[1]);
++  mld_x2_finish_a(mat, 15, buf[1], s, 1);
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++  mld_x2_copy25(s + 1, 2, buf[0] + 22, 1);
++#else
++  for (k = 0; k < 25; k++)
++    s[2 * k + 1] = mld_load64_le((const uint8_t *)(buf[0] + 22 + k));
++#endif
++  MLD_TR_FULL(3,buf[0],2);
++  MLD_TR_FULL(4,buf[0],3);
++  MLD_TR_LAST(5,buf[0]);
++  mld_x2_finish_a(mat, 14, buf[0], s, 1);
++  mld_x2_copy25(s + 1, 2, q->l, 2);
++  MLD_TR_FULL(6,qbuf[0],1);
++  MLD_TR_FULL(7,qbuf[0],2);
++  MLD_TR_FULL(8,qbuf[0],3);
++  mld_x2_absorb(s, 2, pk + 9 * MLD_X2_RATE256, 11);
++  s[2 * 11] ^= 0x1F;
++  s[2 * (MLD_X2_RATE256 / 8 - 1)] ^= (uint64_t)0x80 << 56;
++  {
++    /* tr occupies the first eight even lanes of the next mu input. */
++    mld_x2_fifth_a(mu_input, ks);
++    mld_x2_prefix128(mu_input->l, 1, qbuf[0] + 1 + 4 * 21);
++    mld_x2_finish_prefix(mat, 12, qbuf[0], ks, 1);
++  }
++#undef MLD_TR_FULL
++#undef MLD_TR_SQUEEZE
++#undef MLD_TR_LAST
++}
++#endif /* !MLD_CONFIG_NO_VERIFY_API */
++
++#if !defined(MLD_CONFIG_NO_VERIFY_API)
++/* Unpack one polynomial of z (FIPS 204 Alg. 19, BitUnpack with a = gamma1 - 1,
++ * b = gamma1: 18 bits per coefficient, z = gamma1 - t) straight into doubles
++ * in the EO order of mld_ntt_d (coefficients 4 i, 4 i + 1 at x[2 i], the next
++ * two at x[128 + 2 i]), and check its norm on the way: |z| < gamma1 - beta
++ * iff beta + 1 <= t <= 2 * gamma1 - beta - 1. Returns a word whose top bit is set iff a
++ * coefficient is out of range, without branching on the data. For ML-DSA-44 the
++ * forbidden tails wrap to [0,156] under addition of 78 modulo 2^18.
++ * Subtracting 157 sets the top bit exactly on this interval. For every
++ * valid coefficient the addition does not wrap, so gamma1+78 minus
++ * this same biased field gives z. When a field does wrap, the norm
++ * test rejects the signature before any decoded coefficient is used. */
++static uint32_t mld_polyz_unpack_chk_d(double x[MLDSA_N],
++                                       const uint8_t a[MLDSA_POLYZ_PACKEDBYTES])
++{
++  uint32_t bad[4] = {0, 0, 0, 0};
++  unsigned int i, k;
++  /* 18 bytes hold 8 coefficients; of each 9 bytes, bits 0..53 are in the
++   * 8 bytes from the first one on (wa), bits 54..71 on top of the 8 bytes
++   * from the second one on (wb). Two coefficients are first put in the
++   * halves of a 64-bit word: pe[k] holds coefficients 0, 1 of the k-th 9
++   * bytes, po[k] coefficients 2, 3. te: coefficients 8 i + 0, 1, 4, 5, which
++   * go to x[4 i ..]; to: coefficients 8 i + 2, 3, 6, 7, to x[128 + 4 i ..]. */
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++#define MLD_POLYZ_SPLIT(t, p) memcpy(t, p, 16)
++#else
++#define MLD_POLYZ_SPLIT(t, p)                 \
++  t[0] = (uint32_t)((p)[0] & 0xFFFFFFFF);      \
++  t[1] = (uint32_t)((p)[0] >> 32);             \
++  t[2] = (uint32_t)((p)[1] & 0xFFFFFFFF);      \
++  t[3] = (uint32_t)((p)[1] >> 32)
++#endif
++#define MLD_POLYZ_UNPACK8(i)                                          \
++  {                                                                   \
++    uint64_t wa[2], wb[2], pe[2], po[2];                              \
++    uint32_t te[4], to[4];                                             \
++    wa[0] = mld_load64_le(a + 18 * (i));                              \
++    wa[1] = mld_load64_le(a + 18 * (i) + 9);                          \
++    wb[0] = mld_load64_le(a + 18 * (i) + 1);                          \
++    wb[1] = mld_load64_le(a + 18 * (i) + 10);                         \
++    for (k = 0; k < 2; k++)                                           \
++    {                                                                 \
++      pe[k] = (uint32_t)wa[k] | ((wa[k] >> 18) << 32); \
++      po[k] = (wa[k] >> 36) | ((wb[k] >> 46) << 32);      \
++    }                                                                 \
++    MLD_POLYZ_SPLIT(te, pe);                                          \
++    MLD_POLYZ_SPLIT(to, po);                                          \
++    for (k = 0; k < 4; k++)                                           \
++    {                                                                 \
++      te[k] = (te[k] + 78U) & 262143U;        \
++      bad[k] |= (uint32_t)(te[k] - 157);               \
++      x[4 * (i) + k] = (double)(MLDSA_GAMMA1 + 78 - (int32_t)te[k]);                \
++    }                                                                 \
++    for (k = 0; k < 4; k++)                                           \
++    {                                                                 \
++      to[k] = (to[k] + 78U) & 262143U;        \
++      bad[k] |= (uint32_t)(to[k] - 157);               \
++      x[MLDSA_N / 2 + 4 * (i) + k] = (double)(MLDSA_GAMMA1 + 78 - (int32_t)to[k]);  \
++    }                                                                 \
++  }
++  for (i = 0; i < 8; i++)
++  {
++    MLD_POLYZ_UNPACK8(i)
++    MLD_POLYZ_UNPACK8(i + 8)
++    MLD_POLYZ_UNPACK8(i + 16)
++    MLD_POLYZ_UNPACK8(i + 24)
++  }
++#undef MLD_POLYZ_UNPACK8
++#undef MLD_POLYZ_SPLIT
++  return bad[0] | bad[1] | bad[2] | bad[3];
++}
++#endif /* !MLD_CONFIG_NO_VERIFY_API */
++
++#if !defined(MLD_CONFIG_NO_VERIFY_API)
++/* Each block contains eight native uint16_t object representations. */
++#if defined(__GNUC__)
++#define MLD_SP_ALIGN __attribute__((aligned(16)))
++#else
++#define MLD_SP_ALIGN
++#endif
++typedef struct { uint64_t lane[2]; } MLD_SP_ALIGN mld_sp_block;
++#undef MLD_SP_ALIGN
++
++/* SampleInBall (FIPS 204 Alg. 29) in sparse form. c has exactly tau non-zero
++ * coefficients; number them by the step that creates them (k = 0..tau-1,
++ * sign bit k of the first 8 squeezed bytes). Reading the sampled positions
++ * backwards gives the final destination of each inserted coefficient. If
++ * step i picked j, its new coefficient ends at dest[j], and the old value
++ * at j ends at dest[i]. All destinations fit a byte (0..255).
++ *
++ * For v = 256 - p_k + 256 * neg_k, offsets[k] selects block v/2 of
++ * view v%2. Each block holds two degrees of all four rows. Together the
++ * two views cover every start in [1023-t1, t1, 1023-t1]. A negative term
++ * contributes 1023 - t1 to the window sum. Since 8192*1023 = q - 1,
++ * its scaled correction is +1 modulo q. pd[n] is the number of negative
++ * terms for output n plus the constant 43*gamma2 used by HighBits.
++ *
++ * Exemption (3): the loop bound of the rejection sampling and the positions
++ * written depend on c~ (declassified by the caller). */
++static void mld_challenge_sparse(uint16_t offsets[MLDSA_TAU], int32_t pd[MLDSA_N],
++                                 uint64_t state[25], uint8_t buf[SHAKE256_RATE],
++                                 unsigned start, const mld_x2_state *first_pair)
++{
++  unsigned int i, j, k, pos;
++  uint64_t signs;
++  uint32_t nneg;
++  uint64_t p;
++  uint8_t counts[MLDSA_N];
++  uint8_t dest[MLDSA_N], choice[MLDSA_TAU];
++#define MLD_ID16(b) b,b+1,b+2,b+3,b+4,b+5,b+6,b+7, \
++                    b+8,b+9,b+10,b+11,b+12,b+13,b+14,b+15
++  static const uint8_t identity[MLDSA_N] = {
++    MLD_ID16(0), MLD_ID16(16), MLD_ID16(32), MLD_ID16(48),
++    MLD_ID16(64), MLD_ID16(80), MLD_ID16(96), MLD_ID16(112),
++    MLD_ID16(128), MLD_ID16(144), MLD_ID16(160), MLD_ID16(176),
++    MLD_ID16(192), MLD_ID16(208), MLD_ID16(224), MLD_ID16(240)
++  };
++#undef MLD_ID16
++
++  /* The low 39 bits supply the signs of the 39 coefficients. */
++  signs = mld_load64_le(buf + start);
++  /* base[k] is the next byte for step k. A fast acceptance uses a
++   * fixed displacement. Each rejected byte advances base by one, only
++   * while base[38] still fits the current block. At that limit the refill
++   * loop can replay the incomplete group from its original cursor. */
++  {
++    const uint8_t *base = buf + start + 8;
++    /* All eight additions are <=127+38 and have no byte carry. A set
++     * high bit marks a rejected draw. If the first set bit is 8*j+7,
++     * (bad ^ (bad-1)) >> 8 has exactly the first j bytes set. Thus
++     * advancing base skips exactly one rejection while the bytes before
++     * it stay in place. The preserved prefix already passed its limits.
++     * The last read is at most base[38], including the overlapping
++     * final group. At the end of the block restart this group at its
++     * original byte, so the same draws reach the generic refill loop. */
++#define MLD_DRAW_BATCH(n) \
++    { \
++      const uint8_t *group_start = base; \
++      const uint64_t high = UINT64_C(0x8080808080808080); \
++      const uint64_t add = UINT64_C(0x1f20212223242526) - (n)*UINT64_C(0x0101010101010101); \
++      uint64_t v = mld_load64_le(base+(n)); \
++      for (;;) \
++      { \
++        uint64_t bad = v & ((v & ~high) + add) & high; \
++        uint64_t next, keep; \
++        if (bad == 0) break; \
++        if (base == buf + SHAKE256_RATE - MLDSA_TAU) \
++        { \
++          k = (n); \
++          pos = (unsigned)(group_start - buf) + (n); \
++          goto mld_draw_refill; \
++        } \
++        keep = (bad ^ (bad-1)) >> 8; \
++        base++; \
++        next = mld_load64_le(base+(n)); \
++        v = next ^ ((v ^ next) & keep); \
++      } \
++      mld_store64_le(choice+(n), v); \
++    }
++    MLD_DRAW_BATCH(0) MLD_DRAW_BATCH(8) MLD_DRAW_BATCH(16) MLD_DRAW_BATCH(24)
++    /* Group 24 cannot shift the byte accepted for draw 31 after it
++     * accepts that byte. Group 31 reuses it, then finishes draws 32..38. */
++    MLD_DRAW_BATCH(31)
++#undef MLD_DRAW_BATCH
++  }
++  goto mld_draw_done;
++mld_draw_refill:
++  for (i = MLDSA_N - MLDSA_TAU + k; i < MLDSA_N; i++, k++)
++  {
++    do
++    {
++      if (pos >= SHAKE256_RATE)
++      {
++        pos = 0;
++        if (first_pair != NULL)
++        {
++          /* We placed the 64-byte prefix at the end of buf. Resume at
++           * byte 64 of this same SHAKE block, then at 0 in later blocks. */
++          mld_x2_copy25(state, 1, first_pair->l + 1, 2);
++          /* first_pair holds the padded input of the partial permutation.
++           * A full squeeze reconstructs all 136 bytes of block zero. */
++          pos = SHAKE256_RATE - start;
++          first_pair = NULL;
++        }
++        mld_keccakf1600_permute(state);
++        mld_keccakf1600_extract_bytes(state, buf, 0, SHAKE256_RATE);
++      }
++      j = buf[pos++];
++    } while (j > i);
++    choice[k] = (uint8_t)j;
++  }
++mld_draw_done:
++
++  /* Undo the position moves from last to first. The correction increments
++   * at the final positions sum to the same prefix used below. */
++  memset(counts, 1, sizeof(counts));
++  memcpy(dest, identity, sizeof(dest));
++  {
++    /* Count the 39 sign bits in parallel. The 2-, 4-, and 8-bit lanes
++     * hold at most 2, 4, and 8; their total of at most 39 fits a byte. */
++    uint64_t t = signs & UINT64_C(0x7fffffffff);
++    t -= (t >> 1) & UINT64_C(0x5555555555);
++    t = (t & UINT64_C(0x3333333333)) + ((t >> 2) & UINT64_C(0x3333333333));
++    t = (t + (t >> 4)) & UINT64_C(0x0f0f0f0f0f);
++    nneg = (uint32_t)((t * UINT64_C(0x0101010101010101)) >> 56);
++  }
++#define MLD_UNDO(k)                                                  \
++  {                                                                \
++    const uint32_t neg = (uint32_t)((signs >> (k)) & 1);           \
++    const unsigned int src = choice[k];                            \
++    const unsigned int dst = dest[src];                            \
++    dest[src] = dest[MLDSA_N - MLDSA_TAU + (k)];                   \
++    counts[dst] = (uint8_t)(2 * neg);                              \
++    const unsigned v = MLDSA_N - dst + (neg << 8);                   \
++    offsets[k] = (uint16_t)(385 * (v & 1) + (v >> 1));                          \
++  }
++#define MLD_UNDO4(k) MLD_UNDO(k) MLD_UNDO((k)-1) MLD_UNDO((k)-2) MLD_UNDO((k)-3)
++  MLD_UNDO4(38) MLD_UNDO4(34) MLD_UNDO4(30) MLD_UNDO4(26)
++  MLD_UNDO4(22) MLD_UNDO4(18) MLD_UNDO4(14) MLD_UNDO4(10)
++  MLD_UNDO4(6) MLD_UNDO(2) MLD_UNDO(1) MLD_UNDO(0)
++#undef MLD_UNDO4
++#undef MLD_UNDO
++  /* Before degree zero, each positive sign wraps and gives a negative
++   * term. At its degree a positive sign decreases the count by one, and
++   * a negative sign increases it. The count always lies in [0,tau]. */
++  p = 64 + MLDSA_TAU - nneg;
++  /* Each byte is 1 plus the jump (-1, 0, or 1). Prefixes of eight such
++   * bytes are at most 16, so the multiplication has no byte carries.
++   * p is 64 plus the initial negative-term count, in [64,103]. Adding
++   * p cannot carry and subtracting 1..8 cannot borrow. Each output byte
++   * is 64 plus the resulting count in [0,39]. */
++  {
++    const uint64_t ones = UINT64_C(0x0101010101010101);
++#define MLD_PREFIX(k)                                                     \
++    {                                                                     \
++      uint64_t w = mld_load64_le(counts + (k));                            \
++      w = (w+p) * ones - UINT64_C(0x0807060504030201);                 \
++      p = w >> 56;                                                        \
++      mld_store64_le(counts + (k), w);                                    \
++    }
++#define MLD_PREFIX4(k)                                      \
++    MLD_PREFIX((k)+0) MLD_PREFIX((k)+8)                      \
++    MLD_PREFIX((k)+16) MLD_PREFIX((k)+24)
++    MLD_PREFIX4(0) MLD_PREFIX4(32) MLD_PREFIX4(64) MLD_PREFIX4(96)
++    MLD_PREFIX4(128) MLD_PREFIX4(160) MLD_PREFIX4(192) MLD_PREFIX4(224)
++#undef MLD_PREFIX4
++#undef MLD_PREFIX
++  }
++  for (i = 0; i < MLDSA_N; i++)
++  {
++    pd[i] = (43 * MLDSA_GAMMA2 - 64) + counts[i];
++  }
++}
++
++/* Sixteen 10-bit coefficients form the windows [1023-t1, t1, 1023-t1],
++ * decoded from the packed t1 at a (FIPS 204 Alg. 18,
++ * SimpleBitUnpack with 10 bits): four groups of five bytes, four
++ * coefficients each. Coefficient k = 0 .. 3 of a group lies in the 16-bit
++ * word made of bytes k and k + 1, 2 k bits up. So the four bytes from
++ * byte 0 on are the words of coefficients 0 and 2 (p), the four bytes from
++ * byte 1 on those of coefficients 1 and 3 (q), and p and q interleaved
++ * word by word (w) are the words in coefficient order. Multiplying a word
++ * by 2^(6 - 2 k) modulo 2^16 moves its coefficient to the top ten bits
++ * and drops the bits above it; the shift by 6 drops those below.
++ * The five bytes of a group are read as the top five of the eight bytes
++ * that end with them (l): p is bits 24 .. 55 and q bits 32 .. 63. The
++ * three bytes below the first group of a polynomial belong to pk too (t1
++ * starts at pk + 32), so no load leaves the key. */
++static const uint16_t mld_t1_mul[8] = {64, 16, 4, 1, 64, 16, 4, 1};
++#if defined(MLD_SYS_LITTLE_ENDIAN)
++#define MLD_T1_SPLIT(x, p) memcpy(x, p, 16)
++#else
++#define MLD_T1_SPLIT(x, p)                         \
++  for (j_ = 0; j_ < 4; j_++)                       \
++  {                                                \
++    (x)[2 * j_] = (uint16_t)((p)[j_] & 0xFFFF);    \
++    (x)[2 * j_ + 1] = (uint16_t)((p)[j_] >> 16);   \
++  }
++#endif
++#define MLD_T1_WINDOWS8(e, w, o)                                      \
++  for (j_ = 0; j_ < 8; j_++)                                          \
++  {                                                                   \
++    /* 65535*64 fits uint32_t; reduction modulo 2^16 then extracts ten bits. */\
++    const uint16_t t_ = (uint16_t)((uint16_t)((uint32_t)(w)[j_] *       \
++                                      mld_t1_mul[j_]) >> 6);            \
++    (e)[(o) + j_] = t_; \
++  }
++typedef struct { uint16_t v[8]; } mld_sp_halfwords;
++/* The fixed byte offsets below cover two 64-bit words in either view. */
++typedef char mld_sp_block_width[
++    sizeof(mld_sp_block) == 16 && sizeof(mld_sp_halfwords) == 16 ? 1 : -1];
++
++/* Interleave two eight-coefficient vectors and split after eight lanes. */
++static MLD_ALWAYS_INLINE void mld_sp_zip(mld_sp_halfwords a, mld_sp_halfwords b,
++                                        mld_sp_halfwords *lo, mld_sp_halfwords *hi)
++{
++  uint16_t z[16];
++  unsigned i;
++  for (i = 0; i < 8; i++)
++  {
++    z[2*i] = a.v[i];
++    z[2*i+1] = b.v[i];
++  }
++  memcpy(lo, z, 16);
++  memcpy(hi, z+8, 16);
++}
++
++/* Decode the same four degrees from all four key rows, then transpose
++ * this 4-by-4 tile. The final aligned pair has one word per degree. */
++static MLD_ALWAYS_INLINE void mld_sp_tile(mld_sp_block *table, unsigned char *shifted,
++                                           const uint8_t *pk, size_t n)
++{
++  const uint64_t mask = UINT64_C(0x03ff03ff03ff03ff);
++  mld_sp_block *dst = table + 2*n;
++  unsigned char *shift_dst = shifted + 32*n;
++  const uint8_t *a = pk + MLDSA_PK_T1_OFFSET + 5*n - 3;
++  uint64_t words[4];
++  uint32_t even[4], odd[4];
++  uint16_t x[8], y[8], raw[16];
++  mld_sp_halfwords co[2], mid[2], out[2];
++  unsigned j_;
++  words[0] = mld_load64_le(a);
++  words[1] = mld_load64_le(a + MLDSA_POLYT1_PACKEDBYTES);
++  words[2] = mld_load64_le(a + 2*MLDSA_POLYT1_PACKEDBYTES);
++  words[3] = mld_load64_le(a + 3*MLDSA_POLYT1_PACKEDBYTES);
++  for (j_ = 0; j_ < 4; j_++)
++  {
++    even[j_] = (uint32_t)(words[j_] >> 24);
++    odd[j_] = (uint32_t)(words[j_] >> 32);
++  }
++  MLD_T1_SPLIT(x, even);
++  MLD_T1_SPLIT(y, odd);
++  for (j_ = 0; j_ < 8; j_++)
++  {
++    raw[2*j_] = x[j_];
++    raw[2*j_+1] = y[j_];
++  }
++  MLD_T1_WINDOWS8(co[0].v, raw, 0)
++  MLD_T1_WINDOWS8(co[1].v, raw + 8, 0)
++  mld_sp_zip(co[0], co[1], &mid[0], &mid[1]);
++  mld_sp_zip(mid[0], mid[1], &out[0], &out[1]);
++#define MLD_SP_STORE(k) { \
++    mld_sp_block t, c; \
++    memcpy(&t, &out[k], sizeof(t)); \
++    c.lane[0] = t.lane[0] ^ mask; \
++    c.lane[1] = t.lane[1] ^ mask; \
++    dst[k] = c; \
++    dst[128+(k)] = t; \
++    dst[256+(k)] = c; \
++    memcpy(shift_dst + 16*(k), &c, 16); \
++    memcpy(shift_dst + 16*(128+(k)), &t, 16); \
++    memcpy(shift_dst + 16*(256+(k)), &c, 16); \
++  }
++  MLD_SP_STORE(0) MLD_SP_STORE(1)
++#undef MLD_SP_STORE
++}
++
++/* Each tile writes two independent blocks in each of the six windows. */
++static MLD_NOINLINE void mld_sp_views(mld_sp_block (*views)[769],
++                                      const uint8_t *pk)
++{
++  mld_sp_block *table = *views;
++  /* View 1 starts at block 385. Writing its source one word earlier
++   * places odd-degree pairs on block boundaries. Block 384 is padding. */
++  unsigned char *shifted = (unsigned char *)(void *)views + 384 * 16 + 8;
++  size_t n;
++  for (n = 0; n < MLDSA_N / 4; n += 4)
++  {
++    mld_sp_tile(table, shifted, pk, n + 0);
++    mld_sp_tile(table, shifted, pk, n + 1);
++    mld_sp_tile(table, shifted, pk, n + 2);
++    mld_sp_tile(table, shifted, pk, n + 3);
++  }
++}
++
++/* The sums of 39 ten-bit lanes fit in 16 bits on either byte order.
++ * Vary the arithmetic limb width to keep additions in program order. */
++static MLD_ALWAYS_INLINE mld_sp_block mld_sp_pair(mld_sp_block a, mld_sp_block b)
++{
++  unsigned j;
++  uint32_t x[4], y[4];
++  memcpy(x, &a, sizeof(x));
++  memcpy(y, &b, sizeof(y));
++  for (j = 0; j < 4; j++) x[j] += y[j];
++  memcpy(&a, x, sizeof(a));
++  return a;
++}
++static MLD_ALWAYS_INLINE mld_sp_block mld_sp_quad(mld_sp_block a, mld_sp_block b)
++{
++  a.lane[0] += b.lane[0];
++  a.lane[1] += b.lane[1];
++  return a;
++}
++#define MLD_SP_16(F, n) \
++ F((n)+0) F((n)+1) F((n)+2) F((n)+3) \
++ F((n)+4) F((n)+5) F((n)+6) F((n)+7) \
++ F((n)+8) F((n)+9) F((n)+10) F((n)+11) \
++ F((n)+12) F((n)+13) F((n)+14) F((n)+15)
++#define MLD_SP_128(F) \
++  MLD_SP_16(F,0) MLD_SP_16(F,16) MLD_SP_16(F,32) MLD_SP_16(F,48) \
++  MLD_SP_16(F,64) MLD_SP_16(F,80) MLD_SP_16(F,96) MLD_SP_16(F,112)
++static MLD_NOINLINE void mld_sp_11_first(mld_sp_block *a, const mld_sp_block *base, const uint16_t *off)
++{
++  const mld_sp_block *p0 = base + off[0];
++  const mld_sp_block *p1 = base + off[1];
++  const mld_sp_block *p2 = base + off[2];
++  const mld_sp_block *p3 = base + off[3];
++  const mld_sp_block *p4 = base + off[4];
++  const mld_sp_block *p5 = base + off[5];
++  const mld_sp_block *p6 = base + off[6];
++  const mld_sp_block *p7 = base + off[7];
++  const mld_sp_block *p8 = base + off[8];
++  const mld_sp_block *p9 = base + off[9];
++  const mld_sp_block *p10 = base + off[10];
++#define MLD_SP_BLOCK(k) { \
++    mld_sp_block v = p0[k]; \
++    v = mld_sp_quad(v, p1[k]); \
++    v = mld_sp_pair(v, p2[k]); \
++    v = mld_sp_quad(v, p3[k]); \
++    v = mld_sp_pair(v, p4[k]); \
++    v = mld_sp_quad(v, p5[k]); \
++    v = mld_sp_pair(v, p6[k]); \
++    v = mld_sp_quad(v, p7[k]); \
++    v = mld_sp_pair(v, p8[k]); \
++    v = mld_sp_quad(v, p9[k]); \
++    v = mld_sp_pair(v, p10[k]); \
++    a[k] = v; \
++  }
++  MLD_SP_128(MLD_SP_BLOCK)
++#undef MLD_SP_BLOCK
++}
++static MLD_NOINLINE void mld_sp_14(mld_sp_block *a, const mld_sp_block *base, const uint16_t *off)
++{
++  const mld_sp_block *p0 = base + off[0];
++  const mld_sp_block *p1 = base + off[1];
++  const mld_sp_block *p2 = base + off[2];
++  const mld_sp_block *p3 = base + off[3];
++  const mld_sp_block *p4 = base + off[4];
++  const mld_sp_block *p5 = base + off[5];
++  const mld_sp_block *p6 = base + off[6];
++  const mld_sp_block *p7 = base + off[7];
++  const mld_sp_block *p8 = base + off[8];
++  const mld_sp_block *p9 = base + off[9];
++  const mld_sp_block *p10 = base + off[10];
++  const mld_sp_block *p11 = base + off[11];
++  const mld_sp_block *p12 = base + off[12];
++  const mld_sp_block *p13 = base + off[13];
++#define MLD_SP_BLOCK(k) { \
++    mld_sp_block v; \
++    v = a[k]; \
++    v = mld_sp_pair(v, p0[k]); \
++    v = mld_sp_quad(v, p1[k]); \
++    v = mld_sp_pair(v, p2[k]); \
++    v = mld_sp_quad(v, p3[k]); \
++    v = mld_sp_pair(v, p4[k]); \
++    v = mld_sp_quad(v, p5[k]); \
++    v = mld_sp_pair(v, p6[k]); \
++    v = mld_sp_quad(v, p7[k]); \
++    v = mld_sp_pair(v, p8[k]); \
++    v = mld_sp_quad(v, p9[k]); \
++    v = mld_sp_pair(v, p10[k]); \
++    v = mld_sp_quad(v, p11[k]); \
++    v = mld_sp_pair(v, p12[k]); \
++    v = mld_sp_quad(v, p13[k]); \
++    a[k] = v; \
++  }
++  MLD_SP_128(MLD_SP_BLOCK)
++#undef MLD_SP_BLOCK
++}
++#undef MLD_SP_128
++#undef MLD_SP_16
++
++/* Four packed pairs give eight consecutive degrees in each row. */
++static MLD_ALWAYS_INLINE void mld_sp_unzip(uint16_t rows[4][MLDSA_N],
++                                         const mld_sp_block *sums, size_t n)
++{
++  mld_sp_halfwords a[4], b[4], c[4], d[4];
++  memcpy(a, sums+n, sizeof(a));
++  mld_sp_zip(a[0], a[2], &b[0], &b[1]);
++  mld_sp_zip(a[1], a[3], &b[2], &b[3]);
++  mld_sp_zip(b[0], b[2], &c[0], &c[1]);
++  mld_sp_zip(b[1], b[3], &c[2], &c[3]);
++  mld_sp_zip(c[0], c[2], &d[0], &d[1]);
++  mld_sp_zip(c[1], c[3], &d[2], &d[3]);
++  memcpy(rows[0]+2*n, d+0, 16);
++  memcpy(rows[1]+2*n, d+1, 16);
++  memcpy(rows[2]+2*n, d+2, 16);
++  memcpy(rows[3]+2*n, d+3, 16);
++}
++
++static MLD_NOINLINE void mld_sp_all(uint16_t rows[4][MLDSA_N],
++                                    const mld_sp_block *base, const uint16_t *off)
++{
++  mld_sp_block sums[128];
++  size_t n;
++  /* The three fixed passes sum at most 11, 25 and 39 ten-bit terms. */
++  mld_sp_11_first(sums, base, off);
++  mld_sp_14(sums, base, off + 11);
++  mld_sp_14(sums, base, off + 25);
++  for (n = 0; n < 128; n += 16)
++  {
++    mld_sp_unzip(rows, sums, n + 0);
++    mld_sp_unzip(rows, sums, n + 4);
++    mld_sp_unzip(rows, sums, n + 8);
++    mld_sp_unzip(rows, sums, n + 12);
++  }
++}
++
++/* The two table views share one allocation. The 39 public block offsets
++ * range from 1 to 640, leaving room for every 128-block product window.
++ * Keep this array in the multiply's frame so sponge replay and the
++ * inverse transform use their own stack space. */
++static MLD_NOINLINE void mld_sp_product(
++    uint16_t rows[MLDSA_K][MLDSA_N], const uint16_t offsets[MLDSA_TAU],
++    const uint8_t *pk)
++{
++  mld_sp_block table[769];
++  mld_sp_views(&table, pk);
++  mld_sp_all(rows, table, offsets);
++}
++#endif /* !MLD_CONFIG_NO_VERIFY_API */
++
++#if !defined(MLD_CONFIG_NO_VERIFY_API)
++/* Validate the whole hint encoding before any other work, as sigDecode does
++ * (FIPS 204 Alg. 27 / Alg. 21, HintBitUnpack): every check of the per-row
++ * decoder (counts non-decreasing and at most omega, indices strictly
++ * increasing within a row, zero padding), for all rows at once.
++ * Returns non-zero iff the encoding is malformed. */
++static int mld_sig_hints_malformed(const uint8_t sig[MLDSA_CRYPTO_BYTES])
++{
++  const uint8_t *h = sig + MLDSA_SIG_H_OFFSET;
++  /* A slice starting at omega-n selects exactly the first n positions. */
++#define MLD_HINT_ON8 255,255,255,255,255,255,255,255
++  static const uint8_t prefix[2 * MLDSA_OMEGA] = {
++      MLD_HINT_ON8, MLD_HINT_ON8, MLD_HINT_ON8, MLD_HINT_ON8, MLD_HINT_ON8,
++      MLD_HINT_ON8, MLD_HINT_ON8, MLD_HINT_ON8, MLD_HINT_ON8, MLD_HINT_ON8};
++#undef MLD_HINT_ON8
++  uint8_t increasing[MLDSA_OMEGA + 1];
++  unsigned int i, n;
++  /* Only the hint encoding h = sig[2336..2420) is declassified.
++   * Exemption (2), early rejects on a malformed encoding: counts that
++   * decrease or exceed omega, indices not strictly increasing, non-zero
++   * padding. Exemption (3): HintBitUnpack loops over the encoded counts, and
++   * UseHint is later applied at the encoded positions (at most omega). */
++  MLD_CT_TESTING_DECLASSIFY(h, MLDSA_OMEGA + MLDSA_K);
++  n = h[MLDSA_OMEGA + 3];
++  if (h[MLDSA_OMEGA] > h[MLDSA_OMEGA + 1] ||
++      h[MLDSA_OMEGA + 1] > h[MLDSA_OMEGA + 2] ||
++      h[MLDSA_OMEGA + 2] > n || n > MLDSA_OMEGA)
++  {
++    return 1;
++  }
++  /* An all-zero tail is equivalently a tail starting at zero whose bytes
++   * never increase. n = omega has no tail. */
++  if (n < MLDSA_OMEGA && h[n] != 0)
++  {
++    return 1;
++  }
++#define MLD_HINT_RISE(j) increasing[j] = (uint8_t)-(h[j] > (h - 1)[j])
++  for (i = 0; i < 16; i++)
++  {
++    MLD_HINT_RISE(i); MLD_HINT_RISE(i + 16); MLD_HINT_RISE(i + 32);
++    MLD_HINT_RISE(i + 48); MLD_HINT_RISE(i + 64);
++  }
++#undef MLD_HINT_RISE
++  /* Valid counts put each row start below or at n. The comparison at
++   * zero reads h[-1] inside sig and is always overwritten here. At n
++   * a possibly empty row has already been superseded by the zero tail. */
++  increasing[0] = 255;
++  increasing[h[MLDSA_OMEGA]] = 255;
++  increasing[h[MLDSA_OMEGA + 1]] = 255;
++  increasing[h[MLDSA_OMEGA + 2]] = 255;
++  increasing[n] = 0;
++  /* Word-wise, not memcmp: clang-18 turns memcmp() != 0 into a call to
++   * bcmp, which the judge's link policy refuses. */
++  {
++    const uint8_t *want = prefix + MLDSA_OMEGA - n;
++#define MLD_HINT_CMP(k) \
++    { uint64_t x, y; memcpy(&x, increasing+(k), 8); \
++      memcpy(&y, want+(k), 8); if (x != y) return 1; }
++    MLD_HINT_CMP(0) MLD_HINT_CMP(8) MLD_HINT_CMP(16) MLD_HINT_CMP(24)
++    MLD_HINT_CMP(32) MLD_HINT_CMP(40) MLD_HINT_CMP(48) MLD_HINT_CMP(56)
++    MLD_HINT_CMP(64) MLD_HINT_CMP(72)
++#undef MLD_HINT_CMP
++    return 0;
++  }
++}
++#endif /* !MLD_CONFIG_NO_VERIFY_API */
++
++#if !defined(MLD_CONFIG_NO_VERIFY_API)
++/* Prepare the SHAKE256 state immediately before the final permutation.
++ * The first rate block has 70 bytes left after tr and 00 00. Consume
++ * full blocks first, even for an exact multiple of the rate. Only
++ * subtract lengths after testing them. A zero-length message may be
++ * NULL and does not participate in pointer arithmetic. */
++static MLD_NOINLINE void mld_mu_blocks(mld_x2_state *ks,
++                                       const uint8_t *m, size_t mlen)
++{
++  uint64_t s[25] = {0};
++  uint8_t block[SHAKE256_RATE] = {0};
++  size_t offset = MLDSA_TRBYTES + 2;
++  const size_t room = SHAKE256_RATE - offset;
++  unsigned i;
++  for (i = 0; i < MLDSA_TRBYTES / 8; i++) s[i] = ks->l[2*i];
++  if (mlen >= room)
++  {
++    memcpy(block + offset, m, room);
++    mld_x2_absorb(s, 1, block, SHAKE256_RATE / 8);
++    mld_keccakf1600_permute(s);
++    m += room;
++    mlen -= room;
++    while (mlen >= SHAKE256_RATE)
++    {
++      mld_x2_absorb(s, 1, m, SHAKE256_RATE / 8);
++      mld_keccakf1600_permute(s);
++      m += SHAKE256_RATE;
++      mlen -= SHAKE256_RATE;
++    }
++    memset(block, 0, sizeof(block));
++    offset = 0;
++  }
++  if (mlen != 0) memcpy(block + offset, m, mlen);
++  block[offset + mlen] = 0x1f;
++  block[SHAKE256_RATE - 1] |= 0x80;
++  mld_x2_absorb(s, 1, block, SHAKE256_RATE / 8);
++  mld_x2_copy25(ks->l, 2, s, 1);
++}
++
++/* mu = SHAKE256(tr || 00 00 || m, 64) and SampleInBall(c~) in sparse form
++ * (mld_challenge_sparse): the last permutation of the first hash and the
++ * first permutation of the second run as one pair. */
++static void mld_mu_and_challenge(mld_x2_state *hash,
++                                  uint16_t offsets[MLDSA_TAU], int32_t pd[MLDSA_N],
++                                  mld_x2_state *ks, const uint8_t *m,
++                                  size_t mlen,
++                                  const uint8_t c[MLDSA_CTILDEBYTES])
++{
++  uint64_t st[25];
++  if (mlen == 32)
++  {
++    /* Rate bytes 0..63 already contain tr. Bytes 64,65 encode pure
++     * mode and empty context. A 32-byte message ends at byte 97. */
++    const uint64_t a = mld_load64_le(m), b = mld_load64_le(m+8);
++    const uint64_t d = mld_load64_le(m+16), e = mld_load64_le(m+24);
++    ks->l[16] = a << 16;
++    ks->l[18] = (a >> 48) | (b << 16);
++    ks->l[20] = (b >> 48) | (d << 16);
++    ks->l[22] = (d >> 48) | (e << 16);
++    ks->l[24] = (e >> 48) | UINT64_C(0x1f0000);
++    mld_x2_zero(ks->l, 13);
++    ks->l[32] = UINT64_C(1) << 63;
++  }
++  else
++  {
++    mld_mu_blocks(ks, m, mlen);
++  }
++
++  /* State 1 starts with c~ and the SHAKE256 padding. */
++  ks->l[1] = mld_load64_le(c);
++  ks->l[3] = mld_load64_le(c + 8);
++  ks->l[5] = mld_load64_le(c + 16);
++  ks->l[7] = mld_load64_le(c + 24);
++  ks->l[9] = 0x1F;
++  mld_x2_zero(ks->l + 1, 5);
++  ks->l[2 * (MLD_X2_RATE256 / 8 - 1) + 1] = (uint64_t)0x80 << 56;
++  {
++    uint64_t first[SHAKE256_RATE / 8];
++    mld_x2_state prefix;
++    mld_x2_fifth_a(&prefix, ks);
++#define MLD_MU_OUT(i) hash->l[2 * i] = prefix.l[2 * i]; \
++    mld_x2_put64(first + (SHAKE256_RATE - MLDSA_CRHBYTES) / 8 + i, prefix.l[2 * i + 1]);
++    MLD_MU_OUT(0) MLD_MU_OUT(1) MLD_MU_OUT(2) MLD_MU_OUT(3)
++    MLD_MU_OUT(4) MLD_MU_OUT(5) MLD_MU_OUT(6) MLD_MU_OUT(7)
++#undef MLD_MU_OUT
++    mld_challenge_sparse(offsets, pd, st, (uint8_t *)first,
++                         SHAKE256_RATE - MLDSA_CRHBYTES, ks);
++  }
++}
++
++/* c~' = SHAKE256(mu || w1, 32) is 832 bytes = 6 blocks + 16. Its first four
++ * blocks (mu and the first 480 bytes of w1, which rows 0 .. 2 give) go
++ * through state 0 of r, next to the remaining four blocks of entry 13.
++ * As usual, finish_a squeezes more if RejNTTPoly requires it. */
++static void mld_x2_w1hash_head(mld_x2_work *r, mld_polymat *mat,
++                               uint64_t *const qbuf[2],
++                               const uint8_t *w1)
++{
++  uint64_t *const s = r->st.l;
++  /* block 0 is mu and the first 72 bytes of w1; block b > 0 starts at
++   * in + (b - 1) * 136 */
++  const uint8_t *in = w1 + (MLD_X2_RATE256 - MLDSA_CRHBYTES);
++  mld_x2_set(s + 16, w1, 9);
++  mld_x2_zero(s, 17);
++  mld_x2_next1(r, qbuf[1] + 1 + 21);
++#define MLD_W1_NEXT(i) \
++  mld_x2_absorb(s, 2, in + (i) * MLD_X2_RATE256, MLD_X2_RATE256 / 8); \
++  mld_x2_next1(r, qbuf[1] + 1 + (2 + (i)) * (MLD_X2_RATE128 / 8))
++  MLD_W1_NEXT(0);
++  MLD_W1_NEXT(1);
++  mld_x2_absorb(s, 2, in + 2 * MLD_X2_RATE256, MLD_X2_RATE256 / 8);
++  mld_x2_last1(r, qbuf[1] + 1 + 4 * 21);
++#undef MLD_W1_NEXT
++  mld_x2_finish_a(mat, 13, qbuf[1], s, 1);
++}
++
++static void mld_keccakf1600_open(uint64_t *Sw, uint64_t *Sr,
++                                   uint64_t *Xw, uint64_t *Xr);
++static void mld_keccakf1600_mid(uint64_t *Sw, uint64_t *Sr,
++                                   uint64_t *Xw, uint64_t *Xr);
++static int mld_scalar_digest(const uint8_t *expected, uint64_t *Sr,
++                             uint64_t *Xw, uint64_t *Xr);
++
++/* The last three blocks of c~' (w1 from byte 480 on), continuing state 0 of
++ * r on its own. */
++static int mld_x2_w1hash_tail(const uint8_t c[MLDSA_CTILDEBYTES],
++                               const mld_x2_state *r, const uint8_t *w1)
++{
++  uint64_t st[MLD_KECCAK_LANES];
++  uint64_t scratch[2 * MLD_KECCAK_LANES];
++  const uint8_t *in = w1 + 4 * MLD_X2_RATE256 - MLDSA_CRHBYTES;
++
++  mld_x2_copy25(st, 1, r->l, 2);
++  mld_x2_absorb(st, 1, in, MLD_X2_RATE256 / 8);
++  mld_keccakf1600_open(st, st, scratch, scratch);
++  mld_x2_absorb(st, 1, in + MLD_X2_RATE256, MLD_X2_RATE256 / 8);
++  mld_keccakf1600_mid(st, st, scratch, scratch);
++  /* 64 + 768 = 6 * 136 + 16: two words are left, then the padding */
++  mld_x2_absorb(st, 1, in + 2 * MLD_X2_RATE256, 2);
++  st[2] ^= 0x1F;
++  st[MLD_X2_RATE256 / 8 - 1] ^= (uint64_t)0x80 << 56;
++  return mld_scalar_digest(c, st, scratch, scratch);
++}
++#endif /* !MLD_CONFIG_NO_VERIFY_API */
++
++#if !defined(MLD_CONFIG_NO_VERIFY_API)
++/* With r the centred representative of t, put x = r + 43 gamma2.
++ * Then x represents w in [-gamma2,87 gamma2]. The desired real number
++ * u = (x + gamma2 - 1/2)/(2 gamma2) has integer part HighBits(w).
++ * For x = -gamma2, truncation of the small negative value gives zero.
++ * The low bit of trunc(2u) is 1 iff LowBits(w) > 0, including that edge.
++ *
++ * Since q = 88 gamma2 + 1 and f0 = frac(t/q + 1/2) = r/q + 1/2,
++ * u = (q f0 - 1)/(2 gamma2). Keep 2^25 + f0 in binary64: the bias
++ * 3 * 2^24 places v in [2^25, 2^26), where the 27 bottom bits hold
++ * the fraction. Clear only the integer bits of the significand.
++ *
++ * For |t/q| < 14000000 the reciprocal and product errors total < 2^-27,
++ * and adding the bias costs < 2^-27 more, even with directed rounding.
++ * No wrap is possible: f0 is at least 1/(2q) > 2^-24 from a boundary.
++ * Scaling amplifies this error by less than 45. Rounding the scale,
++ * product and offset costs at most 3 * 2^-21 in total (both large
++ * terms are below 2^31, the numerator of the offset is exact).
++ * Subtraction is exact by Sterbenz's lemma; contracting it into an FMA
++ * also meets the bound. Total error < 45 * 2^-26 + 3 * 2^-21
++ * < 1/(4 gamma2), the minimum distance to any half-integer.
++ *
++ * The argument is tn = -t, so that the caller can subtract the inverse
++ * transform's output straight from memory. tn * (-1/q) is the same real
++ * number as t * (1/q) (the constant is the exact negative of the rounded
++ * reciprocal), so v has the same bits in every rounding mode. Both
++ * scale constants below are doubled exactly. The resulting error is
++ * less than 1/(2*gamma2), and truncation returns the half-interval
++ * code 2*HighBits plus the positive-LowBits flag, in [0,87]. */
++static MLD_ALWAYS_INLINE double mld_highbits_scaled(double tn)
++{
++  const double v = tn * (-(1.0 / 8380417.0)) + 50331648.5;
++  uint64_t bits;
++  double f;
++  memcpy(&bits, &v, sizeof(bits));
++  bits &= 0xfff0000007ffffffULL;
++  memcpy(&f, &bits, sizeof(f));
++  return f * (8380417.0 / 95232.0) -
++         ((33554432.0 * 8380417.0 + 1.0) / 95232.0);
++}
++
++/* k is in [0,87]. The hinted half-interval is k-2+4*(k&1)
++ * modulo 88. Only k=0 wraps below zero and only k=87 wraps above
++ * 87. The quotient qh = (3*k+253)/256 is 0 at k=0, 1 at k=1..86,
++ * and 2 at k=87 (3*k+253 is in [253,514]), so the result is
++ * k + 86 + 4*(k&1) - 88*qh. The low bit of 3*k+253 is 1-(k&1), so the
++ * masked word is m = 256*qh + 1-(k&1). Modulo 2^32, m * 1112 * 2^16 has
++ * top byte 88*qh + 4*(1-(k&1)): 256*1112 = 4*2^16 + 88*2^8 and
++ * 1112 = 4*2^8 + 88, so (m*1112) mod 2^16 = 2^8*(88*qh + 4*(1-(k&1)))
++ * + 88*(1-(k&1)), with 88*qh + 4 <= 180 < 256 and 88 < 256. Subtracting
++ * that byte from k+90 gives k + 86 + 4*(k&1) - 88*qh. */
++static MLD_ALWAYS_INLINE int32_t mld_adjust_highbits(int32_t k)
++{
++  const uint32_t m = (uint32_t)(3 * k + 253) & UINT32_C(0x301);
++  return k + 90 - (int32_t)((m * UINT32_C(0x04580000)) >> 24);
++}
++
++static int pq_check(const uint8_t sig[2420], const uint8_t *m, size_t mlen,
++                    const uint8_t pk[1312])
++{
++  int ret, cmp;
++  unsigned int i;
++  uint32_t z_invalid;
++  /* One stack object gives the loop pointers constant displacements. */
++  struct
++  {
++    double zh_[MLDSA_L][MLDSA_N], acc_[MLDSA_N], wd_[MLDSA_N];
++    int32_t pd_[MLDSA_N];
++    uint16_t products_[MLDSA_K][MLDSA_N];
++#if !defined(MLD_CONFIG_CUSTOM_ALLOC_FREE)
++    MLD_ALIGN mld_poly w1_[1];
++#endif
++  } MLD_ALIGN work;
++#define zh work.zh_
++#define acc work.acc_
++#define wd work.wd_
++#define pd work.pd_
++#define ct1 work.products_[i]
++  uint16_t offsets[MLDSA_TAU];
++  mld_x2_state mu_input;
++  mld_x2_work r;
++  uint64_t qstream[2 * MLD_X2_BUFWORDS];
++  uint64_t *const qbuf[2] = {qstream, qstream + MLD_X2_BUFWORDS};
++
++  MLD_ALLOC(buf, uint8_t, (MLDSA_K * MLDSA_POLYW1_PACKEDBYTES), context);
++  MLD_ALLOC(c, uint8_t, MLDSA_CTILDEBYTES, context);
++  MLD_ALLOC(mat, mld_polymat, 1, context);
++#if !defined(MLD_CONFIG_CUSTOM_ALLOC_FREE)
++#define mld_alloc_w1 work.w1_
++  mld_poly *w1 = mld_alloc_w1;
++#else
++  MLD_ALLOC(w1, mld_poly, 1, context);
++#endif
++
++  if (buf == NULL || c == NULL || mat == NULL ||
++      w1 == NULL)
++  {
++    ret = MLD_ERR_OUT_OF_MEMORY;
++    goto cleanup;
++  }
++
++  if (mld_sig_hints_malformed(sig))
++  {
++    ret = MLD_ERR_INVALID_SIGNATURE;
++    goto cleanup;
++  }
++
++  memcpy(c, sig, MLDSA_CTILDEBYTES);
++  z_invalid = 0;
++  for (i = 0; i < MLDSA_L; i++)
++  {
++    z_invalid |= mld_polyz_unpack_chk_d(
++        zh[i], sig + MLDSA_SIG_Z_OFFSET + i * MLDSA_POLYZ_PACKEDBYTES);
++  }
++
++  /* A norm-check failure means the signature is invalid. */
++  /* The OR covers all four polynomials. Reveal only its single
++   * invalidity bit after discarding the low 31 accumulator bits. */
++  z_invalid >>= 31;
++  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
++   * Exemption (2), an early reject: z out of range, ||z||_inf >= gamma1 -
++   * beta (FIPS 204 Alg. 8 line 13, a conjunct of the verdict). Only the
++   * one-bit result of the constant-time norm check is declassified. */
++  MLD_CT_TESTING_DECLASSIFY(&z_invalid, sizeof(z_invalid));
++  if (z_invalid)
++  {
++    ret = MLD_ERR_INVALID_SIGNATURE;
++    goto cleanup;
++  }
++
++  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
++   * Exemption (3), spec-mandated data-dependent loops: ExpandA (FIPS 204
++   * Alg. 32, RejNTTPoly) samples A by rejection from SHAKE128(rho), so how
++   * many bytes it squeezes depends on rho = pk[0..32). */
++  MLD_CT_TESTING_DECLASSIFY(pk, MLDSA_SEEDBYTES);
++  /* A, and tr = H(pk) alongside it */
++  mld_expand_a_and_tr(mat, &mu_input, pk, &r.st, qbuf);
++
++  /* pqverify: trimmed for the C verify kit (judge/vendor/trim-mldsa-native.py).
++   * Exemption (3): SampleInBall (FIPS 204 Alg. 29) rejection-samples the
++   * positions of c from SHAKE256(c~), and writes c at those positions, so
++   * its loop bound and indices depend on c~ = sig[0..32). The positions and
++   * signs it gives also address the windows of the sparse product c * t1
++   * (mld_sp_11_first, mld_sp_14: 11 + 14 + 14 windows), whose work is the
++   * same for every c. */
++  MLD_CT_TESTING_DECLASSIFY(c, MLDSA_CTILDEBYTES);
++  mld_mu_and_challenge(&r.st, offsets, pd, &mu_input, m, mlen, c);
++
++  mld_sp_product(work.products_, offsets, pk);
++
++  /* Even coefficients of A are multiplied by 256 and the corresponding
++   * NTT(z) entries divided by 256. EO preserves parity. The two powers
++   * of two cancel exactly, leaving integer products. The forward scale
++   * S is cancelled by the final inverse roots. For every rounding mode,
++   * each dot product has magnitude <= 4*q*(31*q+786141) < 2^53-q-4. */
++  for (i = 0; i < MLDSA_L; i++)
++  {
++    mld_ntt_d(zh[i]);
++  }
++  for (i = 0; i < MLDSA_K; i++)
++  {
++    const mld_polyvecl *row = &mat->vec[i];
++    unsigned int n;
++    if (i == MLDSA_K - 1)
++    {
++      /* Rows 0 .. 2 of w1 are packed. Start its hash and finish A[3][1]. */
++      mld_x2_w1hash_head(&r, mat, qbuf, buf);
++    }
++    /* Reduced (A * z)_i in EO order. Coefficient k of A meets
++     * position o of zh and acc. */
++    {
++#define MLD_PQV_ROWMUL(o, k)                                    \
++  acc[o] = mld_dred((double)row->vec[0].coeffs[k] * zh[0][o] + \
++                    (double)row->vec[1].coeffs[k] * zh[1][o] + \
++                    (double)row->vec[2].coeffs[k] * zh[2][o] + \
++                    (double)row->vec[3].coeffs[k] * zh[3][o])
++/* Even slot of the x half: the first inverse butterfly needs its
++ * input a with a bias of 16q. Subtracting a rounding bias larger by 16
++ * makes the integral quotient h smaller by exactly 16, so the residue
++ * is the ordinary one plus 16q = 134086672, the same value the inverse
++ * used to add. |t| <= 4q(31q+786141), so |h*q| <= |t| + 17q and
++ * |t - h*q| <= 17q + 3 stay below 2^53 in every rounding mode. */
++#define MLD_PQV_ROWMUL16(o, k)                                       \
++  acc[o] = mld_dred_at((double)row->vec[0].coeffs[k] * zh[0][o] +    \
++                       (double)row->vec[1].coeffs[k] * zh[1][o] +    \
++                       (double)row->vec[2].coeffs[k] * zh[2][o] +    \
++                       (double)row->vec[3].coeffs[k] * zh[3][o],     \
++                       6755399441055760.0)
++#define MLD_PQV_ROWSTEP(n)                                    \
++  {                                                           \
++    MLD_PQV_ROWMUL16(2 * (n), 4 * (n));                       \
++    MLD_PQV_ROWMUL(2 * (n) + 1, 4 * (n) + 1);                 \
++    MLD_PQV_ROWMUL(MLDSA_N / 2 + 2 * (n), 4 * (n) + 2);       \
++    MLD_PQV_ROWMUL(MLDSA_N / 2 + 2 * (n) + 1, 4 * (n) + 3);   \
++  }
++#define MLD_ROW_FOUR(k)                                                   \
++    MLD_PQV_ROWSTEP(n + (k)) MLD_PQV_ROWSTEP(n + (k) + 2)                 \
++    MLD_PQV_ROWSTEP(n + (k) + 4) MLD_PQV_ROWSTEP(n + (k) + 6)
++      for (n = 0; n < MLDSA_N / 128; n++)
++      {
++        MLD_ROW_FOUR(0) MLD_ROW_FOUR(8) MLD_ROW_FOUR(16) MLD_ROW_FOUR(24)
++        MLD_ROW_FOUR(32) MLD_ROW_FOUR(40) MLD_ROW_FOUR(48) MLD_ROW_FOUR(56)
++      }
++#undef MLD_ROW_FOUR
++#undef MLD_T1_WINDOWS8
++#undef MLD_T1_SPLIT
++#undef MLD_PQV_ROWSTEP
++#undef MLD_PQV_ROWMUL16
++#undef MLD_PQV_ROWMUL
++    }
++    /* 8192 ct1 + pd is formed as (ct1 << 13) + pd in 32 bits: ct1 <=
++     * 39897 gives ct1 << 13 < 2^29 and pd < 2^23, so the sum is below
++     * 2^30 and the conversion to int32_t keeps its value.
++     * t = wd - 8192 ct1 - pd is w - 43 gamma2 modulo q. The bound
++     * |8192 ct1 + pd| < 2^29 and the last inverse step give
++     * |t| < 13613000 q + 2^29 < 14000000 q. Negating t is exact: both
++     * operands and the difference are integers of magnitude below 2^47. */
++    mld_invntt_d(wd, acc);
++#define MLD_PQV_HIGHBITS(n)                                              \
++  {                                                                      \
++    const double tn = (double)(int32_t)(((uint32_t)ct1[n] << 13) + (uint32_t)pd[n]) - wd[n];   \
++    const double u = mld_highbits_scaled(tn);                             \
++    w1->coeffs[n] = (int32_t)u;                                          \
++  }
++    for (n = 0; n < MLDSA_N / 16; n++)
++    {
++      MLD_PQV_HIGHBITS(n + 0)
++      MLD_PQV_HIGHBITS(n + 16)
++      MLD_PQV_HIGHBITS(n + 32)
++      MLD_PQV_HIGHBITS(n + 48)
++      MLD_PQV_HIGHBITS(n + 64)
++      MLD_PQV_HIGHBITS(n + 80)
++      MLD_PQV_HIGHBITS(n + 96)
++      MLD_PQV_HIGHBITS(n + 112)
++      MLD_PQV_HIGHBITS(n + 128)
++      MLD_PQV_HIGHBITS(n + 144)
++      MLD_PQV_HIGHBITS(n + 160)
++      MLD_PQV_HIGHBITS(n + 176)
++      MLD_PQV_HIGHBITS(n + 192)
++      MLD_PQV_HIGHBITS(n + 208)
++      MLD_PQV_HIGHBITS(n + 224)
++      MLD_PQV_HIGHBITS(n + 240)
++    }
++#undef MLD_PQV_HIGHBITS
++
++    /* UseHint at the positions the hint encoding gives for row i (already
++     * validated by mld_sig_hints_malformed). Exemption (3): HintBitUnpack
++     * loops over the encoded counts and positions, at most omega of them;
++     * the hint encoding was declassified above. */
++    {
++      const uint8_t *hs = sig + MLDSA_SIG_H_OFFSET;
++      const unsigned int j1 = hs[MLDSA_OMEGA + i];
++      unsigned int j = (i == 0) ? 0 : hs[MLDSA_OMEGA + i - 1];
++      /* Validated endpoints give 0 <= j <= j1 <= 80, and the positions
++       * hs[j..j1) of this row are strictly increasing, so distinct. */
++#define MLD_HINT_ADJUST(k)                                                \
++      {                                                                  \
++        const unsigned pos = hs[j + (k)];                                 \
++        w1->coeffs[pos] = mld_adjust_highbits(w1->coeffs[pos]);  \
++      }
++      /* At most 80 distinct positions occur in a row. Dispatch to its
++       * length and apply each adjustment once, in reverse order. */
++/* The first expansion selects a starting label. The second visits that
++ * position and all lower positions exactly once, without fallthrough
++ * annotations. Only the validated hint count selects the label. */
++#define MLD_HINT_SEVEN(F,n) F(n,6) F(n,5) F(n,4) F(n,3) F(n,2) F(n,1) F(n,0)
++#define MLD_HINT_EIGHT(F,n) F(n,7) MLD_HINT_SEVEN(F,n)
++#define MLD_HINT_CASES(F) \
++    MLD_HINT_EIGHT(F,72) MLD_HINT_EIGHT(F,64) MLD_HINT_EIGHT(F,56) \
++    MLD_HINT_EIGHT(F,48) MLD_HINT_EIGHT(F,40) MLD_HINT_EIGHT(F,32) \
++    MLD_HINT_EIGHT(F,24) MLD_HINT_EIGHT(F,16) MLD_HINT_EIGHT(F,8) \
++    MLD_HINT_EIGHT(F,0)
++#define MLD_HINT_SELECT(n,k) case (n)+(k)+1: goto mld_hint_##n##_##k;
++      switch (j1 - j)
++      {
++        MLD_HINT_CASES(MLD_HINT_SELECT)
++      default: goto mld_hint_done;
++      }
++#undef MLD_HINT_SELECT
++#define MLD_HINT_APPLY(n,k) mld_hint_##n##_##k: MLD_HINT_ADJUST((n)+(k))
++      MLD_HINT_CASES(MLD_HINT_APPLY)
++    mld_hint_done: ;
++#undef MLD_HINT_APPLY
++#undef MLD_HINT_CASES
++#undef MLD_HINT_EIGHT
++#undef MLD_HINT_SEVEN
++#undef MLD_HINT_ADJUST
++    }
++    mld_pack_w1_scaled(buf + i * MLDSA_POLYW1_PACKEDBYTES, w1, 1);
++  }
++
++  /* Call random oracle and verify challenge */
++  cmp = mld_x2_w1hash_tail(c, &r.st, buf);
++
++  /* Exemption (1), the final accept or reject: only the result of the
++   * constant-time comparison of all 32 bytes of c~ is declassified. */
++  MLD_CT_TESTING_DECLASSIFY(&cmp, sizeof(cmp));
++
++  ret = cmp == 0 ? 0 : MLD_ERR_INVALID_SIGNATURE;
++
++cleanup:
++  /* @[FIPS204, Section 3.6.3] Destruction of intermediate values. */
++  MLD_FREE(w1, mld_poly, 1, context);
++  MLD_FREE(mat, mld_polymat, 1, context);
++  MLD_FREE(c, uint8_t, MLDSA_CTILDEBYTES, context);
++  MLD_FREE(buf, uint8_t, (MLDSA_K * MLDSA_POLYW1_PACKEDBYTES), context);
++  return ret;
++}
++#undef zh
++#undef acc
++#undef wd
++#undef pd
++#undef ct1
++#undef mld_alloc_w1
++#endif /* !MLD_CONFIG_NO_VERIFY_API */
