@@ -61,6 +61,10 @@ fn check(emubox: &Path, prog: &[&str], what: &str) {
         "fork", "write", "socket", "signal", "nice", "ptrace", "ioctl",
     ] {
         let (code, sig, out) = run(emubox, prog, mode);
+        // qemu answers a guest's ptrace with ENOSYS itself: no host call.
+        if mode == "ptrace" && what == "emulated" && (code, out.as_str()) == (Some(0), "") {
+            continue;
+        }
         assert_eq!(
             (sig, out.as_str()),
             (Some(31), ""),
