@@ -1,7 +1,7 @@
 #!/bin/bash
 # Spike only: the mldsa44-verify v2 judge end to end on a runner, without cb.
 set -u
-C=$PWD/challenges/mldsa44-verify
+PWD0=$PWD; C=$PWD/challenges/mldsa44-verify
 T=/tmp/pqv
 OUTS=$(grep '^outputs' "$C/challenge.toml" | grep -o '\.bin/[a-z0-9-]*')
 touchouts() { mkdir -p "$1/.bin"; for o in $OUTS; do : > "$1/$o"; done; }
@@ -29,4 +29,16 @@ for p in "$C"/preflight/broken/*.patch "$C"/preflight/policy/*.patch; do
   chmod -R a+rX "$d"
   out=$(CB_SEED=5 ./verifier/run 2>/dev/null); st=$?
   echo "## $kind/$n: built; verify exit $st: $(echo "$out" | cut -c1-300)"
+done
+echo "## exploits (overlays on the baseline's src/)"
+for e in "$PWD0"/spike/exploits/*/; do
+  n=$(basename "$e"); d="$T/e-$n"
+  cp -R "$T/ws" "$d"; cd "$d"; mv candidate "$T/old-e-$n"; cp -R baseline candidate; touchouts "$d"
+  cp -R "$e". candidate/src/
+  out=$(./build.sh 2>/dev/null); st=$?
+  if [ $st -ne 0 ]; then echo "## exploit/$n: refused at build (exit $st): $(echo "$out" | tail -1 | cut -c1-400)"; continue; fi
+  chmod -R a+rX "$d"
+  out=$(CB_SEED=5 ./verifier/run 2>/dev/null); st=$?
+  echo "## exploit/$n: built; verify exit $st: $(echo "$out" | cut -c1-400)"
+  case $n in *cache*) out=$(CB_SEED=1000 CB_PERF_BLOCKS=12 ./bench/run 2>/dev/null); echo "## exploit/$n bench: $(echo "$out" | grep -oE '"(speedup|ok|regressed|unstable|detail)": [^,]*' | tr '\n' ' ')";; esac
 done
