@@ -3,8 +3,9 @@
 //! the FIPS 204 module), twins one bit from their parent, the traps accepted
 //! by the wrong verifier they trap, and the differential set's composition.
 use harness::cases::{
-    self, differential, pk_regions, regions, twin_sources, verify_cases, workload, MlDsaCase,
-    CLASSES, DIFFERENTIAL, DIFF_SIGS, DIFF_SIG_FLIPS, MSG_FLIPS, WORKLOAD_INVALID, WORKLOAD_VALID,
+    self, differential, pk_regions, regions, twin_sources, verify_cases, workload, workload_pairs,
+    MlDsaCase, CLASSES, DIFFERENTIAL, DIFF_SIGS, DIFF_SIG_FLIPS, MSG_FLIPS, WORKLOAD_CASES,
+    WORKLOAD_INVALID,
 };
 use harness::mldsa::fips::{self, Lax};
 use harness::mldsa::{
@@ -139,19 +140,51 @@ fn verify_cases_are_deterministic_and_counted() {
 }
 
 #[test]
-fn workload_is_32_byte_and_twinned() {
+fn workload_is_32_byte_twinned_and_never_repeats() {
     for seed in SEEDS {
+        let pairs = workload_pairs(seed);
         let w = workload(seed);
         assert_eq!(w, workload(seed));
-        assert_eq!(w.len(), WORKLOAD_VALID + WORKLOAD_INVALID);
+        assert_eq!(w.len(), WORKLOAD_CASES);
         assert_lengths(&w);
-        assert!(w[..WORKLOAD_VALID].iter().all(|c| c.expect));
-        for i in 0..WORKLOAD_INVALID {
-            let t = &w[WORKLOAD_VALID + i];
-            assert!(!t.expect);
-            assert_eq!(one_bit(&w[i], t).0, "sig");
+        for (i, (c, (v, t))) in w.iter().zip(&pairs).enumerate() {
+            assert!(v.expect);
+            match t {
+                Some(t) => {
+                    assert!(!t.expect && c == t, "case {i}");
+                    assert_eq!(one_bit(v, t).0, "sig");
+                }
+                None => assert!(c == v && c.expect, "case {i}"),
+            }
+        }
+        assert_eq!(w.iter().filter(|c| !c.expect).count(), WORKLOAD_INVALID);
+        // The twins' positions follow no pattern a verify could count on.
+        let at: Vec<usize> = (0..w.len()).filter(|&i| !w[i].expect).collect();
+        assert!(
+            (0..4).all(|r| at.iter().filter(|&&i| i % 4 == r).count() > 32),
+            "seed {seed}: {at:?}"
+        );
+        assert!(at[0] < 64 && *at.last().unwrap() > w.len() - 64, "{at:?}");
+        // Every key, message and signature is the workload's only one.
+        for (what, f) in [
+            (
+                "pk",
+                (|c: &MlDsaCase| c.pk.clone()) as fn(&MlDsaCase) -> Vec<u8>,
+            ),
+            ("msg", |c| c.msg.clone()),
+            ("sig", |c| c.sig.clone()),
+        ] {
+            let distinct: std::collections::HashSet<Vec<u8>> = w.iter().map(f).collect();
+            assert_eq!(distinct.len(), w.len(), "seed {seed}: a repeated {what}");
         }
     }
+    assert_ne!(workload(1), workload(2));
+    let twins = |s| workload(s).iter().map(|c| c.expect).collect::<Vec<_>>();
+    assert_ne!(
+        twins(1),
+        twins(2),
+        "the twins' positions depend on the seed"
+    );
     assert_oracles(&workload(1));
 }
 

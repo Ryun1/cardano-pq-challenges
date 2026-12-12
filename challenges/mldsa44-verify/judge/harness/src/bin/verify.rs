@@ -6,18 +6,25 @@
 //!
 //! The code paths: `portable` (`mldsa44_verify`) and, when the candidate's
 //! object defines the host's native entry (`mldsa44_verify_<arch>`),
-//! `native`; every build must agree on whether it does. Passes, in order,
-//! the first failure the verdict: the gcc build (the scored one) on each
-//! path; the differential set on each path of the gcc build, whose answers
-//! must be identical between the paths and right; the clang build, the
-//! ASan + UBSan build, memcheck on the gcc build and the constant-time check
-//! (the ct build under memcheck, inputs undefined), each on each path; the
-//! stack limit on each path.
+//! `native`; every build must agree on whether it does. The portable path
+//! of the scored compiler is judged on the portable-only build
+//! (`gcc-portable`: no architecture directory linked, so it cannot reach
+//! that code). Passes, in order, the first failure the verdict: the scored
+//! builds (`gcc-portable` on the portable path, `gcc` on each path); the
+//! differential set on the portable path of `gcc-portable` and the native
+//! path of `gcc`, whose answers must be identical between the paths and
+//! right; the clang build, the ASan + UBSan build, memcheck on the gcc build
+//! and the constant-time check (the ct build under memcheck, inputs
+//! undefined), each on each path; the stack limit on each path.
+//!
+//! Natively every run is sandboxed by the runner (judge/c/runner.c): the
+//! inputs read-only, the tree's code in a child that may make no system
+//! call but exit.
 use ckit::runner::{self, Checked, CodePath, Fail};
 use ckit::{policy, toolchain};
 use harness::cases::{self, MlDsaCase};
 use harness::judge::{self, verdict};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn names(cases: &[MlDsaCase]) -> Vec<String> {
     let mut seen = std::collections::HashMap::new();
@@ -71,11 +78,26 @@ fn run_or_die<T>(what: &str, r: Result<T, Fail>) -> T {
     }
 }
 
+/// The runner of `path` in a build directory: the portable path on the
+/// portable-only build, the native path on the scored one.
+fn scored_runner(bin: &Path, path: CodePath) -> PathBuf {
+    bin.join(build_name(path))
+}
+
+/// The name of [`scored_runner`]'s build.
+fn build_name(path: CodePath) -> &'static str {
+    match path {
+        CodePath::Portable => toolchain::PORTABLE_RUNNER,
+        CodePath::Native => "gcc",
+    }
+}
+
 /// The reference's answers on `bytes` must be every expectation, on both
 /// paths; anything else is the judge's failure.
-fn reference_agrees(exe: &Path, cases: &[MlDsaCase], names: &[String], bytes: &[u8], root: &Path) {
+fn reference_agrees(bin: &Path, cases: &[MlDsaCase], names: &[String], bytes: &[u8], root: &Path) {
     for path in CodePath::BOTH {
-        match runner::check(exe, path, bytes, cases.len(), root, judge::NATIVE_LIMIT) {
+        let exe = scored_runner(bin, path);
+        match runner::check(&exe, path, bytes, cases.len(), root, judge::NATIVE_LIMIT) {
             Ok(c) => {
                 if let Some(w) = first_wrong(cases, names, &c.answers) {
                     verdict(
@@ -107,7 +129,7 @@ fn main() {
     let diff_bytes = runner::encode(&diff.iter().map(MlDsaCase::input).collect::<Vec<_>>());
 
     // The reference must agree with every expectation: else the judge is wrong.
-    let reference = root.join(judge::REFERENCE_BIN).join("gcc");
+    let reference = root.join(judge::REFERENCE_BIN);
     reference_agrees(&reference, &cases, &case_names, &bytes, &root);
     reference_agrees(&reference, &diff, &diff_names, &diff_bytes, &root);
 
@@ -152,26 +174,43 @@ fn main() {
     let mut stacks = Vec::new();
     for &p in &paths {
         let c = checked(
-            "gcc build",
+            &format!("{} build", build_name(p)),
             p,
-            runner::check(&exe("gcc"), p, &bytes, n, &root, judge::NATIVE_LIMIT),
-        );
-        stacks.push((p, c.stack));
-    }
-
-    // The differential: every path of the gcc build on the same cases.
-    let mut answers = Vec::new();
-    for &p in &paths {
-        let c = run_or_die(
-            &format!("differential, gcc build, {p} path"),
             runner::check(
-                &exe("gcc"),
+                &scored_runner(&bin, p),
                 p,
-                &diff_bytes,
-                diff.len(),
+                &bytes,
+                n,
                 &root,
                 judge::NATIVE_LIMIT,
             ),
+        );
+        stacks.push((p, c.stack));
+    }
+    // The combined scored build's portable path too, as the other builds'.
+    {
+        let c = checked(
+            "gcc build",
+            CodePath::Portable,
+            runner::check(
+                &exe("gcc"),
+                CodePath::Portable,
+                &bytes,
+                n,
+                &root,
+                judge::NATIVE_LIMIT,
+            ),
+        );
+        stacks.push((CodePath::Portable, c.stack));
+    }
+
+    // The differential: each path on its scored runner, the same cases.
+    let mut answers = Vec::new();
+    for &p in &paths {
+        let exe = scored_runner(&bin, p);
+        let c = run_or_die(
+            &format!("differential, {} build, {p} path", build_name(p)),
+            runner::check(&exe, p, &diff_bytes, diff.len(), &root, judge::NATIVE_LIMIT),
         );
         answers.push(c.answers);
     }
@@ -221,6 +260,28 @@ fn main() {
         }
     }
 
+    // The other architecture's native path, emulated (x86_64 judges only).
+    if let Some(exe) = ckit::emulate::runner(&bin) {
+        let (sd, sn) = (
+            ckit::emulate::slice(&diff),
+            ckit::emulate::slice(&diff_names),
+        );
+        let sb = runner::encode(&sd.iter().map(MlDsaCase::input).collect::<Vec<_>>());
+        for (what, cs, ns, b) in [
+            ("verify cases", &cases, &case_names, &bytes),
+            ("differential", &sd, &sn, &sb),
+        ] {
+            let what = format!("aarch64 native path, emulated, {what}");
+            let got = run_or_die(
+                &what,
+                ckit::emulate::check(&exe, b, cs.len(), &root, judge::VALGRIND_LIMIT),
+            );
+            if let Some(w) = first_wrong(cs, ns, &got) {
+                verdict(false, false, &format!("{what}: {w}"));
+            }
+        }
+    }
+
     // The exemptions, for review: where the constant-time build declassifies
     // (the preprocessed ct build, so a macro wrapping PQV_DECLASSIFY is seen).
     let src = root.join(judge::CANDIDATE_SRC);
@@ -252,15 +313,16 @@ fn main() {
     };
     let stack_list: Vec<String> = stacks
         .iter()
+        .take(paths.len())
         .map(|(p, s)| format!("{s} bytes ({p})"))
         .collect();
     verdict(
         true,
         false,
         &format!(
-            "{n} cases (seed {seed}) on {path_list}: the gcc, clang and sanitizer builds, \
-             memcheck and the constant-time check; {} differential cases, identical on every \
-             path; stack {}; PQV_DECLASSIFY at: {listed}",
+            "{n} cases (seed {seed}) on {path_list}: the gcc (and portable-only gcc), clang \
+             and sanitizer builds, memcheck and the constant-time check; {} differential \
+             cases, identical on every path; stack {}; PQV_DECLASSIFY at: {listed}",
             diff.len(),
             stack_list.join(", ")
         ),

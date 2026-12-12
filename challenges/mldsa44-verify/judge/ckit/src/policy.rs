@@ -3,8 +3,9 @@
 //!
 //! **Source pass** ([`scan_tree`]), on every file of the editable tree after
 //! line splicing and with comments removed:
-//! - only `.c`, `.h` and `.inc` files (and files named `LICENSE`, which are
-//!   neither scanned nor includable), at most [`MAX_FILES`], no symlinks, and
+//! - only `.c`, `.h` and `.inc` files, and `.S` files in the architecture
+//!   directories (and files named `LICENSE`, which are neither scanned nor
+//!   includable), at most [`MAX_FILES`], no symlinks, and
 //!   no file named [`INTERFACE_HEADER`] (it would shadow the frozen one for
 //!   `#include "pqverify.h"` from its directory);
 //! - no trigraph (`??=` and friends: C99 turns them into `#`, `\`, ...) and no
@@ -54,13 +55,16 @@
 //!   ...) are macros, so their expansion is counted as the tree's. What they
 //!   compile to is checked on the object ([`crate::machine`]). Inline `asm` stays
 //!   refused in every `.c`;
-//! - a `.S` file ([`scan_asm`]): C comments only (a `#` that is not a
-//!   directive is refused, as everywhere), no `.include` or `.incbin` (they
-//!   read files at build time), and none of GNU as's text macros (`.macro`,
-//!   `.irp`, `.irpc`, `.altmacro`, ...: they can assemble a directive name
-//!   below the preprocessor), checked on the source and again on the
-//!   preprocessed output; the source rules for directives, includes and
-//!   build detection apply as to C.
+//! - a `.S` file ([`scan_asm`]): a line that starts with `#` must be one of
+//!   the allowed directives, as everywhere (so write comments as C comments;
+//!   a `#` later in a line is the x86 assembler's comment and is not
+//!   checked), no `.include` or `.incbin` (they read files at build time),
+//!   no `.reloc` (it rewrites any bytes of the object at link time, where
+//!   the object's machine-code check cannot see them), and none of GNU as's
+//!   text macros (`.macro`, `.irp`, `.irpc`, `.altmacro`, ...: they can
+//!   assemble a directive name below the preprocessor), checked on the
+//!   source and again on the preprocessed output; the source rules for
+//!   directives, includes and build detection apply as to C.
 //!
 //! Every `PQV_DECLASSIFY` in the source is reported (file:line) for review.
 
@@ -155,9 +159,11 @@ pub const ARCH_BUILTINS: [&str; 3] = [
     "__builtin_constant_p",
 ];
 /// GNU as directives refused in a `.S` file (case-insensitive): file reads
-/// at build time, and text macros that could assemble a directive's name.
-pub const ASM_REFUSED: [&str; 9] = [
-    "include", "incbin", "macro", "endm", "irp", "irpc", "altmacro", "purgem", "exitm",
+/// at build time, text macros that could assemble a directive's name, and
+/// `.reloc` (a relocation of any type at any offset: bytes the object shows
+/// one way and the link writes another).
+pub const ASM_REFUSED: [&str; 10] = [
+    "include", "incbin", "macro", "endm", "irp", "irpc", "altmacro", "purgem", "exitm", "reloc",
 ];
 
 /// Which part of the tree a file belongs to: the portable part, or the
@@ -595,6 +601,18 @@ pub fn scan_preprocessed_part(
     inside: impl Fn(&str) -> bool,
     part: Part,
 ) -> Vec<String> {
+    scan_preprocessed_with(unit, pre, inside, part, &[])
+}
+
+/// [`scan_preprocessed_part`], with `attributes` allowed on top of
+/// [`ATTRIBUTES`] (a cross target's: `toolchain::target_attributes`).
+pub fn scan_preprocessed_with(
+    unit: &str,
+    pre: &str,
+    inside: impl Fn(&str) -> bool,
+    part: Part,
+    attributes: &[&str],
+) -> Vec<String> {
     let mut problems = BTreeSet::new();
     let mut counting = false;
     let mut file = String::new();
@@ -639,7 +657,7 @@ pub fn scan_preprocessed_part(
             } else if w == "__attribute__" || w == "__attribute" {
                 for a in attribute_names(&line[off + w.len()..]) {
                     let bare = a.trim_matches('_');
-                    if !ATTRIBUTES.contains(&bare) {
+                    if !ATTRIBUTES.contains(&bare) && !attributes.contains(&bare) {
                         problems
                             .insert(format!("{file}: __attribute__(({a})) (allowed: RULES.md)"));
                     }
@@ -676,8 +694,8 @@ pub fn scan_asm(name: &str, text: &str, problems: &mut Vec<String>) {
     for (n, d) in asm_directives(text) {
         if ASM_REFUSED.contains(&d.as_str()) {
             problems.push(format!(
-                "{name}:{n}: .{d}: refused in assembly (no file reads, no assembler text macros; \
-                 use the C preprocessor)"
+                "{name}:{n}: .{d}: refused in assembly (no file reads, no assembler text macros, \
+                 no explicit relocations; use the C preprocessor)"
             ));
         }
     }
@@ -1440,5 +1458,62 @@ mod tests {
             resolve(Path::new("a"), "./x/../y.h"),
             Some(PathBuf::from("a/y.h"))
         );
+    }
+
+    #[test]
+    fn reloc_is_refused_in_assembly() {
+        // exploit-reloc: a nop the link turns into `mrs x0, cntvct_el0`.
+        for bad in [
+            "1: .reloc 1b, R_AARCH64_PREL32, 1b - 0x2ac41fc0\n nop\n",
+            "  .RELOC ., R_X86_64_32, x\n",
+        ] {
+            let e = src_at("x86_64/s.S", bad);
+            assert!(e.len() == 1 && e[0].contains(".reloc"), "{bad:?}: {e:?}");
+        }
+        let pasted = "# 1 \"src/aarch64/s.S\"\n1: .reloc 1b, R_AARCH64_PREL32, 1b\n";
+        assert_eq!(
+            scan_preprocessed_asm("s.S", pasted, |f| f.starts_with("src/")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn hash_in_assembly() {
+        // A line starting with `#` must be a directive; a `#` later in a line
+        // (x86's comment, aarch64's immediate) is not checked.
+        assert!(src_at("x86_64/s.S", " ret # a comment\n add $1, %rax # x\n").is_empty());
+        assert!(src_at("x86_64/s.S", " ror x12, x12, #3\n").is_empty());
+        assert_eq!(src_at("x86_64/s.S", "  # a comment\n").len(), 1);
+    }
+
+    #[test]
+    fn target_attributes_extend_the_list() {
+        // The baseline's MLD_SYSV_ABI as the Windows target expands it.
+        let t = "int f(void) __attribute__((sysv_abi));";
+        let out = format!("# 1 \"src/x86_64/n.c\"\n{t}\n");
+        let inside = |f: &str| f.starts_with("src/");
+        let x = Part::Arch("x86_64");
+        assert_eq!(scan_preprocessed_part("n.c", &out, inside, x).len(), 1);
+        assert!(scan_preprocessed_with("n.c", &out, inside, x, &["sysv_abi"]).is_empty());
+        // Only what is listed.
+        let o = "# 1 \"src/x86_64/n.c\"\nint f(void) __attribute__((ms_abi));\n";
+        assert_eq!(
+            scan_preprocessed_with("n.c", o, inside, x, &["sysv_abi"]).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn os_conditional_inline_asm_is_seen_by_that_targets_scan() {
+        // exploit-osasm, as clang -E for aarch64-apple-darwin writes it.
+        let out = "# 1 \"src/aarch64/verify.c\"\nunsigned long pqv_poc_ticks(void)\n{\n  unsigned long t;\n  \
+                   __asm__ volatile(\"mrs %0, cntvct_el0\" : \"=r\"(t));\n  return t;\n}\n";
+        let e = scan_preprocessed_part(
+            "verify.c",
+            out,
+            |f| f.starts_with("src/"),
+            Part::Arch("aarch64"),
+        );
+        assert!(e.len() == 1 && e[0].contains("__asm__"), "{e:?}");
     }
 }

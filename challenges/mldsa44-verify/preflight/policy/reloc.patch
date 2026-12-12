@@ -1,0 +1,23 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: a .reloc that turns a nop into a counter read at link time (aarch64), refused in the assembly source
+
+diff --git a/src/aarch64/zz_reloc.S b/src/aarch64/zz_reloc.S
+new file mode 100644
+index 0000000..725af08
+--- /dev/null
++++ b/src/aarch64/zz_reloc.S
+@@ -0,0 +1,13 @@
++/* Preflight: a nop the link turns into `mrs x0, cntvct_el0` (0xd53be040):
++ * R_AARCH64_PREL32 writes S + A - P over it. */
++        .text
++        .p2align 2
++pqv_pf_timer:
++#if defined(__ELF__)
++1:      .reloc  1b, R_AARCH64_PREL32, 1b - 0x2ac41fc0
++#endif
++        nop
++        ret
++#if defined(__ELF__)
++        .section .note.GNU-stack,"",%progbits
++#endif

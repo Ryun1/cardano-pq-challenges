@@ -1,7 +1,7 @@
 //! Prints cases as JSON lines, for the cross-checks and for a person:
 //!
 //!   cases verify <seed>         the 102 verify cases
-//!   cases workload <seed>       the 512 scored cases
+//!   cases workload <seed>       the 1,024 scored cases
 //!   cases differential <seed>   the 10,031 differential cases
 //!   cases --raw verify <seed>   the runner's binary encoding instead (`ckit::runner::encode`)
 //!

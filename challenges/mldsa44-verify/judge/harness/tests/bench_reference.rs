@@ -12,8 +12,14 @@ fn a_reference_that_disagrees_on_the_workload_is_infra() {
     let _ = std::fs::remove_dir_all(&dir);
     // A stand-in runner that answers 0 to every case: the workload's valid
     // cases expect 1.
-    let zeros = "#!/bin/sh\ncat >/dev/null\nfor i in $(seq 512); do echo 0; done\necho 'stack 1'\n";
-    for bin in ["judge/bin/ref/gcc", ".bin/gcc"] {
+    let zeros =
+        "#!/bin/sh\ncat >/dev/null\necho sandbox\nfor i in $(seq 1024); do echo 0; done\necho 'stack 1'\n";
+    for bin in [
+        "judge/bin/ref/gcc",
+        "judge/bin/ref/gcc-portable",
+        ".bin/gcc",
+        ".bin/gcc-portable",
+    ] {
         let p = dir.join(bin);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, zeros).unwrap();

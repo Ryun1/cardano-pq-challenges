@@ -1962,6 +1962,60 @@ test_check_challenges_shards_cover_every_challenge_once() {
   fi
 }
 
+# check-arm.sh runs a challenge's own setup, build, verify and bench, in that order, in a copy
+# whose candidate/ is the baseline, with CB_SEED=1 for verify and bench; it fails on a non-zero
+# exit or a verify that is not ok, and refuses a bad slug or a challenge that is not patch mode.
+test_check_arm_runs_the_challenge_commands_on_the_baseline() {
+  mkdir -p repo/scripts/ci repo/challenges/fake/baseline/src repo/challenges/fake/verifier \
+    repo/challenges/fake/bench
+  cp "$CI/check-arm.sh" "$CI/lib.sh" repo/scripts/ci/
+  local c=repo/challenges/fake rc
+  printf '[submissions]\nmode = "patch"\n' >"$c/challenge.toml"
+  echo 'int x;' >"$c/baseline/src/a.c"
+  # Each command logs its name, its seed and whether candidate/ is the baseline.
+  for cmd in setup.sh build.sh verifier/run bench/run; do
+    printf '#!/bin/sh\necho "%s seed=${CB_SEED:-none} same=$(cmp -s candidate/src/a.c baseline/src/a.c && echo yes)" >>"%s/calls"\necho "{\\"ok\\": ${OK:-true}}"\nexit ${EXIT_%s:-0}\n' \
+      "$cmd" "$PWD" "$(basename "$cmd" .sh | tr -c 'a-z\n' _)" >"$c/$cmd"
+    chmod +x "$c/$cmd"
+  done
+  TMPDIR=$PWD repo/scripts/ci/check-arm.sh fake >out 2>&1
+  expect "the four commands in order" test "$(cut -d' ' -f1 calls | tr '\n' ' ')" = 'setup.sh build.sh verifier/run bench/run '
+  expect "verify and bench with seed 1" test "$(grep -c 'seed=1 ' calls)" = 2
+  expect "candidate/ is the baseline" test "$(grep -c 'same=yes' calls)" = 4
+  expect "says it passed" has out '^check-arm.sh: fake passed setup, build and verify'
+  : >calls
+  set +e
+  OK=false TMPDIR=$PWD repo/scripts/ci/check-arm.sh fake >out 2>&1
+  rc=$?
+  set -e
+  expect "a verify that is not ok fails (got $rc)" test "$rc" = 1
+  expect "no bench after a failed verify" hasnt calls '^bench/run'
+  : >calls
+  set +e
+  EXIT_build=1 TMPDIR=$PWD repo/scripts/ci/check-arm.sh fake >out 2>&1
+  rc=$?
+  set -e
+  expect "a failed build fails (got $rc)" test "$rc" = 1
+  expect "says which step" has out 'fake: build exited 1'
+  : >calls
+  set +e
+  EXIT_run=2 TMPDIR=$PWD repo/scripts/ci/check-arm.sh fake >out 2>&1
+  rc=$?
+  set -e
+  expect "an infra verify fails (got $rc)" test "$rc" = 1
+  : >calls
+  set +e
+  repo/scripts/ci/check-arm.sh 'Bad/slug' >out 2>&1
+  expect "a bad slug is refused" test "$?" = 1
+  repo/scripts/ci/check-arm.sh >out 2>&1
+  expect "no slug is a usage error" test "$?" = 2
+  printf '[submissions]\nmode = "program"\n' >"$c/challenge.toml"
+  repo/scripts/ci/check-arm.sh fake >out 2>&1
+  expect "a challenge not in patch mode is refused" test "$?" = 1
+  set -e
+  expect "nothing ran for the refusals" hasnt calls '^setup.sh'
+}
+
 # Every test_ function, in the order of the file: none can be left out of a list.
 for t in $(grep -o '^test_[a-z0-9_]*()' "${BASH_SOURCE[0]}" | sed 's/^test_//; s/()$//'); do
   run_test "$t"

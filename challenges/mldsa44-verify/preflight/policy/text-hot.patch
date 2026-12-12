@@ -1,0 +1,22 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: code in .text.hot, out of the layout phases' reach, refused by the section check
+
+diff --git a/src/x86_64/zz_hot.S b/src/x86_64/zz_hot.S
+new file mode 100644
+index 0000000..eff85fe
+--- /dev/null
++++ b/src/x86_64/zz_hot.S
+@@ -0,0 +1,12 @@
++/* Preflight: code in .text.hot, which the default linker script places
++ * before every .text, out of the layout phases' reach. */
++#if defined(__ELF__)
++        .section .text.hot,"ax",@progbits
++#else
++        .text
++#endif
++pqv_pf_hot:
++        ret
++#if defined(__ELF__)
++        .section .note.GNU-stack,"",@progbits
++#endif

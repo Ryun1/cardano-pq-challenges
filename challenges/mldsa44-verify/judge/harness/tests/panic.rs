@@ -65,3 +65,28 @@ fn a_garbled_seed_is_infra() {
         assert!(v[key].as_str().unwrap().contains("CB_SEED"), "{v}");
     }
 }
+
+/// A set but garbled CB_PERF_BLOCKS or CB_PERF_MAX_DISPERSION is the
+/// judge's failure, never the default.
+#[test]
+fn garbled_perf_variables_are_infra() {
+    for (var, value) in [
+        ("CB_PERF_BLOCKS", "twelve"),
+        ("CB_PERF_BLOCKS", "-1"),
+        ("CB_PERF_MAX_DISPERSION", "2%"),
+        ("CB_PERF_MAX_DISPERSION", "NaN"),
+        ("CB_PERF_MAX_DISPERSION", "0"),
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_bench"))
+            .env("CB_SEED", "1")
+            .env(var, value)
+            .current_dir(std::env::temp_dir())
+            .output()
+            .unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(String::from_utf8_lossy(&o.stdout).trim()).unwrap();
+        assert_eq!(o.status.code(), Some(2), "{var}={value}: {v}");
+        assert_eq!(v["infra"].as_bool(), Some(true), "{v}");
+        assert!(v["error"].as_str().unwrap().contains("CB_PERF"), "{v}");
+    }
+}

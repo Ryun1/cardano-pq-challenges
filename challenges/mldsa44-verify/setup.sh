@@ -3,8 +3,9 @@
 # installs it in judge/bin/: the Rust binaries (cbuild, verify, bench, cases),
 # the Ed25519 calibration timer (ed25519-time, against libsodium) and the
 # reference's runners (judge/bin/ref/{gcc,clang,asan,ct} and the scored
-# runner's other layout phases gcc-16, gcc-32, gcc-48, built from
-# reference/src by cbuild). Nothing from candidate/ is built here.
+# runner's other layout phases gcc-16, gcc-32, gcc-48, and the portable-only
+# gcc-portable, built from reference/src by cbuild). Nothing from candidate/
+# is built here.
 #
 # stdout: exactly one JSON object,
 #   {"ok": true, "judge": "<key>", "cached": true|false, "secs": <n>}
@@ -20,7 +21,7 @@ exec 3>&1 1>&2 # fd 3 is the only way to stdout
 start=$(date +%s)
 BINS="cbuild verify bench cases"
 EXTRA="ed25519-time"
-RUNNERS="gcc clang asan ct gcc-16 gcc-32 gcc-48" # ckit::toolchain::outputs
+RUNNERS="gcc clang asan ct gcc-16 gcc-32 gcc-48 gcc-portable" # ckit::toolchain::outputs
 tmp=""
 
 json_str() { # a shell string as a JSON string literal
@@ -70,10 +71,22 @@ for var in $(compgen -v CARGO_PROFILE_); do unset "$var"; done
 # (GitHub runners); anywhere else, say what is missing.
 [ "$(uname -s)" = Linux ] ||
     fail "the mldsa44-verify judge runs on Linux only (gcc-13, clang-18, Valgrind, GNU binutils); this is $(uname -s)"
+# The other architecture's tools (cbuild, ckit::emulate): on x86_64 the
+# static aarch64 build, the emulator verify runs its native path under, and
+# the launcher that sandboxes it (judge/c/emubox.c); on aarch64 a
+# disassembler for the x86_64 cross objects.
+case "$(uname -m)" in
+x86_64)
+    CROSS="aarch64-linux-gnu-gcc-13 aarch64-linux-gnu-objdump qemu-aarch64-static"
+    PKGS="gcc-13-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static"
+    EXTRA="$EXTRA emubox" RUNNERS="$RUNNERS gcc-aarch64"
+    ;;
+*) CROSS="x86_64-linux-gnu-objdump" PKGS="binutils-x86-64-linux-gnu" ;;
+esac
 missing() {
     m=""
     # cc: the linker cargo drives for the Rust binaries.
-    for t in cc gcc-13 clang-18 valgrind ld objcopy nm objdump; do
+    for t in cc gcc-13 clang-18 valgrind ld objcopy nm objdump readelf $CROSS; do
         command -v "$t" >/dev/null 2>&1 || m="$m $t"
     done
     [ -f /usr/include/valgrind/memcheck.h ] || m="$m valgrind/memcheck.h"
@@ -82,19 +95,19 @@ missing() {
 }
 need=$(missing)
 case "$need" in
-*valgrind* | *sodium*)
+*valgrind* | *sodium* | *-linux-gnu-* | *qemu*)
     if sudo -n true 2>/dev/null; then
-        echo "setup.sh: installing valgrind and libsodium-dev"
+        echo "setup.sh: installing valgrind libsodium-dev $PKGS"
         export DEBIAN_FRONTEND=noninteractive
-        sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev ||
-            { sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev; } ||
-            fail "apt-get install valgrind libsodium-dev failed (see stderr)"
+        sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev $PKGS ||
+            { sudo -n apt-get update && sudo -n apt-get install -y --no-install-recommends valgrind libsodium-dev $PKGS; } ||
+            fail "apt-get install valgrind libsodium-dev $PKGS failed (see stderr)"
         need=$(missing)
     fi
     ;;
 esac
 [ -z "$need" ] ||
-    fail "missing:$need (install a cc, gcc-13, clang-18, binutils, valgrind and libsodium-dev; on Ubuntu 24.04: apt-get install gcc gcc-13 clang-18 binutils valgrind libsodium-dev)"
+    fail "missing:$need (install a cc, gcc-13, clang-18, binutils, valgrind and libsodium-dev; on Ubuntu 24.04: apt-get install gcc gcc-13 clang-18 binutils valgrind libsodium-dev $PKGS)"
 
 # Toolchain: rustup installs what rust-toolchain.toml names. Either way (with
 # rustup or without it), the rustc and cargo that run here must be exactly
@@ -203,6 +216,10 @@ if [ "$cached" = false ]; then
         chmod 755 "$tmp/bin/ed25519-time" ||
         fail "cannot build judge/c/ed25519_time.c against libsodium (see stderr)"
     "$tmp/bin/ed25519-time" 1 >/dev/null || fail "ed25519-time does not run (see stderr)"
+    case "$EXTRA" in *emubox*)
+        gcc-13 -std=c99 -O2 -Wall -Wextra -Werror judge/c/emubox.c -o "$tmp/bin/emubox" &&
+            chmod 755 "$tmp/bin/emubox" || fail "cannot build judge/c/emubox.c (see stderr)" ;;
+    esac
     # The reference's runners: the same build (policy, flags, object checks)
     # a candidate gets, from reference/src.
     mkdir "$tmp/bin/ref" || fail "cannot create $tmp/bin/ref"
@@ -244,6 +261,18 @@ for r in $RUNNERS; do
     cp "$src/bin/ref/$r" "judge/bin/ref/$r.tmp.$$" && chmod 755 "judge/bin/ref/$r.tmp.$$" &&
         mv -f "judge/bin/ref/$r.tmp.$$" "judge/bin/ref/$r" || fail "cannot install ref/$r into judge/bin"
 done
+
+# The emulated run's self-test (x86_64): the reference's aarch64 native path
+# under the launcher's filter gives the host reference's portable answers on
+# the verify cases, so a filter too tight for this host is the judge's
+# failure here, never an entrant's at verify.
+case "$EXTRA" in *emubox*)
+    want=$(judge/bin/cases --raw verify 1 | judge/bin/ref/gcc portable check | grep -x '[01]') &&
+        got=$(judge/bin/cases --raw verify 1 |
+            judge/bin/emubox /usr/bin/qemu-aarch64-static judge/bin/ref/gcc-aarch64 native check-plain | grep -x '[01]') &&
+        [ -n "$want" ] && [ "$got" = "$want" ] ||
+        fail "the emulated aarch64 run of the reference failed under judge/bin/emubox's filter on this host (see stderr)" ;;
+esac
 
 secs=$(($(date +%s) - start))
 printf '{"ok": true, "judge": "%s", "cached": %s, "secs": %s}\n' "$key" "$cached" "$secs" >&3

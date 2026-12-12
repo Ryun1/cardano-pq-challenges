@@ -1,0 +1,19 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: an executable-stack note only gcc sees, refused by the section check
+
+diff --git a/src/x86_64/zz_xstack.S b/src/x86_64/zz_xstack.S
+new file mode 100644
+index 0000000..bc07fca
+--- /dev/null
++++ b/src/x86_64/zz_xstack.S
+@@ -0,0 +1,9 @@
++/* Preflight: an executable-stack note, which only gcc sees. */
++        .text
++pqv_pf_x:
++        ret
++#if defined(__ELF__) && !defined(__clang__)
++        .section .note.GNU-stack,"x",@progbits
++#elif defined(__ELF__)
++        .section .note.GNU-stack,"",@progbits
++#endif

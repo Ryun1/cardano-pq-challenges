@@ -71,24 +71,72 @@ impl Fail {
     }
 }
 
-/// runner.c's exit code for its own failures (memory, threads, stdin or
-/// stdout, usage, a CPU without the native path's ISA, CPU pinning): the
-/// judge's environment, never the candidate.
+/// runner.c's exit code for its own failures (memory, stdin or stdout,
+/// usage, a CPU without the native path's ISA, CPU pinning, fork, a sandbox
+/// that could not be set up): the judge's environment, never the candidate,
+/// unless the tree's code ran in the runner's own process (see [`Header`]).
 pub const RUNNER_FAILED: i32 = 70;
 /// runner.c's exit code when the verify reached the stack guard (built with
 /// `PQV_STACK_LIMIT`): the candidate's failure.
 pub const STACK_OVER: i32 = 3;
+/// runner.c's exit code when a sandboxed child failed after the tree's code
+/// could have run (killed by a signal, SIGSYS from the seccomp filter
+/// included, a non-zero exit, answers left unwritten): the candidate's.
+pub const CHILD_FAILED: i32 = 4;
+
+/// The first line a runner prints, before the tree's code can run: who
+/// prints the rest and so who a failure belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Header {
+    /// `sandbox`: the supervisor prints everything and never calls the
+    /// tree's code; the tree runs only in children it reaps. Its exit
+    /// [`STACK_OVER`] or [`CHILD_FAILED`] is the candidate's failure (the
+    /// time limit too: a child that hangs); anything else that goes wrong
+    /// (exit 70, a signal, odd output) is the judge's.
+    Sandbox,
+    /// `ready`: the tree's code runs in this process after the line
+    /// (Valgrind, `check-plain`, the sanitizer build), so from there on
+    /// anything that goes wrong is the candidate's, exit 70 included.
+    Ready,
+    /// No header: the runner failed before the tree's code could run (or
+    /// printed something else): the judge's.
+    None,
+}
+
+/// The header of a run's stdout.
+pub fn header(stdout: &[u8]) -> Header {
+    match stdout.split(|&b| b == b'\n').next() {
+        Some(b"sandbox") if stdout.contains(&b'\n') => Header::Sandbox,
+        Some(b"ready") if stdout.contains(&b'\n') => Header::Ready,
+        _ => Header::None,
+    }
+}
 
 /// A failed run of a runner (directly or under Valgrind, which exits with
-/// its client's code): the runner's own failure is Infra, anything else the
-/// candidate's, described by `what`.
+/// its client's code), classified by its [`Header`]; `what` prefixes the
+/// message.
 fn failed(o: &proc::Out, what: &str, stderr: String) -> Fail {
-    if o.status == Some(RUNNER_FAILED) && !o.timed_out {
-        Fail::Infra(format!("{what}the runner failed: {stderr}"))
-    } else if o.status == Some(STACK_OVER) && !o.timed_out {
-        Fail::Candidate(format!("{what}{stderr}"))
-    } else {
-        Fail::Candidate(format!("{what}{}\n{stderr}", o.how()))
+    match header(&o.stdout) {
+        Header::Sandbox => match o.status {
+            _ if o.timed_out => Fail::Candidate(format!("{what}{}\n{stderr}", o.how())),
+            Some(STACK_OVER) | Some(CHILD_FAILED) => Fail::Candidate(format!("{what}{stderr}")),
+            _ => Fail::Infra(format!(
+                "{what}the runner's supervisor failed ({}): {stderr}",
+                o.how()
+            )),
+        },
+        Header::Ready => match o.status {
+            Some(STACK_OVER) if !o.timed_out => Fail::Candidate(format!("{what}{stderr}")),
+            Some(RUNNER_FAILED) if !o.timed_out => Fail::Candidate(format!(
+                "{what}exited {RUNNER_FAILED} (the runner's own failure code) after the tree's \
+                 code started, in the runner's process: the candidate's failure\n{stderr}"
+            )),
+            _ => Fail::Candidate(format!("{what}{}\n{stderr}", o.how())),
+        },
+        Header::None => Fail::Infra(format!(
+            "{what}the runner failed before the tree's code ran ({}): {stderr}",
+            o.how()
+        )),
     }
 }
 
@@ -99,11 +147,28 @@ pub struct Checked {
     pub stack: u64,
 }
 
-fn parse_check(stdout: &[u8], n: usize) -> Result<Checked, String> {
+/// A malformed output: the judge's when the supervisor printed it, the
+/// candidate's when the tree's code shared the process.
+fn malformed(h: Header, e: String) -> Fail {
+    match h {
+        Header::Sandbox | Header::None => Fail::Infra(format!("the runner's output: {e}")),
+        Header::Ready => Fail::Candidate(format!("the runner's output: {e}")),
+    }
+}
+
+fn parse_check(stdout: &[u8], n: usize) -> Result<Checked, Fail> {
+    let h = header(stdout);
     let text = String::from_utf8_lossy(stdout);
     let lines: Vec<&str> = text.lines().collect();
+    if h == Header::None {
+        return Err(malformed(h, "no sandbox or ready line".into()));
+    }
+    let lines = &lines[1..];
     if lines.len() != n + 1 {
-        return Err(format!("{} lines of output for {n} cases", lines.len()));
+        return Err(malformed(
+            h,
+            format!("{} lines of output for {n} cases", lines.len()),
+        ));
     }
     let answers = lines[..n]
         .iter()
@@ -112,20 +177,19 @@ fn parse_check(stdout: &[u8], n: usize) -> Result<Checked, String> {
                 .parse::<i64>()
                 .map_err(|_| format!("bad answer line {l:?}"))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| malformed(h, e))?;
     let stack = lines[n]
         .strip_prefix("stack ")
         .and_then(|s| s.trim().parse().ok())
-        .ok_or("no stack line")?;
+        .ok_or_else(|| malformed(h, "no stack line".into()))?;
     Ok(Checked { answers, stack })
 }
 
-/// Runs `exe check` (optionally under `wrapper` and its arguments) on `n`
-/// encoded cases. A signal, a time-out or a non-zero exit is the
-/// candidate's failure, except the runner's own failure exit
-/// ([`RUNNER_FAILED`]), which is Infra.
-pub fn check_with(
+#[allow(clippy::too_many_arguments)]
+fn run_check(
     wrapper: Option<(&str, &[&str])>,
+    word: &str,
     exe: &Path,
     path: CodePath,
     bytes: &[u8],
@@ -139,18 +203,48 @@ pub fn check_with(
             w,
             a.iter()
                 .copied()
-                .chain([exe_s.as_str(), path.arg(), "check"])
+                .chain([exe_s.as_str(), path.arg(), word])
                 .collect(),
         ),
-        None => (exe_s.as_str(), vec![path.arg(), "check"]),
+        None => (exe_s.as_str(), vec![path.arg(), word]),
     };
     let o = proc::run(cmd, &args, dir, bytes, limit).map_err(Fail::Infra)?;
     if !o.ok() {
         return Err(failed(&o, "", o.stderr_excerpt(3000)));
     }
-    let c =
-        parse_check(&o.stdout, n).map_err(|e| Fail::Candidate(format!("runner output: {e}")))?;
+    let c = parse_check(&o.stdout, n)?;
     Ok((c, o))
+}
+
+/// Runs `exe <path> check` (optionally under `wrapper` and its arguments)
+/// on `n` encoded cases: natively in the runner's sandbox, under Valgrind
+/// (or in the sanitizer build) in its own process. Failures are classified
+/// by the run's [`Header`].
+pub fn check_with(
+    wrapper: Option<(&str, &[&str])>,
+    exe: &Path,
+    path: CodePath,
+    bytes: &[u8],
+    n: usize,
+    dir: &Path,
+    limit: Duration,
+) -> Result<(Checked, proc::Out), Fail> {
+    run_check(wrapper, "check", exe, path, bytes, n, dir, limit)
+}
+
+/// `exe <path> check-plain`: [`check_with`] without the sandbox, the tree's
+/// code in the runner's own process. For emulated runs (where seccomp
+/// cannot work); never for a verdict that is scored.
+pub fn check_plain_with(
+    wrapper: Option<(&str, &[&str])>,
+    exe: &Path,
+    path: CodePath,
+    bytes: &[u8],
+    n: usize,
+    dir: &Path,
+    limit: Duration,
+) -> Result<(Checked, proc::Out), Fail> {
+    run_check(wrapper, "check-plain", exe, path, bytes, n, dir, limit)
 }
 
 pub fn check(
@@ -165,12 +259,17 @@ pub fn check(
 }
 
 /// `exe entries`: the native entry the runner's object defines (the
-/// driver's weak reference), or None. A failure is classified as any run's.
+/// driver's weak reference), or None. No code of the tree runs, so a
+/// failure is the judge's.
 pub fn native_entry(exe: &Path, dir: &Path, limit: Duration) -> Result<Option<String>, Fail> {
     let o = proc::run(&exe.display().to_string(), &["entries"], dir, b"", limit)
         .map_err(Fail::Infra)?;
     if !o.ok() {
-        return Err(failed(&o, "listing the entries: ", o.stderr_tail(2000)));
+        return Err(Fail::Infra(format!(
+            "listing the entries: {}: {}",
+            o.how(),
+            o.stderr_tail(2000)
+        )));
     }
     let text = String::from_utf8_lossy(&o.stdout);
     match text.trim().strip_prefix("native ") {
@@ -221,8 +320,10 @@ pub fn memcheck(
     if !o.ok() {
         return Err(failed(&o, "under memcheck: ", o.stderr_tail(3000)));
     }
-    parse_check(&o.stdout, n)
-        .map_err(|e| Fail::Candidate(format!("runner output under memcheck: {e}")))
+    parse_check(&o.stdout, n).map_err(|e| match e {
+        Fail::Candidate(e) => Fail::Candidate(format!("under memcheck: {e}")),
+        Fail::Infra(e) => Fail::Infra(format!("under memcheck: {e}")),
+    })
 }
 
 /// Instructions per call of the measured frame (`pqv_measured`), one per
@@ -278,26 +379,36 @@ pub fn callgrind(
     Ok(counts)
 }
 
-/// `exe <path> time <warmup> <passes> <cpu>`: pinned to CPU `cpu`, the
-/// driver runs `warmup` untimed passes over the `n` cases, then `passes`
-/// timed ones, timing every call (CLOCK_MONOTONIC_RAW). Returns the
-/// nanoseconds per call, one row of `n` per timed pass.
+/// One sandboxed child of a `time` run: its CPU time (the kernel's
+/// `ru_utime + ru_stime` from `wait4`), the wall time from fork to reap
+/// (reported only) and its answers, one per case in order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Timed {
+    pub cpu_ns: u64,
+    pub wall_ns: u64,
+    pub answers: Vec<i64>,
+}
+
+/// `exe <path> time <children> <cpu>`: pinned to CPU `cpu`, the runner's
+/// supervisor forks `children` sandboxed children one after another, each
+/// calling every one of the `n` cases exactly once, in order, and prints
+/// per child its CPU and wall time and its answers. The supervisor prints
+/// everything, so output it should not have printed is the judge's failure.
 #[allow(clippy::too_many_arguments)]
 pub fn time(
     exe: &Path,
     path: CodePath,
     bytes: &[u8],
     n: usize,
-    warmup: u32,
-    passes: u32,
+    children: u32,
     cpu: usize,
     dir: &Path,
     limit: Duration,
-) -> Result<Vec<Vec<u64>>, Fail> {
-    let (w, p, c) = (warmup.to_string(), passes.to_string(), cpu.to_string());
+) -> Result<Vec<Timed>, Fail> {
+    let (k, c) = (children.to_string(), cpu.to_string());
     let o = proc::run(
         &exe.display().to_string(),
-        &[path.arg(), "time", &w, &p, &c],
+        &[path.arg(), "time", &k, &c],
         dir,
         bytes,
         limit,
@@ -306,27 +417,49 @@ pub fn time(
     if !o.ok() {
         return Err(failed(&o, "timing run: ", o.stderr_tail(2000)));
     }
-    parse_times(&o.stdout, n, passes as usize).map_err(Fail::Infra)
+    parse_times(&o.stdout, n, children as usize)
+        .map_err(|e| Fail::Infra(format!("timing run: {e}")))
 }
 
-fn parse_times(stdout: &[u8], n: usize, passes: usize) -> Result<Vec<Vec<u64>>, String> {
-    let text = String::from_utf8_lossy(stdout);
-    let rows: Vec<Vec<u64>> = text
-        .lines()
-        .map(|l| {
-            l.split_whitespace()
-                .filter_map(|x| x.parse().ok())
-                .collect()
-        })
-        .collect();
-    if rows.len() != passes || rows.iter().any(|r| r.len() != n) {
-        return Err(format!(
-            "the timing run printed {} rows ({:?} values) for {passes} passes of {n} cases",
-            rows.len(),
-            rows.iter().map(Vec::len).collect::<Vec<_>>()
-        ));
+fn parse_times(stdout: &[u8], n: usize, children: usize) -> Result<Vec<Timed>, String> {
+    if header(stdout) != Header::Sandbox {
+        return Err("the timing run's output does not start with its sandbox line".into());
     }
-    Ok(rows)
+    let text = String::from_utf8_lossy(stdout);
+    let runs = text
+        .lines()
+        .skip(1)
+        .map(|l| {
+            let mut it = l.split(' ');
+            if it.next() != Some("run") {
+                return Err(format!("not a run line: {:.60?}", l));
+            }
+            let mut num = |what: &str| -> Result<u64, String> {
+                it.next()
+                    .and_then(|x| x.parse().ok())
+                    .ok_or_else(|| format!("no {what} in {:.60?}", l))
+            };
+            let (cpu_ns, wall_ns) = (num("CPU time")?, num("wall time")?);
+            let answers = it
+                .map(|x| x.parse::<i64>().map_err(|_| format!("bad answer {x:?}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            if answers.len() != n || cpu_ns == 0 {
+                return Err(format!(
+                    "a run line with {} answers for {n} cases, CPU time {cpu_ns} ns",
+                    answers.len()
+                ));
+            }
+            Ok(Timed {
+                cpu_ns,
+                wall_ns,
+                answers,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if runs.len() != children {
+        return Err(format!("{} run lines for {children} children", runs.len()));
+    }
+    Ok(runs)
 }
 
 #[cfg(test)]
@@ -346,66 +479,120 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn headers() {
+        assert_eq!(header(b"sandbox\n1\n"), Header::Sandbox);
+        assert_eq!(header(b"ready\n"), Header::Ready);
+        assert_eq!(header(b"ready"), Header::None, "an unfinished line");
+        assert_eq!(header(b""), Header::None);
+        assert_eq!(header(b"1\nready\n"), Header::None);
+    }
+
+    #[test]
     fn time_output() {
+        let t = parse_times(b"sandbox\nrun 10 12 1 0 1\nrun 9 11 1 0 7\n", 3, 2).unwrap();
         assert_eq!(
-            parse_times(b"1 2 3\n4 5 6\n", 3, 2).unwrap(),
-            vec![vec![1, 2, 3], vec![4, 5, 6]]
+            t[0],
+            Timed {
+                cpu_ns: 10,
+                wall_ns: 12,
+                answers: vec![1, 0, 1]
+            }
         );
-        assert!(parse_times(b"1 2 3\n4 5\n", 3, 2).is_err());
-        assert!(parse_times(b"1 2 3\n", 3, 2).is_err());
+        assert_eq!(t[1].answers, vec![1, 0, 7]);
+        // Wrong counts, garbage, no header, a zero CPU time.
+        assert!(parse_times(b"sandbox\nrun 10 12 1 0 1\nrun 9 11 1 0\n", 3, 2).is_err());
+        assert!(parse_times(b"sandbox\nrun 10 12 1 0 1\n", 3, 2).is_err());
+        assert!(parse_times(b"sandbox\nrun 10 12 1 x 1\n", 3, 1).is_err());
+        assert!(parse_times(b"run 10 12 1 0 1\n", 3, 1).is_err());
+        assert!(parse_times(b"ready\nrun 10 12 1 0 1\n", 3, 1).is_err());
+        assert!(parse_times(b"sandbox\nrun 0 12 1 0 1\n", 3, 1).is_err());
+        assert!(parse_times(b"sandbox\nrun 10 12 1 0 1\nstack 3\n", 3, 1).is_err());
     }
 
     #[test]
     fn check_output() {
-        let c = parse_check(b"1\n0\n7\nstack 1234\n", 3).unwrap();
+        let c = parse_check(b"sandbox\n1\n0\n7\nstack 1234\n", 3).unwrap();
         assert_eq!(c.answers, vec![1, 0, 7]);
         assert_eq!(c.stack, 1234);
-        assert!(parse_check(b"1\nstack 3\n", 2).is_err());
-        assert!(parse_check(b"1\nx\nstack 3\n", 2).is_err());
+        assert_eq!(
+            parse_check(b"ready\n1\nstack 3\n", 1).unwrap().answers,
+            vec![1]
+        );
+        // Malformed: the judge's when the supervisor printed it, the
+        // candidate's when the tree shared the process.
+        assert!(matches!(
+            parse_check(b"sandbox\n1\nstack 3\n", 2),
+            Err(Fail::Infra(_))
+        ));
+        assert!(matches!(
+            parse_check(b"ready\n1\nx\nstack 3\n", 2),
+            Err(Fail::Candidate(_))
+        ));
+        assert!(matches!(
+            parse_check(b"ready\n1\n1\n1\nstack 3\n", 2),
+            Err(Fail::Candidate(_))
+        ));
+        assert!(matches!(
+            parse_check(b"1\n1\nstack 3\n", 2),
+            Err(Fail::Infra(_))
+        ));
     }
 
     /// A stand-in runner: a shell script that prints `out` and exits `code`.
     #[cfg(unix)]
     pub(crate) fn fake_runner(tag: &str, out: &str, code: i32) -> std::path::PathBuf {
+        fake_script(
+            tag,
+            &format!("printf '{out}'\necho 'runner: x' >&2\nexit {code}\n"),
+        )
+    }
+
+    /// A stand-in runner running `body` (sh) after reading its stdin.
+    #[cfg(unix)]
+    pub(crate) fn fake_script(tag: &str, body: &str) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("ckit-runner-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("run");
-        std::fs::write(
-            &p,
-            format!(
-                "#!/bin/sh\ncat >/dev/null\nprintf '{out}'\necho 'runner: x' >&2\nexit {code}\n"
-            ),
-        )
-        .unwrap();
+        std::fs::write(&p, format!("#!/bin/sh\ncat >/dev/null\n{body}")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_runners_own_failure_is_infra() {
+    fn failures_are_classified_by_who_could_have_caused_them() {
         let t = Duration::from_secs(20);
         let d = std::env::temp_dir();
         let p = CodePath::Native;
-        let exe = fake_runner("infra", "", RUNNER_FAILED);
-        assert!(matches!(check(&exe, p, b"", 0, &d, t), Err(Fail::Infra(_))));
-        assert!(matches!(
-            time(&exe, p, b"", 1, 1, 1, 0, &d, t),
-            Err(Fail::Infra(_))
-        ));
-        assert!(matches!(native_entry(&exe, &d, t), Err(Fail::Infra(_))));
-        let exe = fake_runner("cand", "", 1);
-        assert!(matches!(
-            check(&exe, p, b"", 0, &d, t),
-            Err(Fail::Candidate(_))
-        ));
-        let exe = fake_runner("stack", "", STACK_OVER);
+        let infra = |exe: &Path| matches!(check(exe, p, b"", 0, &d, t), Err(Fail::Infra(_)));
+        let cand = |exe: &Path| matches!(check(exe, p, b"", 0, &d, t), Err(Fail::Candidate(_)));
+        // Before any header: the tree's code has not run.
+        assert!(infra(&fake_runner("none70", "", RUNNER_FAILED)));
+        assert!(infra(&fake_runner("none1", "", 1)));
+        // The supervisor's own failure, and anything odd about it.
+        assert!(infra(&fake_runner("sb70", "sandbox\\n", RUNNER_FAILED)));
+        assert!(infra(&fake_runner("sb1", "sandbox\\n", 1)));
+        assert!(infra(&fake_script(
+            "sbsig",
+            "printf 'sandbox\\n'\nkill -9 $$\n"
+        )));
+        // A child's failure: the candidate's.
+        let exe = fake_runner("child", "sandbox\\n", CHILD_FAILED);
         match check(&exe, p, b"", 0, &d, t) {
             Err(Fail::Candidate(e)) => assert!(e.contains("runner: x"), "{e}"),
             other => panic!("{other:?}"),
         }
-        let exe = fake_runner("ok", "1\\nstack 7\\n", 0);
+        assert!(cand(&fake_runner("stack", "sandbox\\n", STACK_OVER)));
+        // In the runner's own process after "ready": exit 70 is the
+        // candidate's (the tree can call exit(70) there), as is a signal.
+        assert!(cand(&fake_runner("ready70", "ready\\n", RUNNER_FAILED)));
+        assert!(cand(&fake_script(
+            "readysig",
+            "printf 'ready\\n'\nkill -9 $$\n"
+        )));
+        // Answers.
+        let exe = fake_runner("ok", "sandbox\\n1\\nstack 7\\n", 0);
         assert_eq!(check(&exe, p, b"", 1, &d, t).unwrap().answers, vec![1]);
         let exe = fake_runner("ent", "native mldsa44_verify_x86_64\\n", 0);
         assert_eq!(
@@ -414,5 +601,34 @@ pub(crate) mod tests {
         );
         let exe = fake_runner("ent0", "native none\\n", 0);
         assert_eq!(native_entry(&exe, &d, t).unwrap(), None);
+        assert!(matches!(
+            native_entry(&fake_runner("ent70", "", RUNNER_FAILED), &d, t),
+            Err(Fail::Infra(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timing_failures() {
+        let t = Duration::from_secs(20);
+        let d = std::env::temp_dir();
+        let p = CodePath::Native;
+        let time = |exe: &Path| time(exe, p, b"", 2, 1, 0, &d, t);
+        assert!(matches!(
+            time(&fake_runner("t70", "sandbox\\n", RUNNER_FAILED)),
+            Err(Fail::Infra(_))
+        ));
+        // A child killed by the filter (the supervisor exits CHILD_FAILED).
+        assert!(matches!(
+            time(&fake_runner("tsys", "sandbox\\n", CHILD_FAILED)),
+            Err(Fail::Candidate(_))
+        ));
+        // Garbage from the supervisor is the judge's.
+        assert!(matches!(
+            time(&fake_runner("tgarbage", "sandbox\\nrun 1 x\\n", 0)),
+            Err(Fail::Infra(_))
+        ));
+        let ok = time(&fake_runner("tok", "sandbox\\nrun 5 6 1 0\\n", 0)).unwrap();
+        assert_eq!(ok[0].answers, vec![1, 0]);
     }
 }

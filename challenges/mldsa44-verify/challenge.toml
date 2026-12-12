@@ -5,70 +5,71 @@ direction = "maximise"
 status    = "open"          # draft | open | closed
 # No kit: cb 0.6.3 knows only rust and uplc. The C verify kit is judge/ckit/ and judge/c/
 # (judge/ckit/README.md, KIT_VERSION); nothing here depends on cb knowing it.
+# The scored native path needs x86_64 with AVX2, POPCNT, BMI1, BMI2 and ADX (every GitHub x86_64
+# runner has them); aarch64 is checked, never ranked, by CI's arm job.
 runner    = "ubuntu-24.04"   # pinned image: gcc-13, clang-18, valgrind
 
 [submissions]
 mode            = "patch"
 base            = "baseline"
-editable        = ["src/"]   # C sources and private headers; include/pqverify.h is frozen
-max_patch_bytes = 524288     # baseline/src is 458,915 bytes in 34 files
-max_tree_bytes  = 1048576
+editable        = ["src/"]   # C, assembly (.S, in src/x86_64/ and src/aarch64/ only) and private headers; include/pqverify.h is frozen
+# baseline/src is 1,052,850 bytes in 81 files (portable part 36 files, x86_64/ 22, aarch64/ 23).
+# The judge also caps the tree at 512 files (ckit::policy::MAX_FILES); no limit per file.
+# Replacing both backend directories alone deletes about 560 KB, hence a patch cap the size of
+# the tree cap.
+max_patch_bytes = 2097152
+max_tree_bytes  = 2097152
 
 [commands]
-setup  = "./setup.sh"        # builds judge/ (trusted) and the reference's runners
-build  = "./build.sh"        # the only step that compiles submission bytes: source policy, then four builds
+setup  = "./setup.sh"        # builds judge/ (trusted) and the reference's eight runners
+build  = "./build.sh"        # the only step that compiles submission bytes: source policy, cross-compiles, four builds, machine-code check
 verify = "./verifier/run"    # exit 0 + JSON {ok, detail}
 score  = "./bench/run"       # JSON {metrics: {...}}
 
 [objective]
-expr                 = "speedup"   # reference cost / candidate cost, cost = 0.5 mean + 0.5 max Callgrind instructions per verify
-min_improvement_bips = 100         # Preflight A/A spread 0.0000; the baseline's two Accept seeds differ by 0.04%
+# Wall time on one pinned core: the reference's native-path time per verify over yours, paired
+# in the same run (SCORING.md). The bar: a paired 12-block A/A comparison on the runners had a
+# standard deviation of 12-17 bips (worst 117 bips in 240 comparisons, 5 CPU models,
+# 2026-12-11); Accept divides two such comparisons on one machine, and both of its runs must
+# clear the bar.
+expr                 = "speedup"
+min_improvement_bips = 100
 
 [perf]
-blocks         = 4      # mirrored BCCB/CBBC blocks of the wall-time guard
-max_dispersion = 0.08   # rel-MAD cap per side (provably.fast v3)
+blocks         = 12     # mirrored BCCB/CBBC blocks of the scored (native-path) comparison, three per layout phase (at least 8: two per phase)
+max_dispersion = 0.02   # "unstable" (infra, retried) above this within-phase spread of the block ratios (the scored comparison's, and the portable guard's)
 
 # The build in CI: home, /opt, /usr/local and the workspace read-only, no network. cbuild
 # works in the system temp dir (/tmp, left writable by the sandbox) and copies each runner over
-# its output file, which cb creates before the build.
+# its output file, which cb creates before the build. gcc-16, gcc-32 and gcc-48 are the scored
+# runner linked at the other three code-layout phases; gcc-portable is the scored compiler and
+# flags on the portable part alone (the portable path is judged there); gcc-aarch64 is the
+# aarch64 build, whose native path verify runs under qemu-aarch64 (x86_64 judges only;
+# elsewhere it stays empty).
 [build_sandbox]
 writable = []
-outputs  = [".bin/gcc", ".bin/clang", ".bin/asan", ".bin/ct"]
+outputs  = [".bin/gcc", ".bin/clang", ".bin/asan", ".bin/ct", ".bin/gcc-16", ".bin/gcc-32", ".bin/gcc-48", ".bin/gcc-portable", ".bin/gcc-aarch64"]
 
 [inputs]
 salted = true
 
 # Reference points for the site, never ranked. Values are in `speedup` units: the reference's
-# cost divided by the target's. Each note says where its number comes from.
-[[targets]]
-id         = "mldsa-native-avx2"
-label      = "mldsa-native v2.1.0 with its AVX2 backend"
-source     = "mldsa-native's CI benchmarks (pq-code-package.github.io/mldsa-native/dev/bench, gh-pages dev/bench/data.js), commit c9999d7 (tag v2.1.0), AMD EPYC 3rd gen (c6a.large, -march=znver3, no AVX-512): ML-DSA-44 verify 146,224 cycles portable C (no-opt) and 54,506 with the native backends (opt)"
-year       = 2026
-status     = "derived"
-comparable = "different"
-value      = 2.68
-note       = "146,224 / 54,506: published cycles, one machine, the reference's own code. Both builds use -O3 -flto -march=znver3 (not the scored -O2 baseline x86-64), and these are cycles, not instructions. c6a is the set's only x86 machine without AVX-512; the others, which also use AVX-512 Keccak, give 2.5 (c8a) to 3.2 (c6i) at v2.1.0. Hand-written AVX2 assembly, which the rules refuse: not portable to the aarch64 and Windows builds of cardano-node. Shows what the same code gains from SIMD."
-
-[[targets]]
-id         = "openssl-ml-dsa-44"
-label      = "OpenSSL ML-DSA-44 verify"
-source     = "OpenSSL 3.6.3 (Homebrew) against the reference built with Apple clang 21 at the scored flags (-O2), on an Apple M2 (aarch64, macOS): wall time per verify on seed 1's 512 workload cases, median of 201 interleaved passes, run twice"
-year       = 2026
-status     = "measured-here"
-comparable = "different"
-value      = 0.56
-note       = "OpenSSL is slower here: about 65 us a verify against 36 us (0.559 and 0.556 in two runs; openssl speed says 67 us). Each call imports the raw key, as pqverify.h takes it; with keys imported once, 0.60; by 0.5 mean + 0.5 max of per-case minima, 0.53. A wall-time ratio on Apple silicon, not instructions on the runner; OpenSSL's Keccak is assembly (keccak1600-armv8), the reference's C. The runner's OpenSSL 3.0 has no ML-DSA. No published OpenSSL figures against a portable C baseline were found."
-
+# native-path wall time per verify divided by the target's, on the same machine. Each note
+# says where its number comes from. (Dropped with v2: mldsa-native's AVX2 backend, which is now
+# the baseline itself, and OpenSSL's ML-DSA-44, whose 0.56 was measured against the portable C
+# on an Apple M2: the runner's OpenSSL 3.0 has no ML-DSA, so it cannot be timed against the
+# native reference on the scoring machine.)
 [[targets]]
 id         = "libsodium-ed25519"
 label      = "libsodium Ed25519 verify, for scale"
-source     = "libsodium crypto_sign_ed25519_verify_detached, the C behind verifyEd25519Signature; wall time against the reference on the same runner"
+source     = "libsodium crypto_sign_ed25519_verify_detached, the C behind verifyEd25519Signature; wall time against the reference's native path on the same runner"
 year       = 2026
 status     = "measured-here"
 comparable = "different"
-value      = 1.49
-note       = "From the baseline's Accept record (2026-12-11, GitHub ubuntu-24.04 x86_64, Intel Xeon 6975P-C): the reference 59.7 and 59.6 us a verify, libsodium's Ed25519 verify 39.97 and 39.88 us, in two runs; 59.65 / 39.92. A different scheme: what today's cheapest-priced verify builtin costs, as a speedup over the ML-DSA-44 reference. Its CPU intercept is 53,384,111 units."
+# TODO(deploy): replace with reference_us_per_verify / ed25519_us_per_verify of the v2
+# baseline's Accept record (mean of its two runs), and the note's figures with that record's.
+value      = 0.58
+note       = "Provisional, from the wall-time spike (2026-12-11, GitHub ubuntu-24.04 x86_64, Intel Xeon 6975P-C): the reference's native path about 23.2 us a verify; libsodium's Ed25519 verify 39.9 us on the same CPU model (v1's baseline record). A different scheme: what today's cheapest-priced verify builtin costs, as a speedup over the ML-DSA-44 reference. Its CPU intercept is 53,384,111 units."
 
 [[targets]]
 id         = "cip-0206-time"
@@ -77,5 +78,6 @@ source     = "CIP-0206 (cardano-foundation/CIPs PR #1300), Sizes and cost: ML-DS
 year       = 2026
 status     = "derived"
 comparable = "different"
-value      = 0.071
-note       = "0.0597 ms (the reference on the runner, the baseline's Accept record, 2026-12-11) / 0.84 ms. CIP-0206 calls its times indicative and says a native builtin would be faster."
+# TODO(deploy): replace with (reference_us_per_verify of the v2 baseline's Accept record) / 840.
+value      = 0.028
+note       = "Provisional: 0.0232 ms (the reference's native path on an Intel Xeon 6975P-C runner, the wall-time spike, 2026-12-11) / 0.84 ms. CIP-0206 calls its times indicative and says a native builtin would be faster."

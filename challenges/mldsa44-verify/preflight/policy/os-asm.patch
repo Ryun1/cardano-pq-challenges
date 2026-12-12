@@ -1,0 +1,22 @@
+Challenge: mldsa44-verify
+Builds-on: baseline
+Summary: policy: inline asm only macOS sees (aarch64), refused by the preprocessed scan of that target
+
+diff --git a/src/aarch64/verify.c b/src/aarch64/verify.c
+index 72cd59d..24800fd 100644
+--- a/src/aarch64/verify.c
++++ b/src/aarch64/verify.c
+@@ -30,3 +30,13 @@ int mldsa44_verify_aarch64(const uint8_t pk[1312], const uint8_t msg[32],
+   /* FIPS 204 Algorithm 3, ctx = "": mldsa-native builds M' = 0 || 0 || msg. */
+   return mld_sign_verify(sig, msg, 32, NULL, 0, pk, NULL) == 0;
+ }
++
++#if defined(__APPLE__)
++unsigned long pqv_pf_ticks(void);
++unsigned long pqv_pf_ticks(void)
++{
++  unsigned long t;
++  __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
++  return t;
++}
++#endif

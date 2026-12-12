@@ -162,10 +162,14 @@ cb changed.
 ## More than one challenge
 
 The repository has four open challenges: aiken-lms, plutus-ml-dsa-44,
-plutus-slh-dsa and mldsa44-verify (portable C, judged with the
-C verify kit in its `judge/ckit/`, not a cb kit; its judge needs Linux
-x86_64 with Valgrind; its setup.sh installs Valgrind and libsodium with
-`sudo apt-get` on a runner). Every
+plutus-slh-dsa and mldsa44-verify (C with x86_64 and aarch64 backends,
+judged with the C verify kit in its `judge/ckit/`, not a cb kit; its judge
+needs Linux x86_64 with Valgrind and a CPU with AVX2, POPCNT, BMI1, BMI2
+and ADX, which every GitHub x86_64 runner has, and fails as infrastructure
+without them; its build writes seven outputs, the four runners and the
+scored runner at three more layout phases, `.bin/gcc-16`, `-32`, `-48`,
+all listed in `[build_sandbox]`; its setup.sh installs Valgrind and
+libsodium with `sudo apt-get` on a runner). Every
 workflow takes the slug from the pull request or the dispatch. What is
 shared, or still written for one challenge:
 
@@ -187,7 +191,13 @@ shared, or still written for one challenge:
   2026-12-11), not all of them in a row. With three legs, mldsa44-verify's
   arrival put aiken-lms and plutus-slh-dsa in one leg (21 minutes): add a
   leg to the matrix whenever a new challenge would make a leg check two
-  slow judges. The docs test runs in a job of its own. It skips aiken-lms's `cb preflight`, which the
+  slow judges. The docs test runs in a job of its own. CI's `arm` job
+  (`ubuntu-24.04-arm`, the one job on another image: workflows.test.sh's
+  W4 allows it by name) runs `scripts/ci/check-arm.sh mldsa44-verify`:
+  setup, build, verify and bench of the baseline on aarch64, without cb
+  (the pinned cb has no aarch64 Linux build). It ranks nothing; it fails
+  when the aarch64 backend or the judge stops building or verifying there.
+  Submissions are never run on aarch64. It skips aiken-lms's `cb preflight`, which the
   rehearsal's R01 runs in the same CI run, and plutus-ml-dsa-44's,
   which takes about 37 minutes on a laptop: it runs only in the Preflight
   workflow, so dispatch Preflight for plutus-ml-dsa-44 after any change to

@@ -18,7 +18,8 @@
 # W2  no `run:` contains `${{`; expressions appear only under if/with/env/concurrency/outputs/
 #     environment/runs-on.
 # W3  every workflow has a top-level `permissions`.
-# W4  every job has `runs-on: ubuntu-24.04`.
+# W4  every job has `runs-on: ubuntu-24.04`. The one exception: ci.yml's job `arm` has
+#     `runs-on: ubuntu-24.04-arm` (mldsa44-verify's unranked aarch64 check), and no other job may.
 # W5  every actions/checkout has `persist-credentials: false`, except the `ssh-key` steps, which may
 #     appear only in comment.yml job comment and accept.yml job record, and only with `ref: main`;
 #     those two deploy-key jobs have exactly one checkout step.
@@ -459,10 +460,16 @@ def w3_top_level_permissions(wf)
   [Fail.new('W3', wf.file, nil, nil, 'no top-level `permissions`')]
 end
 
+# The one job on another runner image, by [file, job], and its exact `runs-on`.
+OTHER_RUNNERS = { %w[ci.yml arm] => 'ubuntu-24.04-arm' }.freeze
+
 def w4_runner(wf)
-  jobs(wf).reject { |_, job| job['runs-on'] == 'ubuntu-24.04' }.map do |id, job|
-    Fail.new('W4', wf.file, id, nil, "runs-on #{job['runs-on'].inspect}, expected ubuntu-24.04")
-  end
+  jobs(wf).map do |id, job|
+    want = OTHER_RUNNERS.fetch([wf.file, id], 'ubuntu-24.04')
+    next if job['runs-on'] == want
+
+    Fail.new('W4', wf.file, id, nil, "runs-on #{job['runs-on'].inspect}, expected #{want}")
+  end.compact
 end
 
 def w5_checkout_credentials(wf)

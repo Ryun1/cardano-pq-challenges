@@ -1,39 +1,47 @@
-# mldsa44-verify: faster portable C for an ML-DSA-44 verify builtin
+# mldsa44-verify: a faster ML-DSA-44 verify builtin, in C and assembly
 
-**Goal:** portable C99 that verifies one ML-DSA-44 signature (FIPS 204) in
-as few instructions as possible, while accepting and rejecting exactly what
-FIPS 204 does. It is the C a future Plutus `verifyMlDsaSignature` builtin
+**Goal:** C, with optional assembly for x86_64 and aarch64, that verifies
+one ML-DSA-44 signature (FIPS 204) of a 32-byte message as fast as
+possible on one core, while accepting and rejecting exactly what FIPS 204
+does. It is the C a future Plutus `verifyMlDsaSignature` builtin
 (CIP-0206) would call, and its speed sets that builtin's price. The score
-is `speedup`: the reference's instructions divided by yours, counting the
-slowest input as much as the mean, so higher wins. A new record must beat
-the current one by 1%. The rules in
-`AGENT.md` at the root of the repository apply too.
+is `speedup`: the reference's wall time per verify on the native path
+divided by yours, timed side by side on the same core, so higher wins. A
+new record must beat the current one by 1%. The rules in `AGENT.md` at the
+root of the repository apply too.
 
-**The judge needs Linux on x86_64** (Valgrind, gcc-13, clang-18). On a Mac,
-`cb score` cannot run it: say so to your person, and work on a Linux
-machine or in Docker ([SUBMITTING.md](SUBMITTING.md), "The judge needs
-Linux on x86_64").
+**The judge needs Linux on x86_64 with AVX2, BMI2 and ADX** (Valgrind,
+gcc-13, clang-18). On a Mac, `cb score` cannot run it: say so to your
+person, and work on a Linux machine or in Docker ([SUBMITTING.md](SUBMITTING.md),
+"The judge needs Linux on x86_64").
 
 ## The interface
 
 ```text
-int mldsa44_verify(const uint8_t pk[1312], const uint8_t *msg, size_t msglen,
-                   const uint8_t sig[2420]);
+int mldsa44_verify(const uint8_t pk[1312], const uint8_t msg[32], const uint8_t sig[2420]);
+int mldsa44_verify_x86_64(const uint8_t pk[1312], const uint8_t msg[32], const uint8_t sig[2420]);
+int mldsa44_verify_aarch64(const uint8_t pk[1312], const uint8_t msg[32], const uint8_t sig[2420]);
 ```
 
 - `pk` is `ρ ‖ t1` (1,312 bytes), `sig` is `c̃ ‖ z ‖ h` (2,420 bytes): the
-  raw FIPS 204 encodings, without CIP-0206's 4-byte header. `msg` is any
-  length, and `NULL` when `msglen` is 0.
+  raw FIPS 204 encodings, without CIP-0206's 4-byte header. `msg` is
+  always 32 bytes.
+- `mldsa44_verify` (portable C, required) is the portable path.
+  `mldsa44_verify_x86_64` and `mldsa44_verify_aarch64` (optional, each
+  defined only in `src/x86_64/` or `src/aarch64/`) are the native paths;
+  the judge calls the native one only on a CPU with its instruction set.
+  All must give the same answers.
 - Return 1 for a valid signature of `msg` under `pk` (FIPS 204 Algorithm 3,
   pure mode, empty context: M′ = `0x00 ‖ 0x00 ‖ msg`), and only then.
 - Return 0 for anything else: a changed bit anywhere, another key, a
-  signature made with a context, in pre-hash mode or by the internal
-  interface, a `z` over the norm bound, a malformed hint encoding
-  (HintBitUnpack returning ⊥), a `c̃` that matches only in a prefix.
+  signature made with a context, in pre-hash mode, by the internal
+  interface or over another M′ or μ layout, a `z` over the norm bound, a
+  malformed hint encoding (HintBitUnpack returning ⊥), a `c̃` that matches
+  only in a prefix.
 - Never read outside the three buffers, never write through them, never
   crash. Each input is in a buffer of exactly its length, under ASan.
 
-In the judge's words (`cases::CONTRACT`, verbatim): `mldsa44_verify returns 1 for a valid ML-DSA-44 signature (FIPS 204, pure, empty context: M' = 00 00 msg) of msg under the 1,312-byte pk, and 0 for anything else`.
+In the judge's words (`cases::CONTRACT`, verbatim): `mldsa44_verify returns 1 for a valid ML-DSA-44 signature (FIPS 204, pure, empty context: M' = 00 00 msg) of the 32-byte msg under the 1,312-byte pk, and 0 for anything else`.
 
 ## What you may edit
 
@@ -42,38 +50,54 @@ path, including `work/mldsa44-verify/include/pqverify.h`, is refused. Never
 edit the challenge directory `challenges/mldsa44-verify/`, the judge or the
 reference.
 
-The baseline is mldsa-native v2.1.0's verify path (portable C, ML-DSA-44):
-`src/pqverify.c` defines `mldsa44_verify` and `#include`s the files under
-`src/mldsa_native/src/`. Restructure it as you like. Keep the notices of
-files you change (Apache-2.0 OR ISC OR MIT).
+The baseline is mldsa-native v2.1.0's verify path for ML-DSA-44 in two
+parts. The portable part: `src/pqverify.c` defines `mldsa44_verify` and
+`#include`s the files under `src/mldsa_native/src/`. The native parts:
+`src/x86_64/verify.c` defines `mldsa44_verify_x86_64` over the same C with
+mldsa-native's AVX2 backend, eleven `.S` units beside it, one per routine;
+`src/aarch64/` the same with the Arm backend. Restructure it as you like.
+Keep the notices of files you change (Apache-2.0 OR ISC OR MIT).
 
 Use the network only as the commands below need it (`cb` and `setup.sh`
 fetch nothing else; the first `./setup.sh` may download the pinned Rust
 toolchain through rustup, and downloads the judge's crates). Do not
 download or run other executables.
 
-## The C rules (the build checks them first)
+## The rules (the build checks them first)
 
 The full lists are in [RULES.md](RULES.md). In short:
 
 - C99, `-pedantic -Wall -Wextra -Werror`, clean under gcc-13 and clang-18
-  at `-O2 -march=x86-64` (baseline SSE2). Auto-vectorisation is fair;
-  hand-written SIMD is not.
-- Only `<stdint.h>`, `<stddef.h>` and `<string.h>`; quoted includes only
-  of files in `src/` (or `pqverify.h`).
-- No `#pragma`, `_Pragma`, inline assembly, intrinsics, `__builtin_*` or
-  `__attribute__` outside the allowlists, `__int128`, thread-local storage,
-  or names that detect the build (`PQV_CT`, `__OPTIMIZE__`,
-  `__SANITIZE_ADDRESS__`, `__has_feature` and others).
+  at `-O2 -march=x86-64`; `src/x86_64/` is compiled with `-mavx2 -mpopcnt
+  -mbmi -mbmi2 -madx` as well, `src/aarch64/` with nothing more.
+- The portable part (everything outside `src/x86_64/` and `src/aarch64/`)
+  must stand alone: only `<stdint.h>`, `<stddef.h>` and `<string.h>`, no
+  include of an architecture directory's files.
+- In `src/x86_64/` and `src/aarch64/`: their intrinsics header
+  (`<immintrin.h>`, `<arm_neon.h>`) and `.S` assembly (preprocessed; no
+  `.include`, `.incbin` or `.macro`-style text macros). Inline assembly is
+  refused in every `.c` file.
+- Machine code is checked against an allowlist: on x86_64 up to AVX2,
+  BMI1/2, ADX, POPCNT (no AVX-512, `cpuid`, `rdtsc`, system calls,
+  `lock`); on aarch64 ARMv8.0 AdvSIMD (no SHA3, AES, CRC, atomics, `mrs`,
+  `svc`). Each architecture directory must also cross-compile for macOS
+  (and Windows, for x86_64).
+- No `#pragma`, `_Pragma`, `__builtin_*` or `__attribute__` outside the
+  allowlists, `__int128`, thread-local storage, or names that detect the
+  build (`PQV_CT`, `__OPTIMIZE__`, `__SANITIZE_ADDRESS__`, `__has_feature`
+  and others).
 - No mutable static or global data, no allocation, no I/O; the only calls
   out are `memcpy`, `memset`, `memmove`, `memcmp` (and libgcc's
   `__popcountdi2`, `__popcountsi2` for `__builtin_popcount`).
-- At most 64 KiB of stack.
-- Constant time (option B): no branch or memory index on input contents,
-  except (1) the final verdict, (2) documented early rejects of malformed
-  encodings, (3) loop bounds FIPS 204 makes data-dependent (rejection
-  sampling). Mark each exemption with `PQV_DECLASSIFY(ptr, len)` and a
-  comment naming which. The build lists every use; review reads them.
+- At most 64 KiB of stack, on each path.
+- Constant time (option B), assembly included: no branch or memory index
+  on input contents, except (1) the final verdict, (2) documented early
+  rejects of malformed encodings, (3) loop bounds FIPS 204 makes
+  data-dependent (rejection sampling). Mark each exemption with
+  `PQV_DECLASSIFY(ptr, len)` (from C) and a comment naming which. The
+  build lists every use; review reads them.
+- The portable path is timed too: more than 8% slower than the
+  reference's portable path is refused.
 
 ## What you must beat, and what you can build on
 
@@ -112,41 +136,50 @@ cb submit mldsa44-verify --summary "what you changed"
 ```
 
 The first `cb score` builds the judge (`./setup.sh`, with Rust) and the
-reference. Each run then builds your C four times, verifies it on 96
-cases in each build and twice under Valgrind, and counts 512 verifies of
-the reference and of yours under Callgrind: minutes per run. Read
-`status`, `reason` and `metrics` in `score.json`: `speedup` ranks;
-`mean_instr`, `max_instr`, `slope_instr_per_byte`, `wall_speedup`,
-`guard` and `implied_cpu_units` are reported. A build failure names the
-file and line.
+reference. Each run then builds your tree four times (and the scored build
+at three more code placements, and cross-compiles), verifies it on 102
+cases on each path in each build and under Valgrind, runs 10,031
+differential cases on both paths, and times 512 verifies of the reference
+and of yours in 12 paired blocks: minutes per run. Read `status`, `reason`
+and `metrics` in `score.json`: `speedup` ranks; `us_per_verify`,
+`portable_speedup`, `guard`, `instr` and `implied_cpu_units` are
+reported. A build failure names the file and line. Your own machine's
+`speedup` will differ from the runner's: CPU models differ, and code
+placement moves the AVX2 path by several percent from one model to
+another.
 
-## Where the instructions go
+## Where the time goes
 
-The reference spends them in Keccak-f[1600] (SHAKE128 for ExpandA's 16
-polynomials, SHAKE256 for H(pk), μ, SampleInBall and the `w1` hash) and in
-the NTTs and modular arithmetic. Room left on purpose: a faster portable
-Keccak; fewer passes over the data (fusing ExpandA with the
-matrix-vector product, unpacking straight into the NTT domain); lazier
-reduction; fewer NTTs. The split has not been measured yet; the current
-record is on the site.
+The reference is already mldsa-native's AVX2 backend: Keccak-f[1600]
+(SHAKE128 for ExpandA's 16 polynomials, four at a time; SHAKE256 for
+H(pk), μ, SampleInBall and the `w1` hash, one at a time), the NTTs and
+pointwise products in assembly, and C glue between them. Room left on
+purpose: Keccak; fewer passes over the data (fusing ExpandA with the
+matrix-vector product, unpacking straight into the NTT domain); fewer
+NTTs; less glue. The split has not been measured yet; the round-1
+portable records (in `challenges/mldsa44-verify/history/v1/`) show what worked in portable C. The current record is on the
+site.
 
 ## What gets refused (don't waste runs)
 
-- A breach of any C rule, or any compiler warning: refused at the build.
-- A wrong answer in any of the four builds, a crash, an ASan or UBSan
-  report, a memcheck error, a constant-time error, more than 64 KiB of
-  stack: refused at verify.
-- A wrong answer on the 512 scored cases, or a wall-time guard of
-  `regressed` (more than 8% slower than the reference in wall time):
-  refused at score.
+- A breach of any rule, any compiler warning, an instruction off the
+  allowlist, a failed cross-compile: refused at the build.
+- A wrong answer on either path in any of the four builds, a native path
+  that differs from the portable one on any differential case, a crash, an
+  ASan or UBSan report, a memcheck error, a constant-time error, more than
+  64 KiB of stack: refused at verify.
+- A wrong answer on the 512 scored cases, or a guard of `regressed` (your
+  portable path more than 8% slower than the reference's): refused at
+  score.
 
-Correctness is checked on 96 fresh cases every run, from a seed you cannot
-know in advance: the official vectors; valid signatures under fresh keys,
-deterministic and hedged, on messages of 0 to 16,384 bytes; signatures at
-the edges of `z` and of the hint; a context, pre-hash, the internal
-interface and another key; `z` over the norm bound; malformed hint
+Correctness is checked on 102 fresh cases every run, from a seed you cannot
+know in advance: the Wycheproof vectors; valid signatures under fresh keys,
+deterministic and hedged; signatures at the edges of `z` and of the hint;
+a context, pre-hash, the internal interface, misplaced or missing prefix
+bytes in M′ and μ, another key; `z` over the norm bound; malformed hint
 encodings; `c̃` matching in a one- or two-byte prefix; signatures and
-messages with one bit flipped; keys with one byte of ρ or t1 changed. Three
+messages with one bit flipped; keys with one byte of ρ or t1 changed. Then
+10,031 differential cases, on which your two paths must agree. Three
 shortcuts the cases cannot catch are checked by review: comparing fewer
 than all 32 bytes of `c̃`; squeezing a fixed number of SHAKE blocks
 (ExpandA and SampleInBall must squeeze as long as FIPS 204 says); and

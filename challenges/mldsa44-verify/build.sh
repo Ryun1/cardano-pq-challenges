@@ -7,11 +7,14 @@
 # platforms, then builds the runners .bin/gcc, .bin/clang, .bin/asan and
 # .bin/ct (each: the preprocessed scan, the compile with the pinned compiler
 # and flags, the object and machine-code checks, the link with the frozen
-# judge/c/runner.c), and the scored runner at its other code-layout phases,
-# .bin/gcc-16, .bin/gcc-32 and .bin/gcc-48.
+# judge/c/runner.c), the scored runner at its other code-layout phases,
+# .bin/gcc-16, .bin/gcc-32 and .bin/gcc-48, .bin/gcc-portable (the scored
+# compiler and flags on the portable part alone: the portable path is judged
+# there), and on an x86_64 judge the aarch64 build .bin/gcc-aarch64 (verify
+# runs it under qemu-aarch64).
 #
 # In CI this runs in the build sandbox: the workspace is read-only except
-# those seven files, which cb creates beforehand and cbuild overwrites in
+# those nine files, which cb creates beforehand and cbuild overwrites in
 # place (never replaced or renamed). Scratch work goes to $TMPDIR (or /tmp).
 #
 # stdout: cbuild's one JSON line, {"ok": true, "declassify": [...],
