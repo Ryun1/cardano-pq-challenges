@@ -10,6 +10,7 @@
  *   emubox_test signal    signals another process (its parent): killed
  *   emubox_test nice      changes its priority: killed
  *   emubox_test ptrace    PTRACE_TRACEME: killed
+ *   emubox_test crash     a null store: dies of SIGSEGV (not SIGSYS)
  *   emubox_test ioctl     TIOCSTI on stdin (types into a terminal): killed
  *
  * Each forbidden case prints nothing and exits 0 if the call returns, so a
@@ -21,6 +22,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -93,6 +95,10 @@ int main(int argc, char **argv)
   else if (strcmp(m, "ptrace") == 0)
   {
     ptrace(PTRACE_TRACEME, 0, NULL, NULL);
+  }
+  else if (strcmp(m, "crash") == 0)
+  {
+    *(volatile int *)(uintptr_t)argc = 0;
   }
   else if (strcmp(m, "ioctl") == 0)
   {

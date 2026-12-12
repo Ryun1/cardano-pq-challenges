@@ -67,6 +67,10 @@ fn check(emubox: &Path, prog: &[&str], what: &str) {
             "{what} {mode}: exit {code:?}"
         );
     }
+    // A guest's own crash stays a crash (the emulator re-raises it on
+    // itself), so the judge can tell it from the filter's kill.
+    let (code, sig, _) = run(emubox, prog, "crash");
+    assert_eq!(sig, Some(11), "{what} crash: exit {code:?}");
     assert!(
         !Path::new("/tmp/emubox-test-written").exists(),
         "{what}: a file was written"
@@ -84,8 +88,9 @@ fn the_launcher_kills_what_the_run_must_not_do() {
     let emubox = dir.join("emubox");
     build("gcc-13", "emubox.c", &emubox, &[]);
     let native = dir.join("native");
-    build("gcc-13", "emubox_test.c", &native, &[]);
-    // Native: the filter's logic on the host's own calls.
+    build("gcc-13", "emubox_test.c", &native, &["-static"]);
+    // Native (static, like the emulated guest, so no dynamic loader's
+    // calls): the filter's logic on the host's own calls.
     check(&emubox, &[native.to_str().unwrap()], "native");
     // A relative emulator path is the launcher's own failure.
     assert_eq!(run(&emubox, &["emubox_test"], "ok").0, Some(125));
