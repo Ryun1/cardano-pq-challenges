@@ -12,10 +12,10 @@ gcc -O2 -o /tmp/rusage "$PWD0/spike/rusage.c" && /tmp/rusage 30000000 10 && /tmp
 mkdir -p "$T"; cp -R "$C" "$T/ws"; cp -R "$T/ws/baseline" "$T/ws/candidate"; touchouts "$T/ws"; cd "$T/ws"
 echo "## disk before apt: $(df -BM --output=used / | tail -1)"
 case "$(uname -m)" in x86_64) NEW="gcc-13-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static";; *) NEW="binutils-x86-64-linux-gnu";; esac
-step "apt update" sudo apt-get update -qq >/dev/null 2>&1
-step "apt base packages" sudo apt-get install -y -qq --no-install-recommends gcc-13 clang-18 valgrind libsodium-dev binutils >/dev/null 2>&1
+step "apt update" bash -c "sudo apt-get update -qq >/dev/null 2>&1"
+step "apt base packages" bash -c "sudo apt-get install -y -qq --no-install-recommends gcc-13 clang-18 valgrind libsodium-dev binutils >/dev/null 2>&1"
 echo "## disk after base: $(df -BM --output=used / | tail -1)"
-step "apt the new cross packages ($NEW)" sudo apt-get install -y -qq --no-install-recommends $NEW >/dev/null 2>&1
+step "apt the new cross packages ($NEW)" bash -c "sudo apt-get install -y -qq --no-install-recommends $NEW >/dev/null 2>&1"
 echo "## disk after cross: $(df -BM --output=used / | tail -1)"
 step setup ./setup.sh 2> "$T/setup.err"; tail -25 "$T/setup.err"
 step setup-cached ./setup.sh 2>/dev/null
