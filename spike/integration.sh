@@ -12,6 +12,18 @@ step setup ./setup.sh 2> "$T/setup.err"; tail -25 "$T/setup.err"
 step setup-cached ./setup.sh 2>/dev/null
 step build ./build.sh 2> "$T/build.err"; built=$?; tail -40 "$T/build.err"
 chmod -R a+rX "$T"
+if [ "$(uname -m)" = x86_64 ] && [ -x judge/bin/emubox ]; then
+  echo "## strace of the emulated run (verify cases + differential, check-plain)"
+  command -v strace >/dev/null || sudo apt-get install -y -qq strace >/dev/null 2>&1
+  for w in verify differential; do
+    judge/bin/cases --raw $w 1 > "$T/in-$w"
+    t0=$SECONDS; strace -f -qq -o "$T/st-$w" judge/bin/emubox /usr/bin/qemu-aarch64-static .bin/gcc-aarch64 native check-plain < "$T/in-$w" > "$T/out-$w" 2> "$T/err-$w"
+    echo "$w: exit $?, $((SECONDS-t0))s, $(grep -c '^[01]$' "$T/out-$w") answers; stderr: $(head -c 300 "$T/err-$w")"
+    sed -E 's/^[0-9]+ +//' "$T/st-$w" | grep -oE '^[a-z_0-9]+\(' | sort | uniq -c | sort -rn | tr '\n' ' '; echo
+    grep -hE '(openat|open|clone|clone3|ioctl|prctl|prlimit64|kill|tgkill|execve|write|madvise|mremap|sched_|getrandom|readlink[a-z]*)\(' "$T/st-$w" | sed -E 's/^[0-9]+ +//; s/0x[0-9a-f]{6,}/ADDR/g; s/[0-9]{4,}/N/g' | cut -c1-160 | sort | uniq -c | sort -rn | head -40
+  done
+  t0=$SECONDS; judge/bin/emubox /usr/bin/qemu-aarch64-static .bin/gcc-aarch64 native check-plain < "$T/in-differential" > /dev/null; echo "emulated differential without strace: $((SECONDS-t0))s"
+fi
 for s in 1 2; do step "verify seed $s" env CB_SEED=$s ./verifier/run; done
 for s in 1000 1001 1002 1003 1004; do step "bench seed $s" env CB_SEED=$s CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 ./bench/run; done
 J="sudo -u nobody env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp"
