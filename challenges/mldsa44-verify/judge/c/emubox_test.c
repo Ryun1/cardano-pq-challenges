@@ -10,6 +10,7 @@
  *   emubox_test signal    signals another process (its parent): killed
  *   emubox_test nice      changes its priority: killed
  *   emubox_test ptrace    PTRACE_TRACEME: killed
+ *   emubox_test ioctl     TIOCSTI on stdin (types into a terminal): killed
  *
  * Each forbidden case prints nothing and exits 0 if the call returns, so a
  * filter that lets it through fails the test.
@@ -22,6 +23,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -91,6 +93,11 @@ int main(int argc, char **argv)
   else if (strcmp(m, "ptrace") == 0)
   {
     ptrace(PTRACE_TRACEME, 0, NULL, NULL);
+  }
+  else if (strcmp(m, "ioctl") == 0)
+  {
+    char c = 'x';
+    ioctl(0, TIOCSTI, &c);
   }
   else
   {

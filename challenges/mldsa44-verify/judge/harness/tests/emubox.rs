@@ -57,7 +57,9 @@ fn check(emubox: &Path, prog: &[&str], what: &str) {
             "{what} {mode}"
         );
     }
-    for mode in ["fork", "write", "socket", "signal", "nice", "ptrace"] {
+    for mode in [
+        "fork", "write", "socket", "signal", "nice", "ptrace", "ioctl",
+    ] {
         let (code, sig, out) = run(emubox, prog, mode);
         assert_eq!(
             (sig, out.as_str()),
@@ -82,7 +84,7 @@ fn the_launcher_kills_what_the_run_must_not_do() {
     let emubox = dir.join("emubox");
     build("gcc-13", "emubox.c", &emubox, &[]);
     let native = dir.join("native");
-    build("gcc-13", "emubox_test.c", &native, &["-D_GNU_SOURCE"]);
+    build("gcc-13", "emubox_test.c", &native, &[]);
     // Native: the filter's logic on the host's own calls.
     check(&emubox, &[native.to_str().unwrap()], "native");
     // A relative emulator path is the launcher's own failure.
@@ -95,7 +97,7 @@ fn the_launcher_kills_what_the_run_must_not_do() {
             "aarch64-linux-gnu-gcc-13",
             "emubox_test.c",
             &guest,
-            &["-D_GNU_SOURCE", "-static"],
+            &["-static"],
         );
         check(&emubox, &[qemu, guest.to_str().unwrap()], "emulated");
     } else {

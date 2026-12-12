@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #define EMUBOX_FAILED 125
@@ -167,6 +168,13 @@ int main(int argc, char **argv)
       IF_NR(__NR_open, 4),
       LOAD(ARG_LO(1)),
       BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, WRITE_FLAGS, 0, 1),
+      KILL,
+      ALLOW,
+      /* ioctl: TCGETS only (glibc's isatty on a stdout that is a character
+       * device, /dev/null say; it only reads the terminal's settings). */
+      IF_NR(__NR_ioctl, 4),
+      LOAD(ARG_LO(1)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, TCGETS, 1, 0),
       KILL,
       ALLOW,
       /* clone: threads only (a new process would outlive the run). */
