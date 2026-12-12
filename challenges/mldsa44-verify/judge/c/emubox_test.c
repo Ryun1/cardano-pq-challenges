@@ -9,7 +9,8 @@
  *   emubox_test socket    opens a socket: killed
  *   emubox_test signal    signals another process (its parent): killed
  *   emubox_test nice      changes its priority: killed
- *   emubox_test ptrace    PTRACE_TRACEME: killed
+ *   emubox_test ptrace    PTRACE_TRACEME: killed (qemu fails a guest's ptrace
+ *                         itself, ENOSYS, without a host call: then no output)
  *   emubox_test crash     a null store: dies of SIGSEGV (not SIGSYS)
  *   emubox_test ioctl     TIOCSTI on stdin (types into a terminal): killed
  *
@@ -94,7 +95,10 @@ int main(int argc, char **argv)
   }
   else if (strcmp(m, "ptrace") == 0)
   {
-    ptrace(PTRACE_TRACEME, 0, NULL, NULL);
+    if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) == 0)
+    {
+      fputs("traced\n", stdout);
+    }
   }
   else if (strcmp(m, "crash") == 0)
   {
