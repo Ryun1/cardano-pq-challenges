@@ -88,8 +88,9 @@ fn the_launcher_kills_what_the_run_must_not_do() {
     let emubox = dir.join("emubox");
     build("gcc-13", "emubox.c", &emubox, &[]);
     let native = dir.join("native");
-    build("gcc-13", "emubox_test.c", &native, &[]);
-    // Native: the filter's logic on the host's own calls.
+    build("gcc-13", "emubox_test.c", &native, &["-static"]);
+    // Native (static, like the emulated guest, so no dynamic loader's
+    // calls): the filter's logic on the host's own calls.
     check(&emubox, &[native.to_str().unwrap()], "native");
     // A relative emulator path is the launcher's own failure.
     assert_eq!(run(&emubox, &["emubox_test"], "ok").0, Some(125));

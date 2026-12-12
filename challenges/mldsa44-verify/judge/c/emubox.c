@@ -24,10 +24,11 @@
  * itself fails before the exec (the judge's failure, not the candidate's).
  * A process the filter kills dies of SIGSYS.
  *
- * Each entry, and why the emulator needs it, is in FIX2-NOTES.md; the list
+ * Each entry, and why the emulator needs it, is in FIX-NOTES.md; the list
  * was taken from `strace -f` of qemu-aarch64-static 8.2 running the
  * baseline's static aarch64 runner on the verify cases and the
- * differential slice.
+ * whole differential set, on GitHub's ubuntu-24.04 runner (plus ioctl
+ * TCGETS, kill and tgkill to itself, which that trace did not need).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -112,7 +113,6 @@ int main(int argc, char **argv)
       ALLOW_NR(__NR_rt_sigaction),
       ALLOW_NR(__NR_rt_sigprocmask),
       ALLOW_NR(__NR_rt_sigreturn),
-      ALLOW_NR(__NR_sigaltstack),
       ALLOW_NR(__NR_futex),
       ALLOW_NR(__NR_set_robust_list),
       ALLOW_NR(__NR_set_tid_address),
@@ -130,12 +130,7 @@ int main(int argc, char **argv)
       ALLOW_NR(__NR_getrandom),
       ALLOW_NR(__NR_clock_gettime),
       ALLOW_NR(__NR_clock_nanosleep),
-      ALLOW_NR(__NR_nanosleep),
-      ALLOW_NR(__NR_gettimeofday),
       ALLOW_NR(__NR_sysinfo),
-      ALLOW_NR(__NR_sched_getaffinity),
-      ALLOW_NR(__NR_sched_yield),
-      ALLOW_NR(__NR_membarrier),
       /* Reading files (the emulator's /proc/self lookups). */
       ALLOW_NR(__NR_fstat),
       ALLOW_NR(__NR_newfstatat),
@@ -146,14 +141,8 @@ int main(int argc, char **argv)
       ALLOW_NR(__NR_getcwd),
       /* The emulator's own exec (the filter stays on whatever it runs). */
       ALLOW_NR(__NR_execve),
-      /* write and writev: stdout and stderr only. */
+      /* write: stdout and stderr only. */
       IF_NR(__NR_write, 5),
-      LOAD(ARG_LO(0)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1, 2, 0),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 2, 1, 0),
-      KILL,
-      ALLOW,
-      IF_NR(__NR_writev, 5),
       LOAD(ARG_LO(0)),
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1, 2, 0),
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 2, 1, 0),
@@ -162,11 +151,6 @@ int main(int argc, char **argv)
       /* openat: read-only (no write, create, truncate, append, tmpfile). */
       IF_NR(__NR_openat, 4),
       LOAD(ARG_LO(2)),
-      BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, WRITE_FLAGS, 0, 1),
-      KILL,
-      ALLOW,
-      IF_NR(__NR_open, 4),
-      LOAD(ARG_LO(1)),
       BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, WRITE_FLAGS, 0, 1),
       KILL,
       ALLOW,
