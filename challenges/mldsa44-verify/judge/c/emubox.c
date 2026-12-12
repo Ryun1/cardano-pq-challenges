@@ -43,6 +43,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -90,6 +91,13 @@ int main(int argc, char **argv)
     {
       close(fd);
     }
+  }
+  /* No core files: a process the filter kills would otherwise leave one
+   * (written by the kernel, in the working directory). */
+  struct rlimit nocore = {0, 0};
+  if (setrlimit(RLIMIT_CORE, &nocore) != 0)
+  {
+    fail("emubox: RLIMIT_CORE");
   }
   /* The launcher's pid is the emulator's (execve keeps it): signals may go
    * to its own threads only. */
@@ -185,15 +193,23 @@ int main(int argc, char **argv)
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, pid, 1, 0),
       KILL,
       ALLOW,
-      /* prlimit64: read only (no new limit). */
-      IF_NR(__NR_prlimit64, 6),
-      LOAD(ARG_LO(2)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 3),
+      /* prlimit64: reading any limit of this process; setting only its
+       * core-file limit (qemu zeroes it before it re-raises a guest's fatal
+       * signal), whose hard limit the launcher has made 0, so it can only
+       * stay 0. */
+      IF_NR(__NR_prlimit64, 11),
+      LOAD(ARG_LO(0)), /* pid 0: this process */
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 9),
+      LOAD(ARG_HI(0)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 7),
+      LOAD(ARG_LO(2)), /* no new limit */
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2),
       LOAD(ARG_HI(2)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 2, 0),
+      LOAD(ARG_LO(1)), /* a new limit: RLIMIT_CORE only */
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, RLIMIT_CORE, 0, 1),
       ALLOW,
-      KILL,
-      KILL,
+      KILL, /* also the default: anything not named above */
   };
   struct sock_fprog prog = {.len = sizeof f / sizeof f[0], .filter = f};
   if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) != 0)

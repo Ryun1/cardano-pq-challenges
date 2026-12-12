@@ -554,7 +554,18 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("ckit-runner-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("run");
-        std::fs::write(&p, format!("#!/bin/sh\ncat >/dev/null\n{body}")).unwrap();
+        // Written by another process: a file this one had open for writing
+        // can be inherited, open, by a child another test thread forks at
+        // that moment, and its exec then fails with ETXTBSY.
+        let src = dir.join("run.txt");
+        std::fs::write(&src, format!("#!/bin/sh\ncat >/dev/null\n{body}")).unwrap();
+        let ok = std::process::Command::new("cp")
+            .arg(&src)
+            .arg(&p)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "cp {}", p.display());
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
     }
