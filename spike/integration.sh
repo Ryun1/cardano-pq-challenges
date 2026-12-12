@@ -3,25 +3,28 @@
 set -u
 C=$PWD/challenges/mldsa44-verify
 T=/tmp/pqv
-mk() { mkdir -p "$(dirname "$1")"; cp -R "$C" "$1"; cp -R "$1/baseline" "$1/candidate"; mkdir -p "$1/.bin"; for o in gcc clang asan ct gcc-16 gcc-32 gcc-48; do : > "$1/.bin/$o"; done; }
+OUTS=$(grep '^outputs' "$C/challenge.toml" | grep -o '\.bin/[a-z0-9-]*')
+touchouts() { mkdir -p "$1/.bin"; for o in $OUTS; do : > "$1/$o"; done; }
 step() { local n=$1; shift; local t0=$SECONDS; "$@"; local st=$?; echo "## $n: exit $st, $((SECONDS-t0))s"; return $st; }
-echo "## host"; uname -m; lscpu | grep -E 'Model name|^CPU\(s\)|Thread|Flags' | cut -c1-400
-mk "$T/ws"; cd "$T/ws"
-step setup ./setup.sh
-step setup-cached ./setup.sh
-step build ./build.sh
+echo "## host"; uname -m; lscpu | grep -E 'Model name|^CPU\(s\)|Thread' | cut -c1-200
+mkdir -p "$T"; cp -R "$C" "$T/ws"; cp -R "$T/ws/baseline" "$T/ws/candidate"; touchouts "$T/ws"; cd "$T/ws"
+step setup ./setup.sh 2> "$T/setup.err"; tail -25 "$T/setup.err"
+step setup-cached ./setup.sh 2>/dev/null
+step build ./build.sh 2> "$T/build.err"; tail -40 "$T/build.err"
 chmod -R a+rX "$T"
 for s in 1 2; do step "verify seed $s" env CB_SEED=$s ./verifier/run; done
-for s in 1000 1001 1002; do step "bench seed $s" env CB_SEED=$s CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 ./bench/run; done
+for s in 1000 1001 1002 1003 1004; do step "bench seed $s" env CB_SEED=$s CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 ./bench/run; done
 J="sudo -u nobody env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp"
 step "verify as nobody" $J CB_SEED=3 bash -c ./verifier/run
-step "bench as nobody" $J CB_SEED=1003 CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 bash -c ./bench/run
+step "bench as nobody" $J CB_SEED=1005 CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 bash -c ./bench/run
+echo "## judge tests on Linux"
+(cd "$C/judge" && cargo test --locked --release 2>&1 | grep -E 'test result|FAILED|failed|panicked|^test .* (FAILED|ignored)' | head -40)
 for p in "$C"/preflight/broken/*.patch "$C"/preflight/policy/*.patch; do
   kind=$(basename "$(dirname "$p")"); n=$(basename "$p" .patch); d="$T/p-$kind-$n"
-  cp -R "$T/ws" "$d"; cd "$d"; mv candidate "$T/old-$kind-$n"; cp -R baseline candidate; for o in gcc clang asan ct gcc-16 gcc-32 gcc-48; do : > .bin/$o; done
+  cp -R "$T/ws" "$d"; cd "$d"; mv candidate "$T/old-$kind-$n"; cp -R baseline candidate; touchouts "$d"
   if ! (cd candidate && git apply -p1 "$p"); then echo "## $kind/$n: PATCH DOES NOT APPLY"; continue; fi
-  out=$(./build.sh 2>&1); st=$?
-  if [ $st -ne 0 ]; then echo "## $kind/$n: refused at build: $(echo "$out" | tail -1 | cut -c1-300)"; continue; fi
+  out=$(./build.sh 2>/dev/null); st=$?
+  if [ $st -ne 0 ]; then echo "## $kind/$n: refused at build (exit $st): $(echo "$out" | tail -1 | cut -c1-300)"; continue; fi
   chmod -R a+rX "$d"
   out=$(CB_SEED=5 ./verifier/run 2>/dev/null); st=$?
   echo "## $kind/$n: built; verify exit $st: $(echo "$out" | cut -c1-300)"
