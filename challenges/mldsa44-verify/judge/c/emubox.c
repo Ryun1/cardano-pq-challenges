@@ -27,8 +27,9 @@
  * Each entry, and why the emulator needs it, is in FIX-NOTES.md; the list
  * was taken from `strace -f` of qemu-aarch64-static 8.2 running the
  * baseline's static aarch64 runner on the verify cases and the
- * whole differential set, on GitHub's ubuntu-24.04 runner (plus ioctl
- * TCGETS, kill and tgkill to itself, which that trace did not need).
+ * whole differential set, and of a crashing guest, on GitHub's
+ * ubuntu-24.04 runner (plus ioctl TCGETS for a character-device stdout and
+ * tgkill to itself, which those traces did not need).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -121,6 +122,7 @@ int main(int argc, char **argv)
       ALLOW_NR(__NR_rt_sigaction),
       ALLOW_NR(__NR_rt_sigprocmask),
       ALLOW_NR(__NR_rt_sigreturn),
+      ALLOW_NR(__NR_rt_sigsuspend), /* qemu waits there for its re-raised signal */
       ALLOW_NR(__NR_futex),
       ALLOW_NR(__NR_set_robust_list),
       ALLOW_NR(__NR_set_tid_address),
