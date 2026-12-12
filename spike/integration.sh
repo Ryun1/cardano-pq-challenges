@@ -10,13 +10,20 @@ echo "## host"; uname -m; lscpu | grep -E 'Model name|^CPU\(s\)|Thread' | cut -c
 echo "## wait4 rusage vs the child's CLOCK_PROCESS_CPUTIME_ID (30M iterations; then an empty child)"
 gcc -O2 -o /tmp/rusage "$PWD0/spike/rusage.c" && /tmp/rusage 30000000 10 && /tmp/rusage 0 10
 mkdir -p "$T"; cp -R "$C" "$T/ws"; cp -R "$T/ws/baseline" "$T/ws/candidate"; touchouts "$T/ws"; cd "$T/ws"
+echo "## disk before apt: $(df -BM --output=used / | tail -1)"
+case "$(uname -m)" in x86_64) NEW="gcc-13-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static";; *) NEW="binutils-x86-64-linux-gnu";; esac
+step "apt update" sudo apt-get update -qq >/dev/null 2>&1
+step "apt base packages" sudo apt-get install -y -qq --no-install-recommends gcc-13 clang-18 valgrind libsodium-dev binutils >/dev/null 2>&1
+echo "## disk after base: $(df -BM --output=used / | tail -1)"
+step "apt the new cross packages ($NEW)" sudo apt-get install -y -qq --no-install-recommends $NEW >/dev/null 2>&1
+echo "## disk after cross: $(df -BM --output=used / | tail -1)"
 step setup ./setup.sh 2> "$T/setup.err"; tail -25 "$T/setup.err"
 step setup-cached ./setup.sh 2>/dev/null
 step build ./build.sh 2> "$T/build.err"; built=$?; tail -40 "$T/build.err"
 chmod -R a+rX "$T"
 if [ "$(uname -m)" = x86_64 ] && [ -x judge/bin/emubox ]; then
   echo "## strace of the emulated run (verify cases + differential, check-plain)"
-  command -v strace >/dev/null || sudo apt-get install -y -qq strace >/dev/null 2>&1
+  command -v strace >/dev/null || sudo apt-get install -y -qq --no-install-recommends strace >/dev/null 2>&1
   for w in verify differential; do
     judge/bin/cases --raw $w 1 > "$T/in-$w"
     t0=$SECONDS; strace -f -qq -o "$T/st-$w" judge/bin/emubox /usr/bin/qemu-aarch64-static .bin/gcc-aarch64 native check-plain < "$T/in-$w" > "$T/out-$w" 2> "$T/err-$w"
@@ -24,7 +31,11 @@ if [ "$(uname -m)" = x86_64 ] && [ -x judge/bin/emubox ]; then
     sed -E 's/^[0-9]+ +//' "$T/st-$w" | grep -oE '^[a-z_0-9]+\(' | sort | uniq -c | sort -rn | tr '\n' ' '; echo
     grep -hE '(openat|open|clone|clone3|ioctl|prctl|prlimit64|kill|tgkill|execve|write|madvise|mremap|sched_|getrandom|readlink[a-z]*)\(' "$T/st-$w" | sed -E 's/^[0-9]+ +//; s/0x[0-9a-f]{6,}/ADDR/g; s/[0-9]{4,}/N/g' | cut -c1-160 | sort | uniq -c | sort -rn | head -40
   done
-  t0=$SECONDS; judge/bin/emubox /usr/bin/qemu-aarch64-static .bin/gcc-aarch64 native check-plain < "$T/in-differential" > /dev/null; echo "emulated differential without strace: $((SECONDS-t0))s"
+  for i in 1 2 3; do
+    t0=$SECONDS; judge/bin/emubox /usr/bin/qemu-aarch64-static .bin/gcc-aarch64 native check-plain < "$T/in-differential" > /dev/null; st=$?; echo "emulated differential to /dev/null: exit $st, $((SECONDS-t0))s"
+    t0=$SECONDS; judge/bin/emubox /usr/bin/qemu-aarch64-static .bin/gcc-aarch64 native check-plain < "$T/in-differential" | wc -l; echo "emulated differential to a pipe: exit ${PIPESTATUS[0]}, $((SECONDS-t0))s"
+  done
+  sudo dmesg | grep -iE "seccomp|type=1326" | tail -5
 fi
 for s in 1 2; do step "verify seed $s" env CB_SEED=$s ./verifier/run; done
 for s in 1000 1001 1002 1003 1004; do step "bench seed $s" env CB_SEED=$s CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 ./bench/run; done
@@ -32,7 +43,7 @@ J="sudo -u nobody env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp"
 step "verify as nobody" $J CB_SEED=3 bash -c ./verifier/run
 step "bench as nobody" $J CB_SEED=1005 CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 bash -c ./bench/run
 echo "## judge tests on Linux"
-(cd "$C/judge" && cargo test --locked --release -- --nocapture 2>&1 | grep -E -A12 '^error|test result|FAILED|failed|panicked|skipped|^test .* (FAILED|ignored)' | head -150)
+(cd "$C/judge" && cargo test --locked --release --no-fail-fast -- --nocapture 2>&1 | grep -E -A12 '^error|test result|FAILED|failed|panicked|skipped|^test .* (FAILED|ignored)' | head -150)
 [ "$built" = 0 ] || { echo "## build failed: no runs, no preflight"; exit 0; }
 for p in "$C"/preflight/broken/*.patch "$C"/preflight/policy/*.patch; do
   kind=$(basename "$(dirname "$p")"); n=$(basename "$p" .patch); d="$T/p-$kind-$n"
