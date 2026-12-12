@@ -21,6 +21,7 @@ step setup ./setup.sh 2> "$T/setup.err"; tail -25 "$T/setup.err"
 step setup-cached ./setup.sh 2>/dev/null
 step build ./build.sh 2> "$T/build.err"; built=$?; tail -40 "$T/build.err"
 chmod -R a+rX "$T"
+echo "## candidate vs reference runners (the A/A pair)"; for r in gcc gcc-16 gcc-portable; do cmp -s .bin/$r judge/bin/ref/$r && echo "$r identical" || echo "$r differ: $(cmp .bin/$r judge/bin/ref/$r | head -1); text $(objdump -d .bin/$r | md5sum | cut -c1-8) vs $(objdump -d judge/bin/ref/$r | md5sum | cut -c1-8); tree start $(nm .bin/$r | grep pqv_tree_text_begin) vs $(nm judge/bin/ref/$r | grep pqv_tree_text_begin)"; done
 if [ "$(uname -m)" = x86_64 ] && [ -x judge/bin/emubox ]; then
   echo "## strace of the emulated run (verify cases + differential, check-plain)"
   command -v strace >/dev/null || sudo apt-get install -y -qq --no-install-recommends strace >/dev/null 2>&1
