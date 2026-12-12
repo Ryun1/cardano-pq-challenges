@@ -67,6 +67,10 @@ fn check(emubox: &Path, prog: &[&str], what: &str) {
             "{what} {mode}: exit {code:?}"
         );
     }
+    // A guest's own crash stays a crash (the emulator re-raises it on
+    // itself), so the judge can tell it from the filter's kill.
+    let (code, sig, _) = run(emubox, prog, "crash");
+    assert_eq!(sig, Some(11), "{what} crash: exit {code:?}");
     assert!(
         !Path::new("/tmp/emubox-test-written").exists(),
         "{what}: a file was written"
