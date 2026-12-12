@@ -36,6 +36,12 @@ if [ "$(uname -m)" = x86_64 ] && [ -x judge/bin/emubox ]; then
     t0=$SECONDS; judge/bin/emubox /usr/bin/qemu-aarch64-static .bin/gcc-aarch64 native check-plain < "$T/in-differential" | wc -l; echo "emulated differential to a pipe: exit ${PIPESTATUS[0]}, $((SECONDS-t0))s"
   done
   sudo dmesg | grep -iE "seccomp|type=1326" | tail -5
+  echo "## strace of a guest crash under the launcher"
+  aarch64-linux-gnu-gcc-13 -static -O2 -o /tmp/guest "$C/judge/c/emubox_test.c" -lpthread && gcc-13 -O2 -o /tmp/emubox "$C/judge/c/emubox.c" &&
+  strace -f -qq -o /tmp/st-crash /tmp/emubox /usr/bin/qemu-aarch64-static /tmp/guest crash; echo "crash under strace: exit $?"
+  tail -25 /tmp/st-crash | cut -c1-200
+  /tmp/emubox /usr/bin/qemu-aarch64-static /tmp/guest crash; echo "crash: exit $?"
+  sudo dmesg | grep -iE "type=1326|seccomp" | tail -3
 fi
 for s in 1 2; do step "verify seed $s" env CB_SEED=$s ./verifier/run; done
 for s in 1000 1001 1002 1003 1004; do step "bench seed $s" env CB_SEED=$s CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 ./bench/run; done
