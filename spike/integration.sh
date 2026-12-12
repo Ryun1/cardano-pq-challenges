@@ -10,7 +10,7 @@ echo "## host"; uname -m; lscpu | grep -E 'Model name|^CPU\(s\)|Thread' | cut -c
 mkdir -p "$T"; cp -R "$C" "$T/ws"; cp -R "$T/ws/baseline" "$T/ws/candidate"; touchouts "$T/ws"; cd "$T/ws"
 step setup ./setup.sh 2> "$T/setup.err"; tail -25 "$T/setup.err"
 step setup-cached ./setup.sh 2>/dev/null
-step build ./build.sh 2> "$T/build.err"; tail -40 "$T/build.err"
+step build ./build.sh 2> "$T/build.err"; built=$?; tail -40 "$T/build.err"
 chmod -R a+rX "$T"
 for s in 1 2; do step "verify seed $s" env CB_SEED=$s ./verifier/run; done
 for s in 1000 1001 1002 1003 1004; do step "bench seed $s" env CB_SEED=$s CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 ./bench/run; done
@@ -18,7 +18,8 @@ J="sudo -u nobody env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp"
 step "verify as nobody" $J CB_SEED=3 bash -c ./verifier/run
 step "bench as nobody" $J CB_SEED=1005 CB_PERF_BLOCKS=12 CB_PERF_MAX_DISPERSION=0.02 bash -c ./bench/run
 echo "## judge tests on Linux"
-(cd "$C/judge" && cargo test --locked --release 2>&1 | grep -E 'test result|FAILED|failed|panicked|^test .* (FAILED|ignored)' | head -40)
+(cd "$C/judge" && cargo test --locked --release -- --nocapture 2>&1 | grep -E -A12 '^error|test result|FAILED|failed|panicked|skipped|^test .* (FAILED|ignored)' | head -150)
+[ "$built" = 0 ] || { echo "## build failed: no runs, no preflight"; exit 0; }
 for p in "$C"/preflight/broken/*.patch "$C"/preflight/policy/*.patch; do
   kind=$(basename "$(dirname "$p")"); n=$(basename "$p" .patch); d="$T/p-$kind-$n"
   cp -R "$T/ws" "$d"; cd "$d"; mv candidate "$T/old-$kind-$n"; cp -R baseline candidate; touchouts "$d"
